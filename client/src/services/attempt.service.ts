@@ -19,18 +19,18 @@ export const attemptService = {
     return gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId })
   },
 
-  async getResult(attemptId: number, token?: string | null): Promise<AttemptResultResponse> {
+  async getResult(attemptId: number, username?: string | null): Promise<AttemptResultResponse> {
     return gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
       attemptId,
       action: 'result',
-      ...(token ? { token } : {}),
+      ...(username ? { username } : {}),
     })
   },
 
-  async getMyAttempts(token?: string | null): Promise<AttemptHistoryItem[]> {
+  async getMyAttempts(username?: string | null): Promise<AttemptHistoryItem[]> {
     return gatewayClient.request<AttemptHistoryItem[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, {
       type: 'my-attempts',
-      ...(token ? { token } : {}),
+      ...(username ? { username } : {}),
     })
   },
 }

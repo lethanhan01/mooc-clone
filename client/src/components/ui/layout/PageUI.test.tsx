@@ -1,13 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import i18n from '@/lib/i18n'
+import { describe, expect, it, vi } from 'vitest'
 import { PageErrorState } from './PageUI'
 
 describe('PageErrorState', () => {
-  beforeEach(async () => {
-    await i18n.changeLanguage('vi')
-  })
-
   it('preserves message and retry behavior with the responsive layout classes', () => {
     const onRetry = vi.fn()
     const { container } = render(<PageErrorState message="Không thể tải dữ liệu" onRetry={onRetry} />)

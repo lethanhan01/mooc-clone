@@ -7,7 +7,6 @@ import com.example.server.repository.ExamRoomRepository;
 import com.example.server.repository.QuestionOptionRepository;
 import com.example.server.repository.QuestionRepository;
 import com.example.server.repository.RoomMemberRepository;
-import com.example.server.repository.SessionRepository;
 import com.example.server.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,9 +29,6 @@ class SupabaseIntegrationTest {
 
     @Autowired
     private UserRepository userRepository;
-
-    @Autowired
-    private SessionRepository sessionRepository;
 
     @Autowired
     private QuestionRepository questionRepository;
@@ -68,10 +64,9 @@ class SupabaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("2. Kiểm tra tính toàn vẹn và hợp lệ của toàn bộ 9 Repositories với schema Supabase")
+    @DisplayName("2. Kiểm tra tính toàn vẹn và hợp lệ của toàn bộ 8 Repositories với schema Supabase")
     void testAllRepositoriesSchemaValidation() {
         assertNotNull(userRepository);
-        assertNotNull(sessionRepository);
         assertNotNull(questionRepository);
         assertNotNull(questionOptionRepository);
         assertNotNull(examRoomRepository);
@@ -81,7 +76,6 @@ class SupabaseIntegrationTest {
         assertNotNull(auditLogRepository);
 
         assertTrue(userRepository.count() >= 0, "users table query ok");
-        assertTrue(sessionRepository.count() >= 0, "sessions table query ok");
         assertTrue(questionRepository.count() >= 0, "questions table query ok");
         assertTrue(questionOptionRepository.count() >= 0, "question_options table query ok");
         assertTrue(examRoomRepository.count() >= 0, "exam_rooms table query ok");

@@ -1,10 +1,9 @@
-import { useEffect, useState, type SyntheticEvent } from 'react'
+import { useState, type SyntheticEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card } from '@/components/ui/data-display'
 import { Form, FormField, Input } from '@/components/ui/forms'
 import { ButtonLink, SubmitButton } from '@/components/ui/actions'
 import { Heading, Text } from '@/components/ui/typography'
-import { useAuthStore, getHomePathForRoles } from '@/stores/authStore'
 import { authService } from '@/services/auth.service'
 import { toast } from '@/lib/toast'
 
@@ -16,15 +15,7 @@ export default function RegisterPage() {
   const [confirm, setConfirm] = useState('')
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
-  const user = useAuthStore((s) => s.user)
-  const hasHydrated = useAuthStore((s) => s.hasHydrated)
   const navigate = useNavigate()
-
-  useEffect(() => {
-    if (hasHydrated && user) {
-      navigate(getHomePathForRoles(user.roles), { replace: true })
-    }
-  }, [hasHydrated, user, navigate])
 
   function clearError(field: string) {
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }))

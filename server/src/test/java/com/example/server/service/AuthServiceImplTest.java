@@ -2,11 +2,9 @@ package com.example.server.service;
 
 import com.example.server.dto.auth.ChangePasswordRequest;
 import com.example.server.dto.auth.UpdateProfileRequest;
-import com.example.server.entity.SessionEntity;
 import com.example.server.entity.UserEntity;
 import com.example.server.entity.enums.SystemRole;
 import com.example.server.exception.AppException;
-import com.example.server.repository.SessionRepository;
 import com.example.server.repository.UserRepository;
 import com.example.server.security.SecurityUtil;
 import com.example.server.service.impl.AuthServiceImpl;
@@ -20,14 +18,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,8 +32,6 @@ class AuthServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
-    @Mock
-    private SessionRepository sessionRepository;
 
     private PasswordEncoder passwordEncoder;
     private AuthServiceImpl authService;
@@ -47,7 +40,7 @@ class AuthServiceImplTest {
     @BeforeEach
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder();
-        authService = new AuthServiceImpl(userRepository, sessionRepository, passwordEncoder);
+        authService = new AuthServiceImpl(userRepository, passwordEncoder);
         student = new UserEntity(
                 "student_alice",
                 "alice@mooc.local",
@@ -63,12 +56,11 @@ class AuthServiceImplTest {
     }
 
     @Test
-    @DisplayName("Đổi mật khẩu thành công khi phiên hợp lệ và mật khẩu hiện tại đúng")
-    void changePassword_SucceedsForValidSession() {
-        SessionEntity session = new SessionEntity(student, new byte[]{1}, OffsetDateTime.now(ZoneOffset.UTC).plusDays(1));
-        when(sessionRepository.findByTokenHashAndRevokedAtIsNull(any())).thenReturn(Optional.of(session));
+    @DisplayName("Đổi mật khẩu thành công khi tài khoản hợp lệ và mật khẩu hiện tại đúng")
+    void changePassword_SucceedsForValidUser() {
+        when(userRepository.findByUsername("student_alice")).thenReturn(Optional.of(student));
 
-        authService.changePassword("valid-token", new ChangePasswordRequest("valid-token", "password123", "newPass456"));
+        authService.changePassword(new ChangePasswordRequest("student_alice", "password123", "newPass456"));
 
         assertTrue(passwordEncoder.matches("newPass456", student.getPasswordHash()));
         verify(userRepository).save(student);
@@ -77,11 +69,10 @@ class AuthServiceImplTest {
     @Test
     @DisplayName("Từ chối đổi mật khẩu khi mật khẩu hiện tại không đúng")
     void changePassword_RejectsWrongCurrentPassword() {
-        SessionEntity session = new SessionEntity(student, new byte[]{1}, OffsetDateTime.now(ZoneOffset.UTC).plusDays(1));
-        when(sessionRepository.findByTokenHashAndRevokedAtIsNull(any())).thenReturn(Optional.of(session));
+        when(userRepository.findByUsername("student_alice")).thenReturn(Optional.of(student));
 
         AppException ex = assertThrows(AppException.class, () ->
-                authService.changePassword("valid-token", new ChangePasswordRequest("valid-token", "wrongPass", "newPass456"))
+                authService.changePassword(new ChangePasswordRequest("student_alice", "wrongPass", "newPass456"))
         );
         assertEquals("Mật khẩu hiện tại không chính xác", ex.getMessage());
     }
@@ -90,7 +81,7 @@ class AuthServiceImplTest {
     @DisplayName("Từ chối đổi mật khẩu mới ngắn hơn 6 ký tự")
     void changePassword_RejectsShortNewPassword() {
         AppException ex = assertThrows(AppException.class, () ->
-                authService.changePassword("valid-token", new ChangePasswordRequest("valid-token", "password123", "123"))
+                authService.changePassword(new ChangePasswordRequest("student_alice", "password123", "123"))
         );
         assertEquals("Mật khẩu mới phải có ít nhất 6 ký tự", ex.getMessage());
     }
@@ -98,11 +89,10 @@ class AuthServiceImplTest {
     @Test
     @DisplayName("Cập nhật displayName và email thành công")
     void updateProfile_UpdatesStudentInfo() {
-        SessionEntity session = new SessionEntity(student, new byte[]{1}, OffsetDateTime.now(ZoneOffset.UTC).plusDays(1));
-        when(sessionRepository.findByTokenHashAndRevokedAtIsNull(any())).thenReturn(Optional.of(session));
+        when(userRepository.findByUsername("student_alice")).thenReturn(Optional.of(student));
         when(userRepository.save(student)).thenReturn(student);
 
-        var resp = authService.updateProfile("valid-token", new UpdateProfileRequest("valid-token", "Alice Nguyễn", "alice.new@mooc.local"));
+        var resp = authService.updateProfile(new UpdateProfileRequest("student_alice", "Alice Nguyễn", "alice.new@mooc.local"));
 
         assertEquals("Alice Nguyễn", resp.displayName());
         assertEquals("alice.new@mooc.local", resp.email());

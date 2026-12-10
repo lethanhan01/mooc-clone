@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record UpdateProfileRequest(
-        String token,
+        String username,
         String displayName,
         String email
 ) {}

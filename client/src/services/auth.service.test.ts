@@ -20,12 +20,10 @@ describe('authService', () => {
 
   it('login sends credentials via Gateway and returns unwrapped AuthResponse', async () => {
     const mockAuthResponse = {
-      token: 'test_token_123',
       userId: 1,
       username: 'teacher_le',
       displayName: 'Thầy Lê Văn Hướng',
       role: 'TEACHER',
-      expiresAt: '2026-11-01T00:00:00Z',
     }
 
     vi.mocked(gatewayClient.request).mockResolvedValueOnce(mockAuthResponse)
@@ -72,12 +70,15 @@ describe('authService', () => {
     await expect(authService.logout()).resolves.toBeUndefined()
   })
 
-  it('changePassword sends action change-password with token via Gateway', async () => {
+  it('changePassword sends action change-password with username via Gateway', async () => {
     const { useAuthStore } = await import('@/stores/authStore')
-    useAuthStore.getState().setAuth(
-      { userId: '4', email: 'alice@mooc.local', fullName: 'Alice', roles: ['student'] },
-      'tok_alice'
-    )
+    useAuthStore.getState().setAuth({
+      userId: '4',
+      username: 'student_alice',
+      email: 'alice@mooc.local',
+      fullName: 'Alice',
+      roles: ['student'],
+    })
     vi.mocked(gatewayClient.request).mockResolvedValueOnce({ success: true, message: 'OK' })
 
     const res = await authService.changePassword({
@@ -87,7 +88,7 @@ describe('authService', () => {
 
     expect(gatewayClient.request).toHaveBeenCalledWith(GATEWAY_OPCODES.AUTH_LOGIN_REQ, {
       action: 'change-password',
-      token: 'tok_alice',
+      username: 'student_alice',
       currentPassword: 'password123',
       newPassword: 'newPass456',
     })

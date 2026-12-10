@@ -1,6 +1,5 @@
 import { X } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
-import { useTranslation } from 'react-i18next'
 import { Button } from '../actions/Button'
 import { cn } from '@/utils'
 
@@ -62,8 +61,6 @@ export function Modal({
   description,
   closeOnOutsideClick = false,
 }: Readonly<ModalProps>) {
-  const { t } = useTranslation('common')
-
   useEffect(() => {
     if (!open) return
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -117,7 +114,7 @@ export function Modal({
                 variant="icon"
                 size="sm"
                 onClick={onClose}
-                aria-label={t('button.close')}
+                aria-label="Đóng"
               >
                 <X size={16} />
               </Button>

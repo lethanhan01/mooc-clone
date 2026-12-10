@@ -3,8 +3,7 @@ import { DayPicker } from 'react-day-picker'
 import { Popover } from 'radix-ui'
 import { Calendar } from 'lucide-react'
 import { format, parse, isValid, isAfter, isBefore } from 'date-fns'
-import { vi, ja } from 'date-fns/locale'
-import { useTranslation } from 'react-i18next'
+import { vi } from 'date-fns/locale'
 import { cn } from '@/utils'
 import { Input } from './Input'
 import { Button } from '../actions/Button'
@@ -50,8 +49,6 @@ export function DatePickerInput({
   error,
   defaultMonth,
 }: Readonly<DatePickerInputProps>) {
-  const { t, i18n } = useTranslation('common')
-  const calendarLocale = i18n.language === 'ja' ? ja : vi
   const [open, setOpen] = useState(false)
   const [focused, setFocused] = useState(false)
   const [inputText, setInputText] = useState('')
@@ -149,7 +146,7 @@ export function DatePickerInput({
             disabled={disabled}
             onClick={() => setOpen(!open)}
             className="absolute right-0 top-0 bottom-0 px-3 flex items-center justify-center min-w-[44px] min-h-[44px] h-full text-fg-muted hover:text-fg-primary transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-transparent hover:bg-transparent"
-            aria-label={t('datePicker.open', 'Mở lịch')}
+            aria-label="Mở lịch"
           >
             <Calendar size={16} className="shrink-0" />
           </Button>
@@ -176,7 +173,7 @@ export function DatePickerInput({
             selected={validSelected}
             onSelect={handleSelect}
             defaultMonth={initialMonth}
-            locale={calendarLocale}
+            locale={vi}
             fromDate={calendarFromDate}
             toDate={calendarToDate}
             captionLayout="dropdown"

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { User, LogOut } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/authStore'
 import { authService } from '@/services/auth.service'
 import { Avatar } from '@/components/ui/data-display'
@@ -18,7 +17,6 @@ export function TopbarAvatarDropdown() {
   const user = useAuthStore((state) => state.user)
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
-  const { t: tCommon } = useTranslation('common')
 
   const initials = user?.fullName
     ? user.fullName.trim().charAt(0).toUpperCase()
@@ -44,7 +42,7 @@ export function TopbarAvatarDropdown() {
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line-subtle bg-surface-card px-1.5 py-0.5 transition-colors hover:bg-surface-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-focus"
-          aria-label={tCommon('user.menu', 'Menu người dùng')}
+          aria-label="Menu người dùng"
         >
           <Avatar
             src={user?.avatarUrl ?? undefined}
@@ -102,7 +100,7 @@ export function TopbarAvatarDropdown() {
             className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm cursor-pointer"
           >
             <LogOut size={16} className="shrink-0" />
-            <span>{tCommon('user.logout', 'Đăng xuất')}</span>
+            <span>Đăng xuất</span>
           </DropdownMenuItem>
         </div>
       </DropdownMenuContent>

@@ -1,15 +1,8 @@
-import i18n from '@/lib/i18n'
-
-
-function getIntlLocale(): string {
-  return i18n.language === 'ja' ? 'ja-JP' : 'vi-VN'
-}
-
 export function formatDate(value?: string | Date | null): string {
-  if (!value) return i18n.t('common:date.notAvailable')
+  if (!value) return 'Chưa có'
   const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return i18n.t('common:date.invalid')
-  return new Intl.DateTimeFormat(getIntlLocale(), {
+  if (Number.isNaN(date.getTime())) return 'Không hợp lệ'
+  return new Intl.DateTimeFormat('vi-VN', {
     timeZone: 'Asia/Ho_Chi_Minh',
     day: '2-digit',
     month: '2-digit',
@@ -18,10 +11,10 @@ export function formatDate(value?: string | Date | null): string {
 }
 
 export function formatDateTime(value?: string | Date | null): string {
-  if (!value) return i18n.t('common:date.notAvailable')
+  if (!value) return 'Chưa có'
   const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return i18n.t('common:date.invalid')
-  return new Intl.DateTimeFormat(getIntlLocale(), {
+  if (Number.isNaN(date.getTime())) return 'Không hợp lệ'
+  return new Intl.DateTimeFormat('vi-VN', {
     timeZone: 'Asia/Ho_Chi_Minh',
     day: '2-digit',
     month: '2-digit',
@@ -32,10 +25,10 @@ export function formatDateTime(value?: string | Date | null): string {
 }
 
 export function formatTime(value?: string | Date | null): string {
-  if (!value) return i18n.t('common:date.notAvailable')
+  if (!value) return 'Chưa có'
   const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return i18n.t('common:date.invalid')
-  return new Intl.DateTimeFormat(getIntlLocale(), {
+  if (Number.isNaN(date.getTime())) return 'Không hợp lệ'
+  return new Intl.DateTimeFormat('vi-VN', {
     timeZone: 'Asia/Ho_Chi_Minh',
     hour: '2-digit',
     minute: '2-digit',

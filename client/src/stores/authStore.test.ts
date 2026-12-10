@@ -11,6 +11,7 @@ import {
 describe('authStore', () => {
   const mockUser: AuthUser = {
     userId: '1',
+    username: 'testuser',
     email: 'user@mooc.local',
     fullName: 'Test User',
     roles: ['student'],
@@ -19,30 +20,27 @@ describe('authStore', () => {
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
-    useAuthStore.getState().clearAuth(false)
+    useAuthStore.getState().clearAuth()
   })
 
   it('mapAuthResponseToUser correctly maps roles and fields', () => {
     const teacherData = {
-      token: 'tok-1',
       userId: 1,
       username: 'teacher1',
       displayName: 'GV Nguyễn',
       role: 'TEACHER',
-      expiresAt: '2026-12-31T00:00:00Z',
     }
     const mappedTeacher = mapAuthResponseToUser(teacherData)
     expect(mappedTeacher.userId).toBe('1')
+    expect(mappedTeacher.username).toBe('teacher1')
     expect(mappedTeacher.fullName).toBe('GV Nguyễn')
     expect(mappedTeacher.roles).toEqual(['teacher'])
 
     const studentData = {
-      token: 'tok-2',
       userId: 2,
       username: 'student1',
       displayName: 'HS Lê',
       role: 'STUDENT',
-      expiresAt: '2026-12-31T00:00:00Z',
     }
     const mappedStudent = mapAuthResponseToUser(studentData)
     expect(mappedStudent.roles).toEqual(['student'])
@@ -54,42 +52,29 @@ describe('authStore', () => {
     expect(getHomePathForRoles([])).toBe('/student/dashboard')
   })
 
-  it('setAuth with rememberMe: false persists into sessionStorage', () => {
-    useAuthStore.getState().setAuth(mockUser, 'test-token', false)
+  it('setAuth updates store state and stores only in sessionStorage', () => {
+    useAuthStore.getState().setAuth(mockUser)
     const state = useAuthStore.getState()
     expect(state.isAuthenticated).toBe(true)
     expect(state.user).toEqual(mockUser)
-    expect(state.token).toBe('test-token')
-    expect(state.rememberMe).toBe(false)
 
     expect(sessionStorage.getItem(AUTH_STORAGE_KEY)).not.toBeNull()
     expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull()
   })
 
-  it('setAuth with rememberMe: true persists into localStorage', () => {
-    useAuthStore.getState().setAuth(mockUser, 'test-token-remember', true)
-    const state = useAuthStore.getState()
-    expect(state.isAuthenticated).toBe(true)
-    expect(state.rememberMe).toBe(true)
-
-    expect(localStorage.getItem(AUTH_STORAGE_KEY)).not.toBeNull()
-    expect(sessionStorage.getItem(AUTH_STORAGE_KEY)).toBeNull()
-  })
-
-  it('clearAuth wipes store state and both storages, and fires onLogout listener', () => {
+  it('clearAuth wipes store state and sessionStorage, and fires onLogout listener', () => {
     const listener = vi.fn()
     const unsubscribe = onLogout(listener)
 
-    useAuthStore.getState().setAuth(mockUser, 'token-to-clear', true)
-    useAuthStore.getState().clearAuth(false)
+    useAuthStore.getState().setAuth(mockUser)
+    useAuthStore.getState().clearAuth()
 
     const state = useAuthStore.getState()
     expect(state.user).toBeNull()
-    expect(state.token).toBeNull()
     expect(state.isAuthenticated).toBe(false)
 
-    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull()
     expect(sessionStorage.getItem(AUTH_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull()
 
     expect(listener).toHaveBeenCalledTimes(1)
     unsubscribe()
@@ -100,7 +85,7 @@ describe('authStore', () => {
     const unsubscribe = onLogout(listener)
     unsubscribe()
 
-    useAuthStore.getState().clearAuth(false)
+    useAuthStore.getState().clearAuth()
     expect(listener).not.toHaveBeenCalled()
   })
 })

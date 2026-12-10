@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
 import { SlidersHorizontal } from 'lucide-react'
 import { Button } from '../actions/Button'
 import { cn } from '@/utils'
@@ -48,14 +47,13 @@ export function FilterDropdown({
   size = 'md',
   triggerClassName,
 }: Readonly<FilterDropdownProps>) {
-  const { t: tc } = useTranslation('common')
-  const displayTitle = title ?? tc('filter.title', 'Bộ lọc')
+  const displayTitle = title ?? 'Bộ lọc'
   return (
     <div className={cn('relative shrink-0', className)}>
       <button
         type="button"
         onClick={() => onOpenChange(!open)}
-        aria-label={tc('button.filter', 'Lọc')}
+        aria-label="Lọc"
         className={cn(
           'flex items-center rounded-xl font-semibold transition-colors border',
           activeCount > 0
@@ -66,7 +64,7 @@ export function FilterDropdown({
         )}
       >
         <SlidersHorizontal size={iconSizes[size]} className="shrink-0" />
-        <span className="hidden sm:inline">{tc('button.filter', 'Lọc')}</span>
+        <span className="hidden sm:inline">Lọc</span>
         {activeCount > 0 && (
           <span
             className={cn(
@@ -97,7 +95,7 @@ export function FilterDropdown({
                 size="compact"
                 onClick={() => onOpenChange(false)}
               >
-                {tc('button.cancel')}
+                Hủy
               </Button>
               <Button
                 variant="primary"
@@ -107,7 +105,7 @@ export function FilterDropdown({
                   onOpenChange(false)
                 }}
               >
-                {tc('button.save')}
+                Lưu
               </Button>
             </div>
           </div>

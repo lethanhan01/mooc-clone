@@ -1,6 +1,35 @@
-import i18n from '@/lib/i18n'
 import type { Tone } from '@/lib/variants'
 
+const STATUS_LABELS: Record<string, string> = {
+  active: 'Đang hoạt động',
+  inactive: 'Ngừng hoạt động',
+  pending: 'Chờ kích hoạt',
+  expired: 'Đã hết hạn',
+  completed: 'Hoàn thành',
+  cancelled: 'Đã hủy',
+  working: 'Đang làm việc',
+  notCheckedIn: 'Chưa chấm công hôm nay',
+  scheduled: 'Đã lên lịch',
+  inProgress: 'Đang diễn ra',
+  pendingVerification: 'Chờ xác thực',
+  draft: 'Bản nháp',
+  archived: 'Lưu trữ',
+  replaced: 'Đã thay thế',
+  realtime: 'Thiết bị',
+  manual: 'Thủ công',
+  qr: 'QR',
+  available: 'Sẵn sàng',
+  broken: 'Hỏng',
+  repairing: 'Đang sửa',
+  reported: 'Đã báo cáo',
+  resolved: 'Đã xử lý',
+  suspended: 'Đình chỉ',
+  retired: 'Đã nghỉ',
+  deleted: 'Đã xóa',
+  locked: 'Bị khóa',
+  maintenance: 'Bảo trì',
+  unknown: 'Không xác định',
+}
 
 export type StatusTone = Tone
 
@@ -37,9 +66,9 @@ export function getStatusLabel(
 }
 
 export function statusLabel(status?: string | null): string {
-  if (!status) return i18n.t('status.unknown', { ns: 'common' })
+  if (!status) return STATUS_LABELS.unknown
   const key = status.replace(/_([a-z])/g, (_: string, c: string) => c.toUpperCase())
-  return i18n.t(`status.${key}`, { ns: 'common', defaultValue: status.replace(/_/g, ' ') })
+  return STATUS_LABELS[key] ?? status.replace(/_/g, ' ')
 }
 
 export function statusTone(status?: string | null): Tone {

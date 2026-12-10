@@ -25,7 +25,7 @@ export function RoleSwitcherPill() {
         password: 'password123',
       })
       const loggedInUser = mapAuthResponseToUser(res)
-      setAuth(loggedInUser, res.token)
+      setAuth(loggedInUser)
       toast.success(`Đã chuyển sang ${isTeacher ? 'Học sinh' : 'Giáo viên'}`, {
         description: res.displayName,
       })

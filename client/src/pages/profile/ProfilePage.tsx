@@ -12,7 +12,6 @@ import { StudentPasswordChangeSection } from './StudentPasswordChangeSection'
 
 export default function ProfilePage() {
   const user = useAuthStore((s) => s.user)
-  const token = useAuthStore((s) => s.token)
   const setUser = useAuthStore((s) => s.setUser)
 
   const [fullName, setFullName] = useState(user?.fullName ?? '')
@@ -37,11 +36,9 @@ export default function ProfilePage() {
     const trimmedEmail = email.trim()
     setUser({ ...user, fullName: trimmedName, email: trimmedEmail })
 
-    if (token && token !== 'token') {
-      void authService
-        .updateProfile({ displayName: trimmedName, email: trimmedEmail })
-        .catch(() => undefined)
-    }
+    void authService
+      .updateProfile({ displayName: trimmedName, email: trimmedEmail })
+      .catch(() => undefined)
 
     toast.success('Đã lưu hồ sơ')
   }

@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { AlertCircle, Search } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
 import { Button } from '../actions/Button'
 import { Card } from '../data-display/Card'
 import { cn } from '@/utils'
@@ -37,9 +36,8 @@ export function PageHeader({
 }
 
 export function PageSkeleton({ rows = 3 }: Readonly<{ rows?: number }>) {
-  const { t } = useTranslation('common')
   return (
-    <div className="space-y-3" aria-label={t('loading')}>
+    <div className="space-y-3" aria-label="Đang tải...">
       {Array.from({ length: rows }, (_, idx) => `page-skel-row-${idx + 1}`).map((rowKey) => (
         <div
           key={rowKey}
@@ -82,8 +80,7 @@ export function PageErrorState({
   onRetry?: () => void
   retryLabel?: string
 }>) {
-  const { t } = useTranslation('common')
-  const effectiveRetryLabel = retryLabel ?? t('button.retry')
+  const effectiveRetryLabel = retryLabel ?? 'Thử lại'
   return (
     <Card variant="compact" className="flex flex-col items-start gap-4 border-status-danger-border bg-status-danger-bg p-5 sm:flex-row sm:items-center">
       <AlertCircle className="shrink-0 text-status-danger-fg" size={22} />

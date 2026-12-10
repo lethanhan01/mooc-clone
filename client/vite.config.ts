@@ -348,7 +348,6 @@ export default defineConfig(({ mode }) => {
             'vendor-charts': ['recharts'],
             'vendor-ui': ['lucide-react', 'clsx', 'tailwind-merge'],
             'vendor-emoji': ['emoji-picker-react'],
-            'vendor-i18n': ['i18next', 'react-i18next', 'i18next-browser-languagedetector'],
             'vendor-socket': ['socket.io-client'],
           },
         },

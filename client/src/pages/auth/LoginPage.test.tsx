@@ -25,7 +25,6 @@ describe('LoginPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useAuthStore.getState().clearAuth()
-    useAuthStore.getState().setHasHydrated(false)
   })
 
   it('renders login form with username/email and password fields', () => {
@@ -39,6 +38,7 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText(/tên đăng nhập hoặc email/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/mật khẩu/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /đăng nhập/i })).toBeInTheDocument()
+    expect(screen.queryByLabelText(/ghi nhớ đăng nhập/i)).not.toBeInTheDocument()
   })
 
   it('shows validation errors when submitting empty fields', async () => {
@@ -60,12 +60,10 @@ describe('LoginPage', () => {
   it('calls authService.login, updates authStore and navigates to teacher dashboard on successful login', async () => {
     const user = userEvent.setup()
     vi.mocked(authService.login).mockResolvedValueOnce({
-      token: 'valid_jwt_token',
       userId: 1,
       username: 'teacher_le',
       displayName: 'Thầy Lê Văn Hướng',
       role: 'TEACHER',
-      expiresAt: '2026-11-01T00:00:00Z',
     })
 
     render(
@@ -86,7 +84,7 @@ describe('LoginPage', () => {
     })
 
     expect(useAuthStore.getState().isAuthenticated).toBe(true)
-    expect(useAuthStore.getState().token).toBe('valid_jwt_token')
+    expect(useAuthStore.getState().user?.username).toBe('teacher_le')
     expect(useAuthStore.getState().user?.fullName).toBe('Thầy Lê Văn Hướng')
     expect(mockNavigate).toHaveBeenCalledWith('/teacher/dashboard', { replace: true })
   })
@@ -94,12 +92,10 @@ describe('LoginPage', () => {
   it('navigates to location.state.from if redirected from ProtectedRoute', async () => {
     const user = userEvent.setup()
     vi.mocked(authService.login).mockResolvedValueOnce({
-      token: 'valid_student_jwt',
       userId: 2,
       username: 'student_an',
       displayName: 'Lê Thế An',
       role: 'STUDENT',
-      expiresAt: '2026-11-01T00:00:00Z',
     })
 
     render(
@@ -117,16 +113,14 @@ describe('LoginPage', () => {
     })
   })
 
-  it('auto-redirects to dashboard on mount if user is already authenticated and store has hydrated', () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: '10',
-        email: 'student@mooc.local',
-        fullName: 'Học sinh Nguyễn Văn B',
-        roles: ['student'],
-      },
-      'hydrated_token'
-    )
+  it('does not auto-redirect on mount even if user is already in authStore', () => {
+    useAuthStore.getState().setAuth({
+      userId: '10',
+      username: 'student_b',
+      email: 'student@mooc.local',
+      fullName: 'Học sinh Nguyễn Văn B',
+      roles: ['student'],
+    })
     useAuthStore.getState().setHasHydrated(true)
 
     render(
@@ -135,7 +129,8 @@ describe('LoginPage', () => {
       </MemoryRouter>
     )
 
-    expect(mockNavigate).toHaveBeenCalledWith('/student/dashboard', { replace: true })
+    expect(mockNavigate).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: /đăng nhập hệ thống/i })).toBeInTheDocument()
   })
 
   it('handles login failure and displays error message', async () => {

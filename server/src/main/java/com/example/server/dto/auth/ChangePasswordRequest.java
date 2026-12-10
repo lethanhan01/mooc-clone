@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ChangePasswordRequest(
-        String token,
+        String username,
         String currentPassword,
         String newPassword
 ) {}

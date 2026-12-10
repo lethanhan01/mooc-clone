@@ -58,15 +58,12 @@ describe('AppRoutes', () => {
   })
 
   it('redirects teacher to /teacher/dashboard when accessing /', async () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: '1',
-        email: 'teacher.le@mooc.local',
-        fullName: 'Thầy Lê Văn Hướng',
-        roles: ['teacher'],
-      },
-      'valid_token'
-    )
+    useAuthStore.getState().setAuth({
+      userId: '1',
+      email: 'teacher.le@mooc.local',
+      fullName: 'Thầy Lê Văn Hướng',
+      roles: ['teacher'],
+    })
 
     renderWithClient(
       <MemoryRouter initialEntries={['/']}>
@@ -80,15 +77,12 @@ describe('AppRoutes', () => {
   })
 
   it('renders profile page when navigating to /profile as an authenticated user', async () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: 'student_1',
-        email: 'student@mooc.local',
-        fullName: 'Nguyễn Văn Học Sinh',
-        roles: ['student'],
-      },
-      'valid_token'
-    )
+    useAuthStore.getState().setAuth({
+      userId: 'student_1',
+      email: 'student@mooc.local',
+      fullName: 'Nguyễn Văn Học Sinh',
+      roles: ['student'],
+    })
 
     renderWithClient(
       <MemoryRouter initialEntries={['/profile']}>
@@ -107,15 +101,12 @@ describe('AppRoutes', () => {
   })
 
   it('renders student dashboard when authenticated student accesses /student', async () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: 'student_1',
-        email: 'student@mooc.local',
-        fullName: 'Nguyễn Văn Học Sinh',
-        roles: ['student'],
-      },
-      'valid_token'
-    )
+    useAuthStore.getState().setAuth({
+      userId: 'student_1',
+      email: 'student@mooc.local',
+      fullName: 'Nguyễn Văn Học Sinh',
+      roles: ['student'],
+    })
 
     renderWithClient(
       <MemoryRouter initialEntries={['/student']}>
@@ -134,15 +125,12 @@ describe('AppRoutes', () => {
   })
 
   it('renders teacher dashboard when authenticated teacher accesses /teacher', async () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: 'teacher_1',
-        email: 'teacher@mooc.local',
-        fullName: 'Thầy Lê Văn Hướng',
-        roles: ['teacher'],
-      },
-      'valid_token'
-    )
+    useAuthStore.getState().setAuth({
+      userId: 'teacher_1',
+      email: 'teacher@mooc.local',
+      fullName: 'Thầy Lê Văn Hướng',
+      roles: ['teacher'],
+    })
 
     renderWithClient(
       <MemoryRouter initialEntries={['/teacher']}>

@@ -1,5 +1,4 @@
 import { type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Info } from 'lucide-react'
 import { Modal } from './Modal'
 import { Button } from '../actions/Button'
@@ -29,12 +28,11 @@ export function ConfirmDialog({
   loading = false,
   icon,
 }: Readonly<ConfirmDialogProps>) {
-  const { t } = useTranslation('common')
   const isDanger = variant === 'danger'
   const isWarning = variant === 'warning'
 
-  const effectiveConfirmLabel = confirmLabel ?? (isDanger ? t('button.delete', 'Xác nhận') : t('button.confirm', 'Xác nhận'))
-  const effectiveCancelLabel = cancelLabel ?? t('button.cancel', 'Hủy')
+  const effectiveConfirmLabel = confirmLabel ?? (isDanger ? 'Xóa' : 'Xác nhận')
+  const effectiveCancelLabel = cancelLabel ?? 'Hủy'
 
   const defaultIcon = isDanger ? (
     <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-status-danger-bg text-status-danger-fg">

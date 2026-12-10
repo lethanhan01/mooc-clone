@@ -1,9 +1,16 @@
 import axios from 'axios'
-import i18n from './i18n'
 
 interface ApiErrorPayload {
   code?: string
   message?: string | string[]
+}
+
+const API_ERROR_MESSAGES: Record<string, string> = {
+  EMAIL_IN_USE: 'Email này đã được sử dụng',
+  LINE_AUTH_FAILED: 'Không thể xác thực với LINE. Vui lòng mở lại LIFF và thử lại.',
+  LINE_LOGIN_MEMBER_ONLY: 'Đăng nhập LINE chỉ dành cho hội viên.',
+  EMAIL_NOT_VERIFIED: 'Vui lòng xác thực email trước khi đăng nhập LINE.',
+  ACCOUNT_LOCKED: 'Tài khoản đã bị khóa. Vui lòng liên hệ phòng tập.',
 }
 
 export function isNetworkError(error: unknown): boolean {
@@ -19,18 +26,18 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export function getApiError(error: unknown, fallback?: string): string {
-  const defaultFallback = fallback ?? i18n.t('error.unknown', { ns: 'common' })
+  const defaultFallback = fallback ?? 'Đã xảy ra lỗi. Vui lòng thử lại.'
   if (!axios.isAxiosError<ApiErrorPayload>(error)) {
     return error instanceof Error ? error.message : defaultFallback
   }
 
   if (isNetworkError(error) && !error.response?.data?.message && !error.response?.data?.code) {
-    return i18n.t('error.network', { ns: 'common' }) || fallback || defaultFallback
+    return 'Không thể kết nối. Kiểm tra mạng và thử lại.'
   }
 
   const payload = error.response?.data
-  if (payload?.code && i18n.exists(`error.api.${payload.code}`, { ns: 'common' })) {
-    return i18n.t(`error.api.${payload.code}`, payload.code, { ns: 'common' })
+  if (payload?.code && API_ERROR_MESSAGES[payload.code]) {
+    return API_ERROR_MESSAGES[payload.code]
   }
 
   const message = payload?.message

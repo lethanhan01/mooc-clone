@@ -28,7 +28,6 @@ describe('RegisterPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useAuthStore.getState().clearAuth()
-    useAuthStore.getState().setHasHydrated(false)
   })
 
   it('renders registration form fields', () => {
@@ -100,16 +99,14 @@ describe('RegisterPage', () => {
     })
   })
 
-  it('auto-redirects to home path if already authenticated and hydrated', () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: '99',
-        email: 'teacher@mooc.local',
-        fullName: 'Cô Lê Hướng',
-        roles: ['teacher'],
-      },
-      'token_123'
-    )
+  it('does not auto-redirect on mount even if user is already in authStore', () => {
+    useAuthStore.getState().setAuth({
+      userId: '99',
+      username: 'teacher_huong',
+      email: 'teacher@mooc.local',
+      fullName: 'Cô Lê Hướng',
+      roles: ['teacher'],
+    })
     useAuthStore.getState().setHasHydrated(true)
 
     render(
@@ -118,6 +115,7 @@ describe('RegisterPage', () => {
       </MemoryRouter>
     )
 
-    expect(mockNavigate).toHaveBeenCalledWith('/teacher/dashboard', { replace: true })
+    expect(mockNavigate).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: /đăng ký tài khoản học sinh/i })).toBeInTheDocument()
   })
 })

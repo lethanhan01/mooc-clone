@@ -6,6 +6,7 @@ export type Role = 'student' | 'teacher'
 
 export interface AuthUser {
   userId: string
+  username?: string
   email: string
   fullName: string
   roles: Role[]
@@ -38,12 +39,10 @@ export interface UserProfileResponse {
 }
 
 export interface AuthResponse {
-  token: string
   userId: number | string
   username: string
   displayName: string
   role: string
-  expiresAt: string
 }
 
 export interface ChangePasswordRequest {

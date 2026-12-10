@@ -404,9 +404,9 @@ Tất cả các hooks trong hệ thống được liệt kê chi tiết dưới 
   }
   ```
 
-#### 3. `useLanguageSwitch`
-- **File nguồn:** [`useLanguageSwitch.ts`](useLanguageSwitch.ts)
-- **Kiểm thử:** [`useLanguageSwitch.test.ts`](useLanguageSwitch.test.ts)
+#### 3. `useLanguageSwitch` *(đã gỡ bỏ)*
+- **File nguồn:** `useLanguageSwitch.ts` *(đã xóa — hệ thống dùng duy nhất Tiếng Việt)*
+- **Kiểm thử:** `useLanguageSwitch.test.ts` *(đã xóa)*
 - **Vai trò:** Quản lý thay đổi ngôn ngữ (`vi`, `ja`, `en`), tự động đồng bộ thuộc tính `lang` và hướng văn bản `dir="ltr"|"rtl"` lên thẻ `<html>`, lưu tùy chọn vào `localStorage`.
 - **TypeScript Signature:**
   ```ts

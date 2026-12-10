@@ -926,8 +926,8 @@ import { Plus } from 'lucide-react'
 - **File nguồn:** [`ui/Breadcrumb.tsx`](ui/navigation/Breadcrumb.tsx), [`ui/Stepper.tsx`](ui/navigation/Stepper.tsx)
 - **Vai trò:** Vệt điều hướng phân cấp trang và thanh điều khiển tiến trình nhiều bước (Wizard steps).
 
-#### 5. `LanguageSwitcher`
-- **File nguồn:** [`ui/LanguageSwitcher.tsx`](ui/typography/LanguageSwitcher.tsx)
+#### 5. `LanguageSwitcher` *(đã gỡ bỏ)*
+- **File nguồn:** `ui/typography/LanguageSwitcher.tsx` *(đã xóa — hệ thống dùng duy nhất Tiếng Việt)*
 - **Vai trò:** Nút chuyển đổi nhanh ngôn ngữ i18n giữa Tiếng Việt (`vi`) và Tiếng Nhật (`ja`).
 
 ---

@@ -16,12 +16,10 @@ import com.example.server.dto.room.RoomDetailResponse;
 import com.example.server.dto.room.RoomSummaryDto;
 import com.example.server.dto.room.UpdateRoomRequest;
 import com.example.server.entity.AuditLogEntity;
-import com.example.server.entity.SessionEntity;
 import com.example.server.entity.UserEntity;
 import com.example.server.exception.AppException;
 import com.example.server.exception.ErrorCode;
 import com.example.server.repository.AuditLogRepository;
-import com.example.server.repository.SessionRepository;
 import com.example.server.repository.UserRepository;
 import com.example.server.security.SecurityUtil;
 import com.example.server.service.AuthService;
@@ -37,14 +35,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,9 +66,6 @@ public class GatewayMessageDispatcher {
 
     @Autowired
     private UserRepository userRepository;
-
-    @Autowired
-    private SessionRepository sessionRepository;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -124,14 +114,13 @@ public class GatewayMessageDispatcher {
 
             case EngineProtocolConstants.OP_AUTH_LOGIN_REQ: {
                 String action = root.path("action").asText("");
-                String rawToken = root.hasNonNull("token") ? root.get("token").asText("") : "";
                 if ("me".equalsIgnoreCase(action)) {
-                    UserProfileResponse profile = resolveCurrentUserProfile(clientId, root);
+                    UserProfileResponse profile = authService.getMe();
                     String respJson = objectMapper.writeValueAsString(profile);
                     client.sendResponse(clientId, seqId, EngineProtocolConstants.OP_AUTH_LOGIN_RESP, respJson);
                 } else if ("change-password".equalsIgnoreCase(action)) {
                     ChangePasswordRequest req = objectMapper.treeToValue(root, ChangePasswordRequest.class);
-                    authService.changePassword(rawToken, req);
+                    authService.changePassword(req);
                     String respJson = objectMapper.writeValueAsString(Map.of(
                             "success", true,
                             "message", "Đổi mật khẩu thành công"
@@ -139,7 +128,7 @@ public class GatewayMessageDispatcher {
                     client.sendResponse(clientId, seqId, EngineProtocolConstants.OP_AUTH_LOGIN_RESP, respJson);
                 } else if ("update-profile".equalsIgnoreCase(action)) {
                     UpdateProfileRequest req = objectMapper.treeToValue(root, UpdateProfileRequest.class);
-                    UserProfileResponse profile = authService.updateProfile(rawToken, req);
+                    UserProfileResponse profile = authService.updateProfile(req);
                     String respJson = objectMapper.writeValueAsString(profile);
                     client.sendResponse(clientId, seqId, EngineProtocolConstants.OP_AUTH_LOGIN_RESP, respJson);
                 } else {
@@ -355,18 +344,7 @@ public class GatewayMessageDispatcher {
             return;
         }
 
-        // 1. Ưu tiên đọc token nếu payload có gửi kèm
-        if (root.hasNonNull("token") && !root.get("token").asText().isBlank()) {
-            findUserByRawToken(root.get("token").asText().trim()).ifPresent(user -> {
-                clientSessions.put(clientId, user.getUsername());
-                SecurityUtil.setCurrentUser(user);
-            });
-            if (SecurityUtil.getCurrentUser().isPresent()) {
-                return;
-            }
-        }
-
-        // 2. Tra cứu theo username từ payload hoặc phiên đã lưu của clientId
+        // 1. Tra cứu theo username từ payload hoặc ánh xạ socket clientId
         String username = root.path("username").asText("");
         if (username.isBlank()) {
             username = clientSessions.getOrDefault(clientId, "");
@@ -378,41 +356,9 @@ public class GatewayMessageDispatcher {
             }
         }
 
-        // 3. Fallback user đầu tiên trong DB cho môi trường test / ẩn danh
+        // 2. Fallback user đầu tiên trong DB cho môi trường test / ẩn danh
         if (userRepository != null) {
             userRepository.findAll().stream().findFirst().ifPresent(SecurityUtil::setCurrentUser);
-        }
-    }
-
-    private UserProfileResponse resolveCurrentUserProfile(long clientId, JsonNode root) {
-        if (root.hasNonNull("token") && !root.get("token").asText().isBlank()) {
-            return authService.getMe(root.get("token").asText().trim());
-        }
-        UserEntity user = SecurityUtil.getCurrentUser()
-                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập không tồn tại"));
-        return new UserProfileResponse(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                user.getDisplayName(),
-                user.getSystemRole().name(),
-                user.getStatus().name(),
-                user.getCreatedAt()
-        );
-    }
-
-    private Optional<UserEntity> findUserByRawToken(String rawToken) {
-        if (sessionRepository == null || rawToken.isBlank()) {
-            return Optional.empty();
-        }
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] tokenHash = digest.digest(rawToken.getBytes(StandardCharsets.UTF_8));
-            return sessionRepository.findByTokenHashAndRevokedAtIsNull(tokenHash)
-                    .filter(s -> s.getExpiresAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC)))
-                    .map(SessionEntity::getUser);
-        } catch (Exception e) {
-            return Optional.empty();
         }
     }
 

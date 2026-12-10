@@ -44,7 +44,7 @@ DROP TABLE IF EXISTS public.users CASCADE;
 DROP FUNCTION IF EXISTS public.set_updated_at() CASCADE;
 
 -- ============================================================
--- 1. USERS AND SESSIONS
+-- 1. USERS
 -- ============================================================
 
 CREATE TABLE public.users (
@@ -68,23 +68,6 @@ CREATE TABLE public.users (
 -- Case-insensitive uniqueness without requiring the citext extension.
 CREATE UNIQUE INDEX uq_users_username_lower ON public.users (lower(username));
 CREATE UNIQUE INDEX uq_users_email_lower ON public.users (lower(email)) WHERE email IS NOT NULL;
-
-CREATE TABLE public.sessions (
-    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    user_id         BIGINT      NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    token_hash      BYTEA       NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at      TIMESTAMPTZ NOT NULL,
-    revoked_at      TIMESTAMPTZ,
-    last_seen_at    TIMESTAMPTZ,
-
-    CONSTRAINT uq_sessions_token_hash UNIQUE (token_hash),
-    CONSTRAINT ck_sessions_token_hash_length CHECK (octet_length(token_hash) = 32),
-    CONSTRAINT ck_sessions_expiry CHECK (expires_at > created_at),
-    CONSTRAINT ck_sessions_revoked_at CHECK (revoked_at IS NULL OR revoked_at >= created_at)
-);
-CREATE INDEX ix_sessions_user_expiry ON public.sessions (user_id, expires_at);
-CREATE INDEX ix_sessions_active_expiry ON public.sessions (expires_at) WHERE revoked_at IS NULL;
 
 -- ============================================================
 -- 2. QUESTION BANK: QUESTIONS AND OPTIONS
@@ -463,5 +446,4 @@ COMMIT;
 -- 7. On submit/deadline: verify status is IN_PROGRESS and within deadline, atomically set
 --    status = 'SUBMITTED' (or 'AUTO_SUBMITTED'), submitted_at and graded_at.
 -- 8. A client must never receive is_correct before exam completion.
--- 9. Store only a 32-byte hash (SHA-256) of the opaque session token in sessions.token_hash.
--- 10. Audit logs must never log secrets or passwords in metadata.
+-- 9. Audit logs must never log secrets or passwords in metadata.

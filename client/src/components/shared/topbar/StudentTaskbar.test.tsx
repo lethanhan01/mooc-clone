@@ -10,15 +10,12 @@ describe('Student Taskbar Layout vs Teacher Sidebar Layout', () => {
   })
 
   it('renders top horizontal StudentTaskbar without sidebar and without Phòng thi của bạn for student role', () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: 'stu_1',
-        email: 'alice@mooc.local',
-        fullName: 'Nguyễn Thị Alice',
-        roles: ['student'],
-      },
-      'token'
-    )
+    useAuthStore.getState().setAuth({
+      userId: 'stu_1',
+      email: 'alice@mooc.local',
+      fullName: 'Nguyễn Thị Alice',
+      roles: ['student'],
+    })
 
     render(
       <MemoryRouter initialEntries={['/student/history']}>
@@ -48,15 +45,12 @@ describe('Student Taskbar Layout vs Teacher Sidebar Layout', () => {
   })
 
   it('keeps vertical left Sidebar for teacher role', () => {
-    useAuthStore.getState().setAuth(
-      {
-        userId: 'teacher_1',
-        email: 'admin@mooc.local',
-        fullName: 'Giáo viên Quản trị',
-        roles: ['teacher'],
-      },
-      'token'
-    )
+    useAuthStore.getState().setAuth({
+      userId: 'teacher_1',
+      email: 'admin@mooc.local',
+      fullName: 'Giáo viên Quản trị',
+      roles: ['teacher'],
+    })
 
     render(
       <MemoryRouter initialEntries={['/teacher/dashboard']}>

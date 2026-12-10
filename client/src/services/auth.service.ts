@@ -30,24 +30,24 @@ export const authService = {
   },
 
   async changePassword(payload: ChangePasswordRequest): Promise<{ success: boolean; message: string }> {
-    const token = useAuthStore.getState().token
+    const username = useAuthStore.getState().user?.username || useAuthStore.getState().user?.studentId
     return gatewayClient.request<{ success: boolean; message: string }>(
       GATEWAY_OPCODES.AUTH_LOGIN_REQ,
       {
         action: 'change-password',
-        token,
+        ...(username ? { username } : {}),
         ...payload,
       }
     )
   },
 
   async updateProfile(payload: UpdateProfileRequest): Promise<UserProfileResponse> {
-    const token = useAuthStore.getState().token
+    const username = useAuthStore.getState().user?.username || useAuthStore.getState().user?.studentId
     return gatewayClient.request<UserProfileResponse>(
       GATEWAY_OPCODES.AUTH_LOGIN_REQ,
       {
         action: 'update-profile',
-        token,
+        ...(username ? { username } : {}),
         ...payload,
       }
     )
@@ -60,6 +60,6 @@ export const authService = {
   },
 
   async logout(): Promise<void> {
-    useAuthStore.getState().clearAuth(true)
+    useAuthStore.getState().clearAuth()
   },
 }

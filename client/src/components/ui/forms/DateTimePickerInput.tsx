@@ -3,8 +3,7 @@ import { DayPicker } from 'react-day-picker'
 import { Popover } from 'radix-ui'
 import { Calendar, Clock3 } from 'lucide-react'
 import { format, parse, isValid } from 'date-fns'
-import { vi, ja } from 'date-fns/locale'
-import { useTranslation } from 'react-i18next'
+import { vi } from 'date-fns/locale'
 import { cn } from '@/utils'
 import { Button } from '../actions/Button'
 import { Input } from './Input'
@@ -80,9 +79,7 @@ export function DateTimePickerInput({
   minuteStep = 5,
   error,
 }: Readonly<DateTimePickerInputProps>) {
-  const { t, i18n } = useTranslation('common')
-  const effectivePlaceholder = placeholder ?? t('datePicker.placeholder', 'DD/MM/YYYY HH:mm')
-  const calendarLocale = i18n.language === 'ja' ? ja : vi
+  const effectivePlaceholder = placeholder ?? 'DD/MM/YYYY HH:mm'
   const [open, setOpen] = useState(false)
 
   const [datePart, timePart] = (value || '').split('T')
@@ -155,7 +152,7 @@ export function DateTimePickerInput({
             mode="single"
             selected={validDate}
             onSelect={handleDateSelect}
-            locale={calendarLocale}
+            locale={vi}
             fromDate={calendarFromDate}
             toDate={calendarToDate}
             captionLayout="dropdown"
@@ -169,7 +166,7 @@ export function DateTimePickerInput({
             <div className="mb-2 flex items-center gap-1.5">
               <Clock3 size={13} className="text-fg-muted" />
               <span className="text-xs font-medium text-fg-secondary">
-                {t('datePicker.time', 'Thời gian')}
+                Thời gian
               </span>
               {selectedHour !== undefined && (
                 <span className="ml-auto font-mono text-sm font-semibold text-action-accent">
@@ -184,7 +181,7 @@ export function DateTimePickerInput({
                 min={0}
                 max={23}
                 step={1}
-                aria-label={t('common:time.hour', 'Giờ (HH)')}
+                aria-label="Giờ (HH)"
                 value={selectedHour ?? ''}
                 onChange={(e) => handleHourSelect(Number(e.target.value))}
                 className="w-16 text-center font-mono min-h-[44px]"
@@ -196,7 +193,7 @@ export function DateTimePickerInput({
                 min={0}
                 max={59}
                 step={minuteStep}
-                aria-label={t('common:time.minute', 'Phút (MM)')}
+                aria-label="Phút (MM)"
                 value={selectedMinute ?? ''}
                 onChange={(e) => handleMinuteSelect(Number(e.target.value))}
                 className="w-16 text-center font-mono min-h-[44px]"

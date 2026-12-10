@@ -34,20 +34,20 @@ export function useSubmitExamMutation() {
 
 export function useAttemptResultQuery(attemptId: number | string | null | undefined) {
   const idNum = attemptId ? Number(attemptId) : null
-  const token = useAuthStore((s) => s.token)
+  const username = useAuthStore((s) => s.user?.username || s.user?.studentId)
   return useQuery({
     queryKey: queryKeys.attempts.detail(String(attemptId)),
-    queryFn: () => attemptService.getResult(idNum!, token),
+    queryFn: () => attemptService.getResult(idNum!, username),
     enabled: Boolean(idNum && !Number.isNaN(idNum)),
   })
 }
 
 export function useMyAttemptsQuery() {
   const userId = useAuthStore((s) => s.user?.userId)
-  const token = useAuthStore((s) => s.token)
+  const username = useAuthStore((s) => s.user?.username || s.user?.studentId)
   return useQuery({
     queryKey: queryKeys.attempts.list({ userId: userId ?? 'anon' }),
-    queryFn: () => attemptService.getMyAttempts(token),
+    queryFn: () => attemptService.getMyAttempts(username),
     enabled: Boolean(userId),
   })
 }

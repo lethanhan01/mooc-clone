@@ -1,4 +1,3 @@
-import { useTranslation } from 'react-i18next'
 import { cn } from '@/utils/cn'
 import type { SpinnerProps, PageLoaderProps } from './spinner.types'
 
@@ -22,10 +21,9 @@ export function PageLoader({
   minHeight = '60vh',
   size = 36,
 }: Readonly<PageLoaderProps>) {
-  const { t } = useTranslation('common')
   return (
     <output
-      aria-label={t('loading')}
+      aria-label="Đang tải..."
       className={cn(
         'flex w-full items-center justify-center text-action-primary',
         className
@@ -39,10 +37,9 @@ export function PageLoader({
 
 // Loader phủ toàn màn hình cho fallback route-level (App, AuthLayout).
 export function FullScreenLoader() {
-  const { t } = useTranslation('common')
   return (
     <output
-      aria-label={t('loading')}
+      aria-label="Đang tải..."
       className="flex min-h-screen w-full items-center justify-center bg-surface-base text-action-primary"
     >
       <Spinner size={44} />

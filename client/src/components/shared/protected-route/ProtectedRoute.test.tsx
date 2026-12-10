@@ -48,7 +48,6 @@ describe('ProtectedRoute', () => {
   beforeEach(() => {
     useAuthStore.setState({
       user: null,
-      token: null,
       isAuthenticated: false,
       hasHydrated: true,
     })
@@ -87,7 +86,7 @@ describe('ProtectedRoute', () => {
       roles: ['student'],
       memberId: '10',
     }
-    useAuthStore.getState().setAuth(user, 'token')
+    useAuthStore.getState().setAuth(user)
 
     renderProtectedRoute('/member', ['student'])
 

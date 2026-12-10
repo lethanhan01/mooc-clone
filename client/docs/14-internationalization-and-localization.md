@@ -558,7 +558,7 @@ Phần này tiến hành giải phẫu trực tiếp các tệp tin liên quan �
 * [`src/utils/date.ts`](../src/utils/date.ts):
   * **Điểm sáng:** Đã cấu hình chỉ định rõ ràng `timeZone: 'Asia/Ho_Chi_Minh'` trong các hàm `formatDate`, `formatDateTime`, `formatTime`. Có hàm `getIntlLocale()` đồng bộ động giữa `vi-VN` và `ja-JP`.
   * **Khoảng trống (Gap):** Tại mỗi lần gọi hàm `formatDate()`, một đối tượng `new Intl.DateTimeFormat()` mới lại được khởi tạo (chưa có Map Cache Singleton). Khi render bảng danh sách 1.000 lịch tập hoặc điểm danh, việc này sẽ tạo áp lực rác bộ nhớ đáng kể lên trình thu gom rác (Garbage Collector).
-* [`src/lib/i18n.ts`](../src/lib/i18n.ts):
+* `src/lib/i18n.ts` *(đã xóa khỏi mã nguồn — ứng dụng hiện chỉ sử dụng Tiếng Việt)*:
   * **Điểm sáng:** Đã hỗ trợ song ngữ xuất sắc giữa `vi` (Tiếng Việt) và `ja` (Tiếng Nhật) phục vụ khách hàng LINE LIFF. Tách từ điển theo 9 namespaces nghiệp vụ (`common`, `auth`, `member`, `trainer`, `staff`, `owner`, `home`, `validation`, `chat`). Cấu hình `detection` qua `localStorage` với key `gym-locale`.
   * **Khoảng trống (Gap):** Đang sử dụng phương pháp `import` tĩnh toàn bộ 18 file JSON từ điển tại đầu file `i18n.ts`. Toàn bộ dữ liệu dịch của cả Tiếng Việt và Tiếng Nhật bị đóng gói chung vào bundle chính ban đầu. Khi hệ sinh thái mở rộng với hàng nghìn chuỗi khóa, cần di chuyển sang Lazy Namespace Loading để giảm Initial Bundle Size.
 * `src/lib/notification-i18n.ts`:

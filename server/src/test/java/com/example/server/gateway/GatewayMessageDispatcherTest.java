@@ -7,7 +7,6 @@ import com.example.server.dto.question.QuestionResponse;
 import com.example.server.dto.room.RoomDetailResponse;
 import com.example.server.dto.room.RoomSummaryDto;
 import com.example.server.repository.AuditLogRepository;
-import com.example.server.repository.SessionRepository;
 import com.example.server.repository.UserRepository;
 import com.example.server.service.AuthService;
 import com.example.server.service.ExamAttemptService;
@@ -52,8 +51,6 @@ class GatewayMessageDispatcherTest {
     @Mock
     private UserRepository userRepository;
     @Mock
-    private SessionRepository sessionRepository;
-    @Mock
     private GatewayWorkerClient workerClient;
 
     private GatewayMessageDispatcher dispatcher;
@@ -69,7 +66,6 @@ class GatewayMessageDispatcherTest {
         ReflectionTestUtils.setField(dispatcher, "questionService", questionService);
         ReflectionTestUtils.setField(dispatcher, "auditLogRepository", auditLogRepository);
         ReflectionTestUtils.setField(dispatcher, "userRepository", userRepository);
-        ReflectionTestUtils.setField(dispatcher, "sessionRepository", sessionRepository);
         ReflectionTestUtils.setField(dispatcher, "objectMapper", objectMapper);
     }
 
@@ -86,8 +82,7 @@ class GatewayMessageDispatcherTest {
     @DisplayName("OP_AUTH_LOGIN_REQ đăng nhập thành công và lưu phiên theo clientId")
     void handleLogin_SavesSessionAndResponds() throws Exception {
         AuthResponse authResp = new AuthResponse(
-                "tok_123", 1L, "student_alice", "Alice", "STUDENT",
-                OffsetDateTime.now(ZoneOffset.UTC).plusDays(7)
+                1L, "student_alice", "Alice", "STUDENT"
         );
         when(authService.login(any())).thenReturn(authResp);
 
@@ -105,22 +100,22 @@ class GatewayMessageDispatcherTest {
         EngineHeader pwdHeader = new EngineHeader(EngineProtocolConstants.OP_AUTH_LOGIN_REQ, 12L, 7L, 80);
         dispatcher.handleMessage(
                 pwdHeader,
-                "{\"action\":\"change-password\",\"token\":\"tok_123\",\"currentPassword\":\"old\",\"newPassword\":\"newpass123\"}",
+                "{\"action\":\"change-password\",\"username\":\"student_alice\",\"currentPassword\":\"old\",\"newPassword\":\"newpass123\"}",
                 workerClient
         );
-        verify(authService).changePassword(eq("tok_123"), any());
+        verify(authService).changePassword(any());
 
         UserProfileResponse updated = new UserProfileResponse(
                 1L, "student_alice", "alice@mooc.local", "Nguyễn Thị Alice", "STUDENT", "ACTIVE", OffsetDateTime.now(ZoneOffset.UTC)
         );
-        when(authService.updateProfile(eq("tok_123"), any())).thenReturn(updated);
+        when(authService.updateProfile(any())).thenReturn(updated);
         EngineHeader profHeader = new EngineHeader(EngineProtocolConstants.OP_AUTH_LOGIN_REQ, 13L, 7L, 80);
         dispatcher.handleMessage(
                 profHeader,
-                "{\"action\":\"update-profile\",\"token\":\"tok_123\",\"displayName\":\"Nguyễn Thị Alice\",\"email\":\"alice@mooc.local\"}",
+                "{\"action\":\"update-profile\",\"username\":\"student_alice\",\"displayName\":\"Nguyễn Thị Alice\",\"email\":\"alice@mooc.local\"}",
                 workerClient
         );
-        verify(authService).updateProfile(eq("tok_123"), any());
+        verify(authService).updateProfile(any());
     }
 
     @Test

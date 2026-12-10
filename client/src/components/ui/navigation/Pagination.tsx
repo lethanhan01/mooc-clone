@@ -1,5 +1,4 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
 import { Button } from '../actions/Button'
 import { cn } from '@/utils'
 
@@ -22,8 +21,6 @@ export function Pagination({
   className,
   showItemCount = false,
 }: Readonly<PaginationProps>) {
-  const { t } = useTranslation('common')
-
   if (totalPages <= 1 && !totalItems) return null
 
   const getPageNumbers = () => {
@@ -57,15 +54,10 @@ export function Pagination({
         <div className="text-xs text-fg-secondary">
           {pageSize ? (
             <span>
-              {t('pagination.showing', {
-                from: Math.min((page - 1) * pageSize + 1, totalItems),
-                to: Math.min(page * pageSize, totalItems),
-                total: totalItems,
-                defaultValue: `Hiển thị ${Math.min((page - 1) * pageSize + 1, totalItems)} - ${Math.min(page * pageSize, totalItems)} trên ${totalItems}`,
-              })}
+              {`Hiển thị ${Math.min((page - 1) * pageSize + 1, totalItems)} - ${Math.min(page * pageSize, totalItems)} trên ${totalItems}`}
             </span>
           ) : (
-            <span>{t('pagination.totalItems', { total: totalItems, defaultValue: `Tổng: ${totalItems}` })}</span>
+            <span>{`Tổng: ${totalItems}`}</span>
           )}
         </div>
       )}
@@ -76,7 +68,7 @@ export function Pagination({
           size="compact"
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
-          aria-label={t('pagination.prev', 'Trang trước')}
+          aria-label="Trang trước"
         >
           <ChevronLeft size={16} />
         </Button>
@@ -117,7 +109,7 @@ export function Pagination({
           size="compact"
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
-          aria-label={t('pagination.next', 'Trang sau')}
+          aria-label="Trang sau"
         >
           <ChevronRight size={16} />
         </Button>

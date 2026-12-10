@@ -180,7 +180,7 @@ const sanitizedMember = maskObjectPII({
 
 ### 5.1 Cấu Hình i18next Đa Ngôn Ngữ (`i18n.ts`)
 
-Module [`i18n.ts`](i18n.ts) khởi tạo thư viện `i18next` và `react-i18next`, thiết lập song ngữ Tiếng Việt (`vi`) làm mặc định và Tiếng Nhật (`ja`).
+Module `i18n.ts` *(đã gỡ bỏ)* trước đây khởi tạo thư viện `i18next` và `react-i18next` cho song ngữ Tiếng Việt (`vi`) và Tiếng Nhật (`ja`). Hiện ứng dụng sử dụng duy nhất Tiếng Việt.
 - Tự động phát hiện ngôn ngữ qua `i18next-browser-languagedetector`.
 - Nạp động tài nguyên từ `locales/` theo các namespace nghiệp vụ (common, auth, member, trainer, staff, owner).
 - Khóa chế độ `escapeValue: false` để tương thích hoàn toàn với React JSX (React đã tự động chống XSS).
@@ -238,8 +238,8 @@ Khi nâng cấp hoặc mở rộng tầng thư viện, lập trình viên cần 
 
 ### 7.3 Cụm 3: Internationalization Engine
 
-#### 5. `i18n.ts`
-- **File nguồn:** [`i18n.ts`](i18n.ts)
+#### 5. `i18n.ts` *(đã gỡ bỏ)*
+- **File nguồn:** `i18n.ts` *(đã xóa — hệ thống dùng duy nhất Tiếng Việt)*
 - **Vai trò:** Cấu hình và khởi tạo thư viện `i18next`, thiết lập ngôn ngữ mặc định (`vi`), nạp các tài nguyên dịch thuật từ `locales/`.
 
 #### 6. `notification-i18n.ts`

@@ -13,15 +13,12 @@ describe('ProfilePage & TopbarAvatarDropdown role-specific password change', () 
 
   describe('Teacher role', () => {
     beforeEach(() => {
-      useAuthStore.getState().setAuth(
-        {
-          userId: 'teacher_1',
-          email: 'admin@mooc.local',
-          fullName: 'Giáo viên Quản trị',
-          roles: ['teacher'],
-        },
-        'token'
-      )
+      useAuthStore.getState().setAuth({
+        userId: 'teacher_1',
+        email: 'admin@mooc.local',
+        fullName: 'Giáo viên Quản trị',
+        roles: ['teacher'],
+      })
     })
 
     it('renders teacher ProfilePage without password change fields and saves profile updates', () => {
@@ -66,16 +63,13 @@ describe('ProfilePage & TopbarAvatarDropdown role-specific password change', () 
 
   describe('Student role', () => {
     beforeEach(() => {
-      useAuthStore.getState().setAuth(
-        {
-          userId: '4',
-          studentId: 'student_alice',
-          email: 'alice@mooc.local',
-          fullName: 'Nguyễn Thị Alice',
-          roles: ['student'],
-        },
-        'student-token-123'
-      )
+      useAuthStore.getState().setAuth({
+        userId: '4',
+        studentId: 'student_alice',
+        email: 'alice@mooc.local',
+        fullName: 'Nguyễn Thị Alice',
+        roles: ['student'],
+      })
     })
 
     it('renders Đổi mật khẩu section for student and validates inputs before calling backend', async () => {
