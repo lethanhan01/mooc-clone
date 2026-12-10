@@ -1,5 +1,6 @@
 import { gatewayClient, GATEWAY_OPCODES } from './gatewayClient'
 import type {
+  AttemptHistoryItem,
   AttemptResultResponse,
   StartAttemptRequest,
   SubmitAnswerRequest,
@@ -18,7 +19,18 @@ export const attemptService = {
     return gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId })
   },
 
-  async getResult(attemptId: number): Promise<AttemptResultResponse> {
-    return gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, action: 'result' })
+  async getResult(attemptId: number, token?: string | null): Promise<AttemptResultResponse> {
+    return gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
+      attemptId,
+      action: 'result',
+      ...(token ? { token } : {}),
+    })
+  },
+
+  async getMyAttempts(token?: string | null): Promise<AttemptHistoryItem[]> {
+    return gatewayClient.request<AttemptHistoryItem[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, {
+      type: 'my-attempts',
+      ...(token ? { token } : {}),
+    })
   },
 }

@@ -12,8 +12,6 @@ const DashboardLayout = lazy(() => import('@/layouts/DashboardLayout'))
 const AuthLayout = lazy(() => import('@/layouts/AuthLayout'))
 const ExamLayout = lazy(() => import('@/layouts/ExamLayout'))
 
-const DesignSystemShowcasePage = lazy(() => import('@/pages/dev/DesignSystemShowcasePage'))
-
 export function RoleHomeRedirect() {
   const user = useAuthStore((s) => s.user)
   if (!user) return <Navigate to="/login" replace />
@@ -30,7 +28,6 @@ export function AppRoutes() {
       <Route element={<ProtectedRoute />}>
         <Route element={<DashboardLayout />}>
           {profileRoutes}
-          <Route path="/showcase" element={<DesignSystemShowcasePage />} />
           {teacherRoutes}
           {studentDashboardRoutes}
         </Route>
@@ -41,7 +38,7 @@ export function AppRoutes() {
       </Route>
 
       <Route path="/dashboard" element={<RoleHomeRedirect />} />
-      <Route path="/exams" element={<Navigate to="/student/rooms" replace />} />
+      <Route path="/exams" element={<Navigate to="/student/dashboard" replace />} />
       <Route path="/questions" element={<Navigate to="/teacher/rooms" replace />} />
       <Route path="/practice" element={<Navigate to="/student/practice" replace />} />
       <Route path="/history" element={<Navigate to="/student/history" replace />} />

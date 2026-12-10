@@ -46,3 +46,13 @@ export interface AuthResponse {
   expiresAt: string
 }
 
+export interface ChangePasswordRequest {
+  currentPassword: string
+  newPassword: string
+}
+
+export interface UpdateProfileRequest {
+  displayName: string
+  email: string
+}
+

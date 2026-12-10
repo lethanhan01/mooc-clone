@@ -103,6 +103,10 @@ export default function TeacherRoomQuestionsPage() {
       toast.error('Vui lòng nhập nội dung cho ít nhất một đáp án')
       return
     }
+    if (!selected.options.some((o) => o.isCorrect)) {
+      toast.error('Vui lòng chọn ít nhất một đáp án đúng')
+      return
+    }
 
     setSaving(true)
     try {
@@ -279,10 +283,9 @@ export default function TeacherRoomQuestionsPage() {
                       label="Đáp án đúng"
                       checked={opt.isCorrect}
                       onCheckedChange={(checked) => {
-                        const options = selected.options.map((o, j) => ({
-                          ...o,
-                          isCorrect: j === oi ? Boolean(checked) : false,
-                        }))
+                        const options = selected.options.map((o, j) =>
+                          j === oi ? { ...o, isCorrect: Boolean(checked) } : o
+                        )
                         patchDraft({ options })
                       }}
                     />

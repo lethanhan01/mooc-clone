@@ -2,7 +2,6 @@ import { History } from 'lucide-react'
 import { Heading, Text } from '@/components/ui/typography'
 import { ButtonLink } from '@/components/ui/actions'
 import { CourseCard } from '@/components/student/CourseCard'
-import { PasswordReminderBanner } from '@/components/student/PasswordReminderBanner'
 import { MOCK_STUDENT_COURSES } from '@/mocks/teacher-workflow.fixtures'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -26,8 +25,6 @@ export default function StudentDashboardPage() {
           Lịch sử
         </ButtonLink>
       </header>
-
-      <PasswordReminderBanner />
 
       <ul className="m-0 list-none space-y-4 p-0">
         {MOCK_STUDENT_COURSES.map((course) => (

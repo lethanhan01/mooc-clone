@@ -136,7 +136,7 @@ export default function TeacherQuestionBanksPage() {
                   </Badge>
                 </header>
                 <Text size="sm" tone="muted" className="mb-2 block">
-                  {subject?.code} · {bank.description}
+                  {[subject?.code, bank.subjectName ?? subject?.name, bank.description].filter(Boolean).join(' · ')}
                 </Text>
                 {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Tag row] */}
                 <div className="mb-3 flex flex-wrap gap-1.5">

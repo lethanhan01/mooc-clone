@@ -4,8 +4,10 @@ import com.example.server.dto.attempt.AttemptResultResponse;
 import com.example.server.dto.attempt.StartAttemptRequest;
 import com.example.server.dto.audit.AuditLogResponse;
 import com.example.server.dto.auth.AuthResponse;
+import com.example.server.dto.auth.ChangePasswordRequest;
 import com.example.server.dto.auth.LoginRequest;
 import com.example.server.dto.auth.RegisterRequest;
+import com.example.server.dto.auth.UpdateProfileRequest;
 import com.example.server.dto.auth.UserProfileResponse;
 import com.example.server.dto.question.CreateQuestionRequest;
 import com.example.server.dto.question.QuestionResponse;
@@ -121,8 +123,23 @@ public class GatewayMessageDispatcher {
             }
 
             case EngineProtocolConstants.OP_AUTH_LOGIN_REQ: {
-                if ("me".equalsIgnoreCase(root.path("action").asText())) {
+                String action = root.path("action").asText("");
+                String rawToken = root.hasNonNull("token") ? root.get("token").asText("") : "";
+                if ("me".equalsIgnoreCase(action)) {
                     UserProfileResponse profile = resolveCurrentUserProfile(clientId, root);
+                    String respJson = objectMapper.writeValueAsString(profile);
+                    client.sendResponse(clientId, seqId, EngineProtocolConstants.OP_AUTH_LOGIN_RESP, respJson);
+                } else if ("change-password".equalsIgnoreCase(action)) {
+                    ChangePasswordRequest req = objectMapper.treeToValue(root, ChangePasswordRequest.class);
+                    authService.changePassword(rawToken, req);
+                    String respJson = objectMapper.writeValueAsString(Map.of(
+                            "success", true,
+                            "message", "Đổi mật khẩu thành công"
+                    ));
+                    client.sendResponse(clientId, seqId, EngineProtocolConstants.OP_AUTH_LOGIN_RESP, respJson);
+                } else if ("update-profile".equalsIgnoreCase(action)) {
+                    UpdateProfileRequest req = objectMapper.treeToValue(root, UpdateProfileRequest.class);
+                    UserProfileResponse profile = authService.updateProfile(rawToken, req);
                     String respJson = objectMapper.writeValueAsString(profile);
                     client.sendResponse(clientId, seqId, EngineProtocolConstants.OP_AUTH_LOGIN_RESP, respJson);
                 } else {
@@ -154,6 +171,8 @@ public class GatewayMessageDispatcher {
 
                 if ("questions".equalsIgnoreCase(type)) {
                     responseData = questionService.findAll();
+                } else if ("my-attempts".equalsIgnoreCase(type)) {
+                    responseData = examAttemptService.getMyAttempts();
                 } else if (root.hasNonNull("topic")) {
                     responseData = questionService.findByTopic(root.get("topic").asText());
                 } else if (root.hasNonNull("questionId")) {

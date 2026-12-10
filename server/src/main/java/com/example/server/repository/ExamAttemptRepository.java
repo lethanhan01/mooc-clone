@@ -16,5 +16,7 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttemptEntity, 
 
     Optional<ExamAttemptEntity> findByRoomIdAndUserId(Long roomId, Long userId);
     List<ExamAttemptEntity> findByUserId(Long userId);
+    @EntityGraph(attributePaths = {"user", "room"})
+    List<ExamAttemptEntity> findByUserIdOrderByStartedAtDesc(Long userId);
     List<ExamAttemptEntity> findByRoomId(Long roomId);
 }

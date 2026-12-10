@@ -39,6 +39,25 @@ export const GATEWAY_OPCODES = {
 
 export type GatewayOpcode = (typeof GATEWAY_OPCODES)[keyof typeof GATEWAY_OPCODES];
 
+const BROWSER_SESSION_KEY = 'mooc-gateway-tab-id';
+
+function getBrowserSessionId(): string {
+  if (typeof window === 'undefined') return 'default';
+  try {
+    let id = window.sessionStorage.getItem(BROWSER_SESSION_KEY);
+    if (!id) {
+      id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      window.sessionStorage.setItem(BROWSER_SESSION_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'default';
+  }
+}
+
 export const gatewayClient = {
   /**
    * Kiểm tra xem ứng dụng đang chạy trong môi trường Electron Desktop hay không.
@@ -55,10 +74,24 @@ export const gatewayClient = {
       return window.gatewayApi.request<T>(msgType, payload);
     }
 
-    console.warn(
-      `[GATEWAY-CLIENT] Ứng dụng đang chạy ở chế độ Web Browser thuần. Yêu cầu 0x${msgType.toString(16)} được chuyển tiếp tới Fallback Mock.`
-    );
-    throw new Error('Tính năng này yêu cầu kết nối qua ứng dụng Desktop (Electron + C Gateway).');
+    const response = await fetch('/__gateway', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Gateway-Session': getBrowserSessionId(),
+      },
+      body: JSON.stringify({ msgType, payload }),
+    });
+
+    const data = (await response.json().catch(() => null)) as
+      | (T & { error?: boolean; message?: string })
+      | null;
+
+    if (!response.ok || (data && typeof data === 'object' && data.error === true)) {
+      throw new Error(data?.message || 'Không thể kết nối tới C Communication Engine (C Gateway).');
+    }
+
+    return data as T;
   },
 
   /**
@@ -68,7 +101,22 @@ export const gatewayClient = {
     if (this.isDesktop() && window.gatewayApi) {
       return window.gatewayApi.onPush(callback);
     }
-    return () => {};
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      return () => {};
+    }
+    const source = new EventSource(
+      `/__gateway/events?session=${encodeURIComponent(getBrowserSessionId())}`
+    );
+    source.onmessage = (event) => {
+      try {
+        callback(JSON.parse(event.data));
+      } catch {
+        // ignore malformed broadcast payload
+      }
+    };
+    return () => {
+      source.close();
+    };
   },
 
   /**
@@ -77,6 +125,16 @@ export const gatewayClient = {
   async getStatus(): Promise<{ connected: boolean; host: string; port: number }> {
     if (this.isDesktop() && window.gatewayApi) {
       return window.gatewayApi.getStatus();
+    }
+    try {
+      const response = await fetch(
+        `/__gateway/status?session=${encodeURIComponent(getBrowserSessionId())}`
+      );
+      if (response.ok) {
+        return (await response.json()) as { connected: boolean; host: string; port: number };
+      }
+    } catch {
+      // ignore network error when dev bridge unavailable
     }
     return { connected: false, host: '127.0.0.1', port: 9000 };
   },

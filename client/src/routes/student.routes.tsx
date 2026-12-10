@@ -3,7 +3,6 @@ import { Route, Navigate } from 'react-router-dom'
 import { ProtectedRoute } from '@/components/shared/protected-route/ProtectedRoute'
 
 const StudentDashboardPage = lazy(() => import('@/pages/student/StudentDashboardPage'))
-const StudentRoomsPage = lazy(() => import('@/pages/student/StudentRoomsPage'))
 const StudentWaitingRoomPage = lazy(() => import('@/pages/student/StudentWaitingRoomPage'))
 const StudentLiveExamPage = lazy(() => import('@/pages/student/StudentLiveExamPage'))
 const StudentExamSummaryPage = lazy(() => import('@/pages/student/StudentExamSummaryPage'))
@@ -17,7 +16,6 @@ export const studentDashboardRoutes = (
   <Route element={<ProtectedRoute allowedRoles={['student']} />}>
     <Route path="/student" element={<Navigate to="/student/dashboard" replace />} />
     <Route path="/student/dashboard" element={<StudentDashboardPage />} />
-    <Route path="/student/rooms" element={<StudentRoomsPage />} />
     <Route path="/student/rooms/:roomId/waiting" element={<StudentWaitingRoomPage />} />
     <Route path="/student/rooms/:roomId/summary" element={<StudentExamSummaryPage />} />
     <Route path="/student/rooms/:roomId/review" element={<StudentExamReviewPage />} />

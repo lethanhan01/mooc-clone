@@ -1,8 +1,10 @@
 package com.example.server.service.impl;
 
 import com.example.server.dto.auth.AuthResponse;
+import com.example.server.dto.auth.ChangePasswordRequest;
 import com.example.server.dto.auth.LoginRequest;
 import com.example.server.dto.auth.RegisterRequest;
+import com.example.server.dto.auth.UpdateProfileRequest;
 import com.example.server.dto.auth.UserProfileResponse;
 import com.example.server.entity.SessionEntity;
 import com.example.server.entity.UserEntity;
@@ -12,6 +14,7 @@ import com.example.server.exception.AppException;
 import com.example.server.exception.ErrorCode;
 import com.example.server.repository.SessionRepository;
 import com.example.server.repository.UserRepository;
+import com.example.server.security.SecurityUtil;
 import com.example.server.service.AuthService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -118,6 +121,53 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional(readOnly = true)
     public UserProfileResponse getMe(String rawToken) {
+        UserEntity user = resolveSessionUser(rawToken);
+        return toUserProfile(user);
+    }
+
+    @Override
+    public void changePassword(String rawToken, ChangePasswordRequest request) {
+        if (request == null || request.currentPassword() == null || request.currentPassword().isBlank()) {
+            throw new AppException(ErrorCode.VALIDATION_FAILED, "Vui lòng nhập mật khẩu hiện tại");
+        }
+        if (request.newPassword() == null || request.newPassword().trim().length() < 6) {
+            throw new AppException(ErrorCode.VALIDATION_FAILED, "Mật khẩu mới phải có ít nhất 6 ký tự");
+        }
+
+        UserEntity user = resolveAuthenticatedUser(rawToken != null && !rawToken.isBlank() ? rawToken : request.token());
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new AppException(ErrorCode.VALIDATION_FAILED, "Mật khẩu hiện tại không chính xác");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
+    }
+
+    @Override
+    public UserProfileResponse updateProfile(String rawToken, UpdateProfileRequest request) {
+        if (request == null || request.displayName() == null || request.displayName().isBlank()) {
+            throw new AppException(ErrorCode.VALIDATION_FAILED, "Họ và tên hiển thị không được trống");
+        }
+        if (request.email() == null || request.email().isBlank()) {
+            throw new AppException(ErrorCode.VALIDATION_FAILED, "Địa chỉ email không được trống");
+        }
+
+        UserEntity user = resolveAuthenticatedUser(rawToken != null && !rawToken.isBlank() ? rawToken : request.token());
+        user.setDisplayName(request.displayName().trim());
+        user.setEmail(request.email().trim());
+        UserEntity saved = userRepository.save(user);
+        return toUserProfile(saved);
+    }
+
+    private UserEntity resolveAuthenticatedUser(String rawToken) {
+        if (rawToken != null && !rawToken.isBlank()) {
+            return resolveSessionUser(rawToken.trim());
+        }
+        return SecurityUtil.getCurrentUser()
+                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập không tồn tại"));
+    }
+
+    private UserEntity resolveSessionUser(String rawToken) {
         byte[] tokenHash = sha256(rawToken);
         SessionEntity session = sessionRepository.findByTokenHashAndRevokedAtIsNull(tokenHash)
                 .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn"));
@@ -126,7 +176,10 @@ public class AuthServiceImpl implements AuthService {
             throw new AppException(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập đã hết hạn");
         }
 
-        UserEntity user = session.getUser();
+        return session.getUser();
+    }
+
+    private UserProfileResponse toUserProfile(UserEntity user) {
         return new UserProfileResponse(
                 user.getId(),
                 user.getUsername(),

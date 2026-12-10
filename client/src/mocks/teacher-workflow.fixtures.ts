@@ -38,22 +38,11 @@ export interface MockQuestionBank {
   id: string
   name: string
   subjectId: string
+  subjectName?: string
   description: string
   tags: string[]
   questionCount: number
   updatedAt: string
-}
-
-export interface MockExamPaper {
-  id: string
-  bankId: string
-  title: string
-  variantIndex: number
-  durationMinutes: number
-  questionIds: string[]
-  easyRatio: number
-  mediumRatio: number
-  hardRatio: number
 }
 
 export interface MockRoom {
@@ -61,7 +50,6 @@ export interface MockRoom {
   name: string
   subjectId: string
   classCode: string
-  examPaperIds: string[]
   questionBankId: string | null
   mode: RoomMode
   status: RoomLifecycle
@@ -223,38 +211,12 @@ export const MOCK_QUESTIONS: MockQuestion[] = [
   },
 ]
 
-export const MOCK_EXAMS: MockExamPaper[] = [
-  {
-    id: 'exam-1',
-    bankId: 'bank-1',
-    title: 'Đề IT4549 — Mã A',
-    variantIndex: 1,
-    durationMinutes: 60,
-    questionIds: ['q1', 'q2', 'q3'],
-    easyRatio: 40,
-    mediumRatio: 40,
-    hardRatio: 20,
-  },
-  {
-    id: 'exam-2',
-    bankId: 'bank-1',
-    title: 'Đề IT4549 — Mã B',
-    variantIndex: 2,
-    durationMinutes: 60,
-    questionIds: ['q2', 'q3', 'q4'],
-    easyRatio: 40,
-    mediumRatio: 40,
-    hardRatio: 20,
-  },
-]
-
 export const MOCK_ROOMS: MockRoom[] = [
   {
     id: 'room-1',
     name: 'Thi cuối kỳ 2025-2 ngày 10.7 kíp 5',
     subjectId: 'sub-it4549',
     classCode: '148123',
-    examPaperIds: [],
     questionBankId: 'bank-1',
     mode: 'EXAM',
     status: 'OPEN',
@@ -269,7 +231,6 @@ export const MOCK_ROOMS: MockRoom[] = [
     name: 'Luyện tập IT4441',
     subjectId: 'sub-it4441',
     classCode: 'PUBLIC',
-    examPaperIds: [],
     questionBankId: null,
     mode: 'PRACTICE',
     status: 'OPEN',

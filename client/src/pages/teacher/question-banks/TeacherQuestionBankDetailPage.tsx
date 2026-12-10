@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { FileUp, Plus, Search, Wand2 } from 'lucide-react'
+import { FileUp, Plus, Search } from 'lucide-react'
 import { Card, Badge, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/data-display'
 import { Button, ButtonLink, SubmitButton } from '@/components/ui/actions'
 import { Form, FormField, Input } from '@/components/ui/forms'
@@ -20,11 +20,19 @@ export default function TeacherQuestionBankDetailPage() {
   const subject = subjects.find((s) => s.id === bank?.subjectId)
   const deleteQuestion = useMockTeacherStore((s) => s.deleteQuestion)
   const updateBank = useMockTeacherStore((s) => s.updateBank)
+  const updateSubject = useMockTeacherStore((s) => s.updateSubject)
   const [keyword, setKeyword] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [deleteQuestionId, setDeleteQuestionId] = useState<string | null>(null)
-  const [nameDraft, setNameDraft] = useState<{ bankId: string; name: string } | null>(null)
-  const bankName = nameDraft?.bankId === bankId ? nameDraft.name : (bank?.name ?? '')
+  const [metaDraft, setMetaDraft] = useState<{
+    bankId: string
+    bankName: string
+    subjectName: string
+  } | null>(null)
+  const [metaErrors, setMetaErrors] = useState<{ bankName?: string; subjectName?: string }>({})
+  const bankName = metaDraft?.bankId === bankId ? metaDraft.bankName : (bank?.name ?? '')
+  const subjectName =
+    metaDraft?.bankId === bankId ? metaDraft.subjectName : (bank?.subjectName ?? subject?.name ?? '')
 
   if (!bank) {
     return (
@@ -45,43 +53,86 @@ export default function TeacherQuestionBankDetailPage() {
       .toLowerCase()
     return haystack.includes(query)
   })
+  const resolvedSubjectName = bank.subjectName ?? subject?.name
+  const bankMetaLine = [subject?.code, resolvedSubjectName, bank.description].filter(Boolean).join(' · ')
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="space-y-4">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
-        <div>
+        <div className="min-w-0 flex-1">
           <Heading level={1} className="text-lg font-bold">
             {bank.name}
           </Heading>
           <Text size="sm" tone="muted">
-            {subject?.code} · {bank.description}
+            {bankMetaLine}
           </Text>
           <Form
             className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
-            aria-label="Đổi tên bộ đề"
+            aria-label="Cập nhật thông tin bộ đề"
+            noValidate
             onSubmit={(event) => {
               event.preventDefault()
-              const nextName = bankName.trim()
-              if (!nextName) {
-                toast.error('Nhập tên bộ đề')
-                return
+              const nextBankName = bankName.trim()
+              const nextSubjectName = subjectName.trim()
+              const nextErrors: { bankName?: string; subjectName?: string } = {}
+              if (!nextBankName) nextErrors.bankName = 'Nhập tên bộ đề'
+              if (!nextSubjectName) nextErrors.subjectName = 'Nhập tên môn học'
+              setMetaErrors(nextErrors)
+              if (Object.keys(nextErrors).length > 0) return
+
+              updateBank(bank.id, { name: nextBankName, subjectName: nextSubjectName })
+              if (subject) {
+                updateSubject(subject.id, { name: nextSubjectName })
               }
-              updateBank(bank.id, { name: nextName })
-              toast.success('Đã lưu tên bộ đề')
+              toast.success('Đã lưu tên bộ đề và môn học')
             }}
           >
-            <FormField id="bank-name" label="Tên bộ đề" required className="sm:min-w-72 sm:flex-1">
+            <FormField
+              id="bank-name"
+              label="Tên bộ đề"
+              error={metaErrors.bankName}
+              required
+              className="sm:min-w-56 sm:flex-1"
+            >
               <Input
                 id="bank-name"
                 value={bankName}
-                onChange={(event) => setNameDraft({ bankId, name: event.target.value })}
+                onChange={(event) => {
+                  setMetaDraft({
+                    bankId,
+                    bankName: event.target.value,
+                    subjectName,
+                  })
+                  setMetaErrors((prev) => ({ ...prev, bankName: undefined }))
+                }}
                 required
               />
             </FormField>
-            <SubmitButton variant="outline" size="sm" className="min-h-11">
-              Lưu tên
+            <FormField
+              id="bank-subject-name"
+              label="Tên môn học"
+              error={metaErrors.subjectName}
+              required
+              className="sm:min-w-56 sm:flex-1"
+            >
+              <Input
+                id="bank-subject-name"
+                value={subjectName}
+                onChange={(event) => {
+                  setMetaDraft({
+                    bankId,
+                    bankName,
+                    subjectName: event.target.value,
+                  })
+                  setMetaErrors((prev) => ({ ...prev, subjectName: undefined }))
+                }}
+                required
+              />
+            </FormField>
+            <SubmitButton variant="outline" size="sm" className="min-h-11 shrink-0">
+              Lưu thay đổi
             </SubmitButton>
           </Form>
         </div>
@@ -92,14 +143,6 @@ export default function TeacherQuestionBankDetailPage() {
           </ButtonLink>
           <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="outline" size="sm" leftIcon={<Plus size={14} />}>
             Thêm câu
-          </ButtonLink>
-          <ButtonLink
-            to={`/teacher/exams/generate?bankId=${bank.id}`}
-            variant="primary"
-            size="sm"
-            leftIcon={<Wand2 size={14} />}
-          >
-            Sinh đề
           </ButtonLink>
         </div>
       </header>

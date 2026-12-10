@@ -7,7 +7,6 @@ import { InfoNoticeBanner } from '@/components/student/InfoNoticeBanner'
 import { useRoomDetailQuery, useStartAttemptMutation } from '@/hooks/queries'
 import { useExamStore } from '@/stores/examStore'
 import { formatDuration, roomStatusLabel, roomStatusTone } from '@/lib/room-status'
-import { formatDateTime } from '@/utils/date'
 import { toast } from '@/lib/toast'
 import { MOCK_ROOMS, MOCK_SUBJECTS } from '@/mocks/teacher-workflow.fixtures'
 
@@ -78,20 +77,11 @@ export default function StudentWaitingRoomPage() {
   const status = room?.status ?? mockRoom?.status ?? 'OPEN'
   const duration = room ? formatDuration(room.durationSeconds) : `${mockRoom?.durationMinutes ?? 60} phút`
   const modeLabel = mockRoom?.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'
-  const openAt = mockRoom?.openAt ?? room?.serverNow
-  const closeAt = mockRoom?.closeAt ?? room?.endsAt
-  const durationMinutes = mockRoom?.durationMinutes ?? Math.round((room?.durationSeconds ?? 3600) / 60)
-  const milestones = [
-    { label: 'Mở phòng', at: openAt, hint: 'Phòng bắt đầu nhận sinh viên đã được phân' },
-    { label: 'Được vào', at: openAt, hint: 'Mỗi SV có thể vào lệch giờ trong khung mở–đóng' },
-    { label: 'Bắt đầu làm bài', at: openAt, hint: `Thời lượng làm bài giống nhau: ${durationMinutes} phút` },
-    { label: 'Hết giờ đóng', at: closeAt, hint: 'Hết khung vào phòng, hệ thống thu bài' },
-  ]
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Waiting layout] */
     <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[1fr_280px]">
-      <main className="space-y-4">
+      <section className="space-y-4">
         <header className="flex flex-wrap items-start justify-between gap-3">
           {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
           <div>
@@ -133,12 +123,12 @@ export default function StudentWaitingRoomPage() {
             </li>
           </ul>
         </Card>
-      </main>
+      </section>
 
       <aside className="space-y-4">
         <Card as="section" className="space-y-3 border border-line-subtle bg-surface-card p-4 shadow-none">
           <Heading level={2} className="text-sm font-bold">
-            Công cụ khóa học
+            Thông tin khóa học
           </Heading>
           <ul className="m-0 list-none space-y-2 p-0 text-sm">
             <li className="flex items-center gap-2 text-fg-secondary">
@@ -153,26 +143,6 @@ export default function StudentWaitingRoomPage() {
           <Badge tone={room ? roomStatusTone(room.status) : 'info'} size="sm">
             {room ? roomStatusLabel(room.status) : String(status)}
           </Badge>
-        </Card>
-        <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
-          <Heading level={2} className="mb-3 text-sm font-bold">
-            Mốc thời gian
-          </Heading>
-          <ol className="m-0 list-none space-y-3 p-0">
-            {milestones.map((step, index) => (
-              <li key={step.label} className="border-l-2 border-action-primary pl-3">
-                <Text size="xs" tone="muted" className="block">
-                  {index + 1}. {step.label}
-                </Text>
-                <Text size="sm" className="font-semibold">
-                  {formatDateTime(step.at)}
-                </Text>
-                <Text size="xs" tone="muted" className="mt-0.5 block">
-                  {step.hint}
-                </Text>
-              </li>
-            ))}
-          </ol>
         </Card>
       </aside>
     </div>

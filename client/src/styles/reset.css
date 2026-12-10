@@ -76,10 +76,10 @@
     outline-offset: 3px;
   }
 
-  /* Global scrollbar — thin green. Override per-container với .app-scrollbar */
+  /* Global scrollbar — dark gray semantic tokens */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-line-accent-hover) var(--color-surface-sunken);
+    scrollbar-color: var(--color-status-neutral-solid) var(--color-surface-sunken);
   }
 
   ::-webkit-scrollbar {
@@ -92,11 +92,11 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: var(--color-line-accent-hover);
+    background: var(--color-status-neutral-solid);
     border-radius: 999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: var(--color-action-accent);
+    background: var(--color-status-neutral-fg);
   }
 }

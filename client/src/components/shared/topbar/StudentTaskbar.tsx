@@ -1,0 +1,65 @@
+import { NavLink } from 'react-router-dom'
+import { GraduationCap } from 'lucide-react'
+import { TopbarAvatarDropdown } from './TopbarAvatarDropdown'
+import { getMoocNavSections } from '@/components/shared/sidebar/sidebar.config'
+import { useAuthStore, type Role } from '@/stores/authStore'
+import { cn } from '@/utils/cn'
+
+export function StudentTaskbar() {
+  const roles = useAuthStore((s) => s.user?.roles ?? (['student'] as Role[]))
+  const items = getMoocNavSections(roles).flatMap((section) => section.items)
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-line-subtle bg-surface-card shadow-xs">
+      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Taskbar horizontal shell row] */}
+      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2 sm:px-4 lg:px-5">
+        <NavLink to="/student/dashboard" className="flex min-h-11 shrink-0 items-center gap-2.5 whitespace-nowrap">
+          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Brand mark badge] */}
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-action-accent font-bold text-fg-on-solid">
+            <GraduationCap size={18} aria-hidden />
+          </div>
+          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Brand title stack] */}
+          <div className="min-w-0">
+            <strong className="block text-sm font-bold leading-tight tracking-tight text-fg-primary">
+              MOOC Clone
+            </strong>
+            <p className="m-0 text-[10px] leading-tight text-fg-muted">
+              Cổng thi trực tuyến
+            </p>
+          </div>
+        </NavLink>
+
+        <nav
+          aria-label="Thanh điều hướng học sinh"
+          className="order-3 flex w-full items-center overflow-x-auto border-t border-line-subtle pt-1.5 md:order-none md:w-auto md:flex-1 md:border-t-0 md:pt-0"
+        >
+          <ul className="m-0 flex list-none items-center gap-1 p-0">
+            {items.map((item) => (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to}
+                  className={({ isActive }) =>
+                    cn(
+                      'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-focus',
+                      isActive
+                        ? 'bg-action-accent-soft font-semibold text-action-accent ring-1 ring-action-accent/20'
+                        : 'font-medium text-fg-secondary hover:bg-surface-card-hover hover:text-fg-primary'
+                    )
+                  }
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Topbar user menu wrapper] */}
+        <div className="ml-auto shrink-0 md:ml-0">
+          <TopbarAvatarDropdown />
+        </div>
+      </div>
+    </header>
+  )
+}

@@ -64,7 +64,6 @@ export default function TeacherRoomCreatePage() {
       name: name.trim(),
       subjectId,
       classCode: classCode.trim(),
-      examPaperIds: [] as string[],
       questionBankId,
       mode,
       capacity,

@@ -22,6 +22,34 @@ export interface AttemptAnswerResponse {
   answeredAt?: string | null
 }
 
+export interface AttemptTopicBreakdown {
+  topic: string
+  totalQuestions: number
+  correctCount: number
+  score10: number
+  correctPercent: number
+}
+
+export interface AttemptHistoryItem {
+  attemptId: number
+  roomId?: number | null
+  roomCode?: string | null
+  roomName: string
+  subject: string
+  topics: string[]
+  mode: AttemptMode | string
+  status: AttemptStatus | string
+  totalQuestions: number
+  answeredCount: number
+  correctCount: number
+  wrongCount: number
+  score10: number
+  correctPercent: number
+  startedAt: string
+  submittedAt?: string | null
+  topicBreakdowns: AttemptTopicBreakdown[]
+}
+
 export interface AttemptResultResponse {
   attemptId: number
   userId: number

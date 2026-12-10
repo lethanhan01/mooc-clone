@@ -15,7 +15,7 @@
 3. [Chương 3: Cơ Chế Dọn Dẹp Tài Nguyên Tập Trung Với `onLogout` Listener Pattern](#chương-3-cơ-chế-dọn-dẹp-tài-nguyên-tập-trung-với-onlogout-listener-pattern)
 4. [Chương 4: Nhận Diện Anti-patterns & Cẩm Nang Tái Cấu Trúc (Refactoring Playbook)](#chương-4-nhận-diện-anti-patterns-cẩm-nang-tái-cấu-trúc-refactoring-playbook)
 5. [Chương 5: Cây Quyết Định Chọn Nơi Lưu Trữ Trạng Thái Trong 15 Giây (Decision Tree)](#chương-5-cây-quyết-định-chọn-nơi-lưu-trữ-trạng-thái-trong-15-giây-decision-tree)
-6. [Chương 6: Catalog Toàn Diện 100% Stores Tại `stores/` (7 Modules Stores)](#chương-6-catalog-toàn-diện-100-stores-tại-stores-7-modules-stores)
+6. [Chương 6: Catalog Toàn Diện Stores Tại `stores/`](#chương-6-catalog-toàn-diện-stores-tại-stores)
 7. [Chương 7: Tiêu Chuẩn Kiểm Thử Zustand Stores Với Vitest (Unit Testing Standards)](#chương-7-tiêu-chuẩn-kiểm-thử-zustand-stores-với-vitest-unit-testing-standards)
 8. [Chương 8: Quy Chuẩn Nghiêm Cấm & Cảnh Báo Lạm Dụng (Anti-Abuse Directives & Severe System Consequences)](#chương-8-quy-chuẩn-nghiêm-cấm-cảnh-báo-lạm-dụng-anti-abuse-directives-severe-system-consequences)
 9. [Chương 9: Quy Định Bắt Buộc & Bảng Tra Cứu Nhanh 5 Giây (Quick Reference)](#chương-9-quy-định-bắt-buộc-bảng-tra-cứu-nhanh-5-giây-quick-reference)
@@ -83,9 +83,8 @@ Khi sử dụng Atomic Selector, React Component chỉ re-render khi và chỉ k
 
 Khi người dùng mở ứng dụng trên nhiều tab trình duyệt:
 1. Nếu người dùng **Đăng xuất (Logout)** ở Tab A, Tab B phải lập tức xóa session và chuyển hướng về trang đăng nhập để bảo mật.
-2. Nếu người dùng **Đổi Theme** ở Tab A, Tab B phải lập tức cập nhật giao diện mà không cần reload trang.
 
-`authStore` và `themeStore` sử dụng middleware `persist` ghi dữ liệu vào `localStorage`. Để đồng bộ tức thì giữa các tab, một listener theo dõi sự kiện `storage` được kích hoạt:
+`authStore` sử dụng middleware `persist` ghi dữ liệu vào `localStorage`. Để đồng bộ tức thì giữa các tab, một listener theo dõi sự kiện `storage` được kích hoạt:
 
 ```typescript
 // Lắng nghe sự kiện đồng bộ từ các Tab khác
@@ -214,20 +213,19 @@ flowchart TD
     Q2 -- Không --> Q3{"Dữ liệu này có cần chia sẻ giữa nhiều màn hình/components không liên quan?"}
 
     Q3 -- Không --> LOCAL["Dùng REACT HOOKS NỘI BỘ<br/>(useState, useReducer, useRef)"]
-    Q3 -- Có --> ZUSTAND["Dùng ZUSTAND STORE (@/stores/*)<br/>(Auth, Theme, Sound, Feature Flags)"]
+    Q3 -- Có --> ZUSTAND["Dùng ZUSTAND STORE (@/stores/*)<br/>(Auth, Sound, Feature Flags)"]
 ```
 
 ---
 
-## CHƯƠNG 6: CATALOG TOÀN DIỆN 100% STORES TẠI `stores/` (7 MODULES STORES)
+## CHƯƠNG 6: CATALOG TOÀN DIỆN STORES TẠI `stores/`
 
-Bảng tổng hợp chi tiết toàn bộ 7 files store trong thư mục `src/stores/`:
+Bảng tổng hợp chi tiết các store trong thư mục `src/stores/`:
 
 | STT | File Store | Mục Đích Nghiệp Vụ | Trạng Thái Lưu Trữ Chính | Phân Loại Chuẩn |
 | :---: | :--- | :--- | :--- | :---: |
 | 1 | [`authStore.ts`](authStore.ts) | Quản lý phiên xác thực, token và quyền người dùng. | `user`, `token`, `authProvider`, `isAuthenticated`. Persist `localStorage`. | ✅ Client Core |
-| 2 | [`themeStore.ts`](themeStore.ts) | Quản lý giao diện sáng/tối và đồng bộ hệ điều hành. | `theme` ('dark'/'light'/'system'), `resolvedTheme`. Persist `localStorage`. | ✅ Client Core |
-| 3 | `feature-flag.store.ts` | Bật/tắt tính năng thử nghiệm nội bộ. | `flags`: `enableVirtualTable`, `enableNewAuthFlow`, v.v. | ✅ Client Core |
+| 2 | `feature-flag.store.ts` | Bật/tắt tính năng thử nghiệm nội bộ. | `flags`: `enableVirtualTable`, `enableNewAuthFlow`, v.v. | ✅ Client Core |
 | 4 | `chat.store.ts` | Phiên nhắn tin thời gian thực và cửa sổ chat nổi. | `conversations`, `typingUsers`, `isFloatingOpen`, `soundEnabled`. | ✅ Client Core |
 | 5 | `workoutSessionControlStore.ts` | Bộ điều khiển đếm giờ buổi tập luyện trực tiếp. | `controls`: `status`, `startTimer`, `pauseTimer`, `resumeTimer`. | ✅ Client Core |
 | 6 | `subscriptionStore.ts` | Kiểm tra quyền truy cập hội viên theo hợp đồng. | `status`, `hasActiveSub`, `errorCode`, `inFlight` request tracking. | ⚠️ Cần Refactor |

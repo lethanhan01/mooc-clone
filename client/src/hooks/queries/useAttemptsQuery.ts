@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/query-keys'
 import { attemptService } from '@/services/attempt.service'
+import { useAuthStore } from '@/stores/authStore'
 import type { StartAttemptRequest, SubmitAnswerRequest } from '@/types'
 
 export function useStartAttemptMutation() {
@@ -33,9 +34,20 @@ export function useSubmitExamMutation() {
 
 export function useAttemptResultQuery(attemptId: number | string | null | undefined) {
   const idNum = attemptId ? Number(attemptId) : null
+  const token = useAuthStore((s) => s.token)
   return useQuery({
     queryKey: queryKeys.attempts.detail(String(attemptId)),
-    queryFn: () => attemptService.getResult(idNum!),
+    queryFn: () => attemptService.getResult(idNum!, token),
     enabled: Boolean(idNum && !Number.isNaN(idNum)),
+  })
+}
+
+export function useMyAttemptsQuery() {
+  const userId = useAuthStore((s) => s.user?.userId)
+  const token = useAuthStore((s) => s.token)
+  return useQuery({
+    queryKey: queryKeys.attempts.list({ userId: userId ?? 'anon' }),
+    queryFn: () => attemptService.getMyAttempts(token),
+    enabled: Boolean(userId),
   })
 }

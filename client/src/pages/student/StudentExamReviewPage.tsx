@@ -134,8 +134,8 @@ export default function StudentExamReviewPage() {
         <ButtonLink to={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`} variant="outline">
           Về trang kết quả
         </ButtonLink>
-        <ButtonLink to="/student/rooms" variant="ghost">
-          Danh sách phòng
+        <ButtonLink to="/student/dashboard" variant="ghost">
+          Về trang chủ
         </ButtonLink>
       </footer>
     </div>

@@ -355,7 +355,7 @@ src/
 │   ├── staff/       ← Phân hệ Nhân viên lễ tân
 │   └── trainer/     ← Phân hệ Huấn luyện viên
 ├── services/        ← Tầng giao tiếp HTTP API tách biệt (package.service, auth.service, hỗ trợ AbortSignal)
-├── stores/          ← Tầng Global Client State bằng Zustand (authStore, themeStore, feature-flag.store)
+├── stores/          ← Tầng Global Client State bằng Zustand (authStore, feature-flag.store)
 ├── styles/          ← CSS Tokens, Reset, Utilities & Stylesheets 100% HEX
 ├── test/            ← Cấu hình môi trường kiểm thử Vitest & Test Utilities
 └── utils/           ← Hàm tiện ích thuần túy & tính toán nghiệp vụ (cn, date, currency, formatters, domain calculators)

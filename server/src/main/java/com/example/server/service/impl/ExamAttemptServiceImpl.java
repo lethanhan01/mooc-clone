@@ -1,7 +1,9 @@
 package com.example.server.service.impl;
 
 import com.example.server.dto.attempt.AttemptAnswerResponse;
+import com.example.server.dto.attempt.AttemptHistoryItemResponse;
 import com.example.server.dto.attempt.AttemptResultResponse;
+import com.example.server.dto.attempt.AttemptTopicBreakdownDto;
 import com.example.server.dto.attempt.StartAttemptRequest;
 import com.example.server.entity.AttemptAnswerEntity;
 import com.example.server.entity.ExamAttemptEntity;
@@ -31,7 +33,12 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -209,6 +216,117 @@ public class ExamAttemptServiceImpl implements ExamAttemptService {
         }
 
         return toResponseDto(attempt);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AttemptHistoryItemResponse> getMyAttempts() {
+        UserEntity currentUser = SecurityUtil.getCurrentUser()
+                .orElseGet(() -> userRepository.findAll().stream().findFirst()
+                        .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED, "Vui lòng đăng nhập để xem lịch sử thi")));
+
+        List<ExamAttemptEntity> attempts = attemptRepository.findByUserIdOrderByStartedAtDesc(currentUser.getId());
+        if (attempts.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> attemptIds = attempts.stream().map(ExamAttemptEntity::getId).toList();
+        Map<Long, List<AttemptAnswerEntity>> answersByAttempt = answerRepository
+                .findWithDetailsByIdAttemptIdIn(attemptIds)
+                .stream()
+                .sorted(Comparator.comparingInt(AttemptAnswerEntity::getPosition))
+                .collect(Collectors.groupingBy(ans -> ans.getAttempt().getId()));
+
+        List<AttemptHistoryItemResponse> history = new ArrayList<>();
+        for (ExamAttemptEntity attempt : attempts) {
+            List<AttemptAnswerEntity> attemptAnswers = answersByAttempt.getOrDefault(attempt.getId(), List.of());
+            int total = attemptAnswers.size();
+            int answered = 0;
+            int correct = 0;
+            Map<String, int[]> perTopicCounts = new LinkedHashMap<>();
+
+            for (AttemptAnswerEntity ans : attemptAnswers) {
+                String topic = (ans.getQuestion() != null && ans.getQuestion().getTopic() != null && !ans.getQuestion().getTopic().isBlank())
+                        ? ans.getQuestion().getTopic().trim()
+                        : "Tổng hợp";
+                int[] counts = perTopicCounts.computeIfAbsent(topic, k -> new int[2]);
+                counts[0]++;
+
+                QuestionOptionEntity opt = ans.getSelectedOption();
+                if (opt != null) {
+                    answered++;
+                    if (opt.isCorrect()) {
+                        correct++;
+                        counts[1]++;
+                    }
+                }
+            }
+
+            List<AttemptTopicBreakdownDto> breakdowns = new ArrayList<>();
+            for (Map.Entry<String, int[]> entry : perTopicCounts.entrySet()) {
+                int topicTotal = entry.getValue()[0];
+                int topicCorrect = entry.getValue()[1];
+                double topicScore = topicTotal > 0 ? Math.round((topicCorrect * 10.0 / topicTotal) * 100.0) / 100.0 : 0.0;
+                double topicPercent = topicTotal > 0 ? Math.round((topicCorrect * 100.0 / topicTotal) * 100.0) / 100.0 : 0.0;
+                breakdowns.add(new AttemptTopicBreakdownDto(entry.getKey(), topicTotal, topicCorrect, topicScore, topicPercent));
+            }
+
+            ExamRoomEntity room = attempt.getRoom();
+            Set<String> topicSet = new LinkedHashSet<>(perTopicCounts.keySet());
+            String roomTopic = (room != null && room.getTopic() != null && !room.getTopic().isBlank())
+                    ? room.getTopic().trim()
+                    : null;
+            if (roomTopic != null) {
+                topicSet.add(roomTopic);
+            }
+            List<String> topics = new ArrayList<>(topicSet);
+
+            String subject;
+            if (roomTopic != null) {
+                subject = roomTopic;
+            } else if (topics.size() == 1) {
+                subject = topics.get(0);
+            } else if (topics.size() > 1) {
+                subject = "Tổng hợp nhiều môn";
+            } else {
+                subject = "Tổng hợp";
+            }
+
+            String roomName;
+            if (room != null && room.getName() != null && !room.getName().isBlank()) {
+                roomName = room.getName();
+            } else if (topics.size() == 1) {
+                roomName = "Luyện tập · " + topics.get(0);
+            } else {
+                roomName = "Phiên luyện tập";
+            }
+
+            int wrong = answered - correct;
+            double score10 = total > 0 ? Math.round((correct * 10.0 / total) * 100.0) / 100.0 : 0.0;
+            double correctPercent = total > 0 ? Math.round((correct * 100.0 / total) * 100.0) / 100.0 : 0.0;
+
+            history.add(new AttemptHistoryItemResponse(
+                    attempt.getId(),
+                    room != null ? room.getId() : null,
+                    room != null ? room.getRoomCode() : null,
+                    roomName,
+                    subject,
+                    topics,
+                    attempt.getMode().name(),
+                    attempt.getStatus().name(),
+                    total,
+                    answered,
+                    correct,
+                    wrong,
+                    score10,
+                    correctPercent,
+                    attempt.getStartedAt(),
+                    attempt.getSubmittedAt(),
+                    breakdowns
+            ));
+        }
+
+        return history;
     }
 
     private AttemptResultResponse toResponseDto(ExamAttemptEntity entity) {

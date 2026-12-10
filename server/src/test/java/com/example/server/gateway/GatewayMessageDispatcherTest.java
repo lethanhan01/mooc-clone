@@ -2,6 +2,7 @@ package com.example.server.gateway;
 
 import com.example.server.dto.attempt.AttemptResultResponse;
 import com.example.server.dto.auth.AuthResponse;
+import com.example.server.dto.auth.UserProfileResponse;
 import com.example.server.dto.question.QuestionResponse;
 import com.example.server.dto.room.RoomDetailResponse;
 import com.example.server.dto.room.RoomSummaryDto;
@@ -99,6 +100,30 @@ class GatewayMessageDispatcherTest {
     }
 
     @Test
+    @DisplayName("OP_AUTH_LOGIN_REQ hỗ trợ change-password và update-profile")
+    void handleAuthSubActions_RoutesChangePasswordAndUpdateProfile() throws Exception {
+        EngineHeader pwdHeader = new EngineHeader(EngineProtocolConstants.OP_AUTH_LOGIN_REQ, 12L, 7L, 80);
+        dispatcher.handleMessage(
+                pwdHeader,
+                "{\"action\":\"change-password\",\"token\":\"tok_123\",\"currentPassword\":\"old\",\"newPassword\":\"newpass123\"}",
+                workerClient
+        );
+        verify(authService).changePassword(eq("tok_123"), any());
+
+        UserProfileResponse updated = new UserProfileResponse(
+                1L, "student_alice", "alice@mooc.local", "Nguyễn Thị Alice", "STUDENT", "ACTIVE", OffsetDateTime.now(ZoneOffset.UTC)
+        );
+        when(authService.updateProfile(eq("tok_123"), any())).thenReturn(updated);
+        EngineHeader profHeader = new EngineHeader(EngineProtocolConstants.OP_AUTH_LOGIN_REQ, 13L, 7L, 80);
+        dispatcher.handleMessage(
+                profHeader,
+                "{\"action\":\"update-profile\",\"token\":\"tok_123\",\"displayName\":\"Nguyễn Thị Alice\",\"email\":\"alice@mooc.local\"}",
+                workerClient
+        );
+        verify(authService).updateProfile(eq("tok_123"), any());
+    }
+
+    @Test
     @DisplayName("OP_ROOM_LIST_REQ phân nhánh chính xác cho questions, room detail và danh sách phòng")
     void handleRoomList_RoutesSubtypesCorrectly() throws Exception {
         when(questionService.findAll()).thenReturn(List.of(
@@ -123,6 +148,11 @@ class GatewayMessageDispatcherTest {
         EngineHeader rHeader = new EngineHeader(EngineProtocolConstants.OP_ROOM_LIST_REQ, 22L, 4L, 2);
         dispatcher.handleMessage(rHeader, "{}", workerClient);
         verify(roomService).findAll();
+
+        when(examAttemptService.getMyAttempts()).thenReturn(List.of());
+        EngineHeader mHeader = new EngineHeader(EngineProtocolConstants.OP_ROOM_LIST_REQ, 23L, 4L, 22);
+        dispatcher.handleMessage(mHeader, "{\"type\":\"my-attempts\"}", workerClient);
+        verify(examAttemptService).getMyAttempts();
     }
 
     @Test

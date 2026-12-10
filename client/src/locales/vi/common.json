@@ -252,15 +252,5 @@
   "noData": "Không có dữ liệu",
   "ok": "Đồng ý",
   "yes": "Có",
-  "no": "Không",
-  "theme": {
-    "title": "Giao diện",
-    "light": "Sáng",
-    "dark": "Tối",
-    "system": "Hệ thống",
-    "switchToLight": "Chuyển sang giao diện sáng",
-    "switchToDark": "Chuyển sang giao diện tối",
-    "appearanceTitle": "Giao diện & Hiển thị",
-    "appearanceDesc": "Tùy chỉnh chế độ sáng, tối hoặc tự động đồng bộ theo hệ điều hành."
-  }
+  "no": "Không"
 }

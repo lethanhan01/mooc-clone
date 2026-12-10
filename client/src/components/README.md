@@ -60,7 +60,7 @@ Hệ thống thành phần giao diện RoGym được xây dựng trên nền t�
 graph TD
     subgraph "Internal Reusability & Composition Hierarchy"
         L1["Cấp 1: Atomic UI Primitives (@/components/ui)<br/>- Button, Input, Badge, Icon, Avatar, Skeleton, Separator<br/>- Radix UI Headless Accessible Primitives<br/>- 100% Semantic Tokens, Zero Business Logic"]
-        L2["Cấp 2: Molecular & Compound Primitives (@/components/ui)<br/>- SearchToolbar, FilterBar, ConfirmDialog, ResponsiveTable<br/>- Accordion, Card, Tabs, Modal, ThemeSegmentedControl<br/>- TÁI SỬ DỤNG các Primitives Cấp 1 qua relative import"]
+        L2["Cấp 2: Molecular & Compound Primitives (@/components/ui)<br/>- SearchToolbar, FilterBar, ConfirmDialog, ResponsiveTable<br/>- Accordion, Card, Tabs, Modal<br/>- TÁI SỬ DỤNG các Primitives Cấp 1 qua relative import"]
         L3["Cấp 3: Application Shells & Composites (@/components/shared)<br/>- Sidebar, Topbar, BottomNav, NotificationBell, NotificationUI<br/>- ProtectedRoute, SubscriptionRequired, ErrorBoundary<br/>- TÁI SỬ DỤNG Primitives Cấp 1, Cấp 2 và tái sử dụng lẫn nhau"]
         L4["Tầng Tiêu Thụ: Pages & Domain Features (@/pages/**, @/components/{domain})<br/>- Views, Routing, TanStack Query, Zustand, Forms, Tables"]
     end
@@ -84,7 +84,6 @@ graph TD
      - [`FilterBar`](ui/forms/FilterBar.tsx) tái sử dụng [`Chip`](ui/data-display/Chip.tsx) và [`Button`](ui/actions/Button.tsx).
      - [`ConfirmDialog`](ui/overlay/ConfirmDialog.tsx) tái sử dụng [`Modal`](ui/overlay/Modal.tsx) và [`Button`](ui/actions/Button.tsx).
      - [`ResponsiveTable`](ui/data-display/ResponsiveTable.tsx) tái sử dụng [`Table`](ui/data-display/Table.tsx) và [`Card`](ui/data-display/Card.tsx).
-     - [`ThemeSegmentedControl`](ui/navigation/ThemeSegmentedControl.tsx) tái sử dụng icon primitives và token variables.
 
 3. **Tái sử dụng giữa các Shared Composites:**  
    - Các component trong `shared/` có thể tái sử dụng lẫn nhau: [`Topbar`](shared/topbar/Topbar.tsx) tái sử dụng `NotificationBell`; `NotificationBell` tái sử dụng [`NotificationUI`](shared/notification/NotificationUI.tsx) (`NotificationPanel`).
@@ -179,8 +178,6 @@ client/src/components/
 │   ├── SegmentedControl.tsx# Thanh chọn phân đoạn
 │   ├── Stepper.tsx         # Thanh tiến trình bước (Wizard stepper)
 │   ├── LanguageSwitcher.tsx# Bộ chuyển ngôn ngữ giao diện (VI/JA)
-│   ├── ThemeToggle.tsx     # Nút chuyển đổi Dark/Light theme dạng toggle
-│   ├── ThemeSegmentedControl.tsx # Điều khiển Dark/Light/System theme dạng radio group
 │   ├── Separator.tsx       # Đường phân cách ngữ nghĩa (Radix Separator + label)
 │   ├── ProgressBar.tsx     # Thanh tiến trình định lượng có label & animation
 │   ├── Skeleton.tsx        # Skeleton, SkeletonText, SkeletonCircle
@@ -238,7 +235,6 @@ import { Button } from '@/components/ui/actions'
 import { Avatar } from '@/components/ui/data-display'
 import { DropdownMenu } from '@/components/ui/overlay'
 import { LanguageSwitcher } from '@/components/ui/typography'
-import { ThemeToggle } from '@/components/ui/navigation'
 import { NotificationBell } from '@/components/shared/notification/NotificationBell'
 
 // ✅ ĐÚNG: Trên các trang Pages (import trực tiếp từ Category Barrels và Shared subfolder)
@@ -930,22 +926,7 @@ import { Plus } from 'lucide-react'
 - **File nguồn:** [`ui/Breadcrumb.tsx`](ui/navigation/Breadcrumb.tsx), [`ui/Stepper.tsx`](ui/navigation/Stepper.tsx)
 - **Vai trò:** Vệt điều hướng phân cấp trang và thanh điều khiển tiến trình nhiều bước (Wizard steps).
 
-#### 5. `ThemeToggle` & `ThemeSegmentedControl`
-- **File nguồn:** [`ui/ThemeToggle.tsx`](ui/navigation/ThemeToggle.tsx), [`ui/ThemeSegmentedControl.tsx`](ui/navigation/ThemeSegmentedControl.tsx)
-- **Vai trò:** Điều khiển giao diện Dark/Light/System theme theo Design Tokens 2 lớp:
-  - `ThemeToggle`: Nút tròn icon Sun/Moon xoay hiệu ứng mượt mà.
-  - `ThemeSegmentedControl`: Thanh chọn phân đoạn chuẩn APG RadioGroup hỗ trợ 3 chế độ (`light`, `dark`, `system`).
-- **Code mẫu:**
-```tsx
-
-// Đặt trên Topbar
-<ThemeToggle size="md" />
-
-// Đặt trong trang Cài đặt (Settings)
-<ThemeSegmentedControl size="md" fullWidth />
-```
-
-#### 6. `LanguageSwitcher`
+#### 5. `LanguageSwitcher`
 - **File nguồn:** [`ui/LanguageSwitcher.tsx`](ui/typography/LanguageSwitcher.tsx)
 - **Vai trò:** Nút chuyển đổi nhanh ngôn ngữ i18n giữa Tiếng Việt (`vi`) và Tiếng Nhật (`ja`).
 
@@ -1172,7 +1153,7 @@ Tất cả các thành phần trong `client/src/components/shared/` phục vụ 
 | Component | File nguồn | Vai trò chính | Cách áp dụng chuẩn |
 | :--- | :--- | :--- | :--- |
 | **`Sidebar`** | [`shared/sidebar/Sidebar.tsx`](shared/sidebar/Sidebar.tsx) | Shell thanh điều hướng cạnh bên màn hình lớn cho Owner, Staff, Trainer | Đặt trong Layout chính của Desktop |
-| **`Topbar`** | [`shared/topbar/Topbar.tsx`](shared/topbar/Topbar.tsx) | Shell thanh tiêu đề đỉnh ứng dụng chứa Avatar, ThemeToggle, Chuông thông báo | Đặt trên cùng của mọi trang Dashboard |
+| **`Topbar`** | [`shared/topbar/Topbar.tsx`](shared/topbar/Topbar.tsx) | Shell thanh tiêu đề đỉnh ứng dụng chứa Avatar, Chuông thông báo | Đặt trên cùng của mọi trang Dashboard |
 | **`BottomNav`** | `shared/bottom-nav/BottomNav.tsx` | Shell thanh điều hướng đáy ứng dụng trên di động & LINE LIFF | Tự động hiển thị trên thiết bị `< 768px` |
 | **`ProtectedRoute`** | [`shared/protected-route/ProtectedRoute.tsx`](shared/protected-route/ProtectedRoute.tsx) | Bọc bảo vệ Route: Kiểm tra hydrate store, vai trò `allowedRoles` và redirect LINE an toàn | `<ProtectedRoute allowedRoles={['owner', 'staff']}><Page /></ProtectedRoute>` |
 | **`NotificationUI`** | [`shared/notification/NotificationUI.tsx`](shared/notification/NotificationUI.tsx) | Hệ thống thành phần hiển thị thông báo: `NotificationToast`, `NotificationAlert`, `NotificationPanel` | Sử dụng trong hệ thống Toast & Notification Dropdown |
@@ -1427,8 +1408,6 @@ Khi muốn hiện thực một tác vụ giao diện, hãy tra cứu nhanh bản
 | Khối gập mở nội dung (Accordion) | `Accordion`, `AccordionItem` | `import { Accordion, AccordionItem } from '@/components/ui/data-display'` |
 | Đường kẻ phân cách có nhãn chữ | `Separator` | `import { Separator } from '@/components/ui/layout'` |
 | Thanh tiến trình định lượng % | `ProgressBar` | `import { ProgressBar } from '@/components/ui/feedback'` |
-| Nút chuyển đổi Dark/Light theme | `ThemeToggle` | `import { ThemeToggle } from '@/components/ui/navigation'` |
-| Bộ chọn theme Dark/Light/System | `ThemeSegmentedControl` | `import { ThemeSegmentedControl } from '@/components/ui/navigation'` |
 | Nút chuyển ngôn ngữ giao diện (VI/JA) | `LanguageSwitcher` | `import { LanguageSwitcher } from '@/components/ui/typography'` |
 | Bảng dữ liệu tự co giãn trên mobile | `ResponsiveTable` | `import { ResponsiveTable } from '@/components/ui/data-display'` |
 | Bảng dữ liệu HTML semantic chuẩn | `TableContainer`, `Table` | `import { TableContainer, Table } from '@/components/ui/data-display'` |

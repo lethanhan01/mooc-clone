@@ -3,11 +3,8 @@ import { Toaster } from 'sonner'
 import { ErrorBoundary } from './components/shared/error-boundary/ErrorBoundary'
 import { FullScreenLoader } from './components/shared/spinner/Spinner'
 import { AppRoutes } from './routes/AppRoutes'
-import { useTheme } from './stores/themeStore'
 
 export default function App() {
-  useTheme()
-
   return (
     <ErrorBoundary>
       <Suspense fallback={<FullScreenLoader />}>

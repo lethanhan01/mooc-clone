@@ -1,15 +1,10 @@
 import {
   LayoutDashboard,
   BookOpen,
-  BarChart2,
-  Sparkles,
-  Settings,
   DoorOpen,
   ScrollText,
   LineChart,
-  UserCircle,
   Layers3,
-  FileStack,
   UserPlus,
 } from 'lucide-react'
 import type { NavSection } from './sidebar.types'
@@ -34,11 +29,6 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
             icon: <Layers3 size={16} />,
           },
           {
-            label: 'Quản lý đề thi',
-            to: '/teacher/exams',
-            icon: <FileStack size={16} />,
-          },
-          {
             label: 'Phòng thi',
             to: '/teacher/rooms',
             icon: <DoorOpen size={16} />,
@@ -49,34 +39,9 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
             icon: <UserPlus size={16} />,
           },
           {
-            label: 'Báo cáo thống kê',
-            to: '/teacher/reports',
-            icon: <BarChart2 size={16} />,
-          },
-          {
             label: 'Nhật ký hệ thống',
             to: '/teacher/logs',
             icon: <ScrollText size={16} />,
-          },
-        ],
-      },
-      {
-        label: 'Tài khoản',
-        items: [
-          {
-            label: 'Hồ sơ & Bảo mật',
-            to: '/profile',
-            icon: <UserCircle size={16} />,
-          },
-          {
-            label: 'UI Showcase',
-            to: '/showcase',
-            icon: <Sparkles size={16} />,
-          },
-          {
-            label: 'Cài đặt',
-            to: '/settings',
-            icon: <Settings size={16} />,
           },
         ],
       },
@@ -93,11 +58,6 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
           icon: <LayoutDashboard size={16} />,
         },
         {
-          label: 'Phòng thi của bạn',
-          to: '/student/rooms',
-          icon: <DoorOpen size={16} />,
-        },
-        {
           label: 'Luyện tập',
           to: '/student/practice',
           icon: <BookOpen size={16} />,
@@ -106,26 +66,6 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
           label: 'Lịch sử & Biểu đồ',
           to: '/student/history',
           icon: <LineChart size={16} />,
-        },
-      ],
-    },
-    {
-      label: 'Tài khoản',
-      items: [
-        {
-          label: 'Hồ sơ & Bảo mật',
-          to: '/profile',
-          icon: <UserCircle size={16} />,
-        },
-        {
-          label: 'UI Showcase',
-          to: '/showcase',
-          icon: <Sparkles size={16} />,
-        },
-        {
-          label: 'Cài đặt',
-          to: '/settings',
-          icon: <Settings size={16} />,
         },
       ],
     },

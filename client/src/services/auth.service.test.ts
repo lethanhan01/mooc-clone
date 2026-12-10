@@ -71,4 +71,26 @@ describe('authService', () => {
   it('logout resolves cleanly without errors', async () => {
     await expect(authService.logout()).resolves.toBeUndefined()
   })
+
+  it('changePassword sends action change-password with token via Gateway', async () => {
+    const { useAuthStore } = await import('@/stores/authStore')
+    useAuthStore.getState().setAuth(
+      { userId: '4', email: 'alice@mooc.local', fullName: 'Alice', roles: ['student'] },
+      'tok_alice'
+    )
+    vi.mocked(gatewayClient.request).mockResolvedValueOnce({ success: true, message: 'OK' })
+
+    const res = await authService.changePassword({
+      currentPassword: 'password123',
+      newPassword: 'newPass456',
+    })
+
+    expect(gatewayClient.request).toHaveBeenCalledWith(GATEWAY_OPCODES.AUTH_LOGIN_REQ, {
+      action: 'change-password',
+      token: 'tok_alice',
+      currentPassword: 'password123',
+      newPassword: 'newPass456',
+    })
+    expect(res.success).toBe(true)
+  })
 })

@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import {
   MOCK_BANKS,
-  MOCK_EXAMS,
   MOCK_QUESTIONS,
   MOCK_ROOMS,
   MOCK_ROOM_LOGS,
@@ -9,7 +8,6 @@ import {
   MOCK_STUDENTS,
   MOCK_SUBJECTS,
   type Difficulty,
-  type MockExamPaper,
   type MockQuestion,
   type MockQuestionBank,
   type MockRoom,
@@ -34,39 +32,25 @@ interface CreateQuestionInput {
   options: { content: string; isCorrect: boolean }[]
 }
 
-interface GenerateExamsInput {
-  bankId: string
-  count: number
-  durationMinutes: number
-  easyRatio: number
-  mediumRatio: number
-  hardRatio: number
-}
-
 interface MockTeacherState {
   semesters: typeof MOCK_SEMESTERS
   selectedSemesterId: string
   subjects: typeof MOCK_SUBJECTS
   banks: MockQuestionBank[]
   questions: MockQuestion[]
-  exams: MockExamPaper[]
   rooms: MockRoom[]
   students: MockStudentAccount[]
   roomLogs: typeof MOCK_ROOM_LOGS
   setSemester: (id: string) => void
   createBank: (input: CreateBankInput) => MockQuestionBank
-  updateBank: (bankId: string, patch: { name: string }) => void
+  updateBank: (bankId: string, patch: { name?: string; subjectName?: string }) => void
+  updateSubject: (subjectId: string, patch: { name: string }) => void
   cloneBank: (bankId: string) => MockQuestionBank | null
   addQuestion: (input: CreateQuestionInput) => MockQuestion
   updateQuestion: (questionId: string, input: Omit<CreateQuestionInput, 'bankId'>) => void
   deleteQuestion: (questionId: string) => void
   deleteBank: (bankId: string) => void
   importQuestionsCsv: (bankId: string, rows: { content: string; difficulty: Difficulty; topic: string; answer: string; options: string[] }[]) => number
-  generateExams: (input: GenerateExamsInput) => MockExamPaper[]
-  updateExamTitle: (examId: string, title: string) => void
-  addQuestionToExam: (examId: string, questionId: string) => void
-  removeQuestionFromExam: (examId: string, questionId: string) => void
-  moveExamQuestion: (examId: string, questionId: string, direction: -1 | 1) => void
   updateRoom: (roomId: string, patch: Partial<Omit<MockRoom, 'id' | 'assigneeIds'>>) => void
   deleteRoom: (roomId: string) => void
   assignQuestionBank: (roomId: string, bankId: string) => void
@@ -79,8 +63,6 @@ interface MockTeacherState {
   assignStudentsToRoom: (roomId: string, studentIds: string[]) => void
   importStudents: (rows: Omit<MockStudentAccount, 'id' | 'mustChangePassword' | 'tempPassword'>[]) => MockStudentAccount[]
   createRoom: (input: Omit<MockRoom, 'id' | 'assigneeIds' | 'status'> & { status?: MockRoom['status'] }) => MockRoom
-  demoPasswordReminder: boolean
-  clearPasswordReminder: (identity?: { email?: string | null; studentId?: string | null }) => void
 }
 
 function uid(prefix: string) {
@@ -93,11 +75,9 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
   subjects: MOCK_SUBJECTS,
   banks: [...MOCK_BANKS],
   questions: [...MOCK_QUESTIONS],
-  exams: [...MOCK_EXAMS],
   rooms: [...MOCK_ROOMS],
   students: [...MOCK_STUDENTS],
   roomLogs: [...MOCK_ROOM_LOGS],
-  demoPasswordReminder: true,
 
   setSemester: (id) => set({ selectedSemesterId: id }),
 
@@ -116,11 +96,29 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
   },
 
   updateBank: (bankId, patch) => {
+    const nextName = patch.name?.trim()
+    const nextSubjectName = patch.subjectName?.trim()
+    if (!nextName && !nextSubjectName) return
+    set((s) => ({
+      banks: s.banks.map((bank) =>
+        bank.id === bankId
+          ? {
+              ...bank,
+              ...(nextName ? { name: nextName } : {}),
+              ...(nextSubjectName ? { subjectName: nextSubjectName } : {}),
+              updatedAt: new Date().toISOString(),
+            }
+          : bank
+      ),
+    }))
+  },
+
+  updateSubject: (subjectId, patch) => {
     const name = patch.name.trim()
     if (!name) return
     set((s) => ({
-      banks: s.banks.map((bank) =>
-        bank.id === bankId ? { ...bank, name, updatedAt: new Date().toISOString() } : bank
+      subjects: s.subjects.map((subject) =>
+        subject.id === subjectId ? { ...subject, name } : subject
       ),
     }))
   },
@@ -187,10 +185,6 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
           ? { ...bank, questionCount: Math.max(0, bank.questionCount - 1), updatedAt: new Date().toISOString() }
           : bank
       ),
-      exams: s.exams.map((exam) => ({
-        ...exam,
-        questionIds: exam.questionIds.filter((id) => id !== questionId),
-      })),
     }))
   },
 
@@ -198,7 +192,6 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
     set((s) => ({
       banks: s.banks.filter((bank) => bank.id !== bankId),
       questions: s.questions.filter((question) => question.bankId !== bankId),
-      exams: s.exams.filter((exam) => exam.bankId !== bankId),
       rooms: s.rooms.map((room) => (room.questionBankId === bankId ? { ...room, questionBankId: null } : room)),
     }))
   },
@@ -254,67 +247,6 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
     return created.length
   },
 
-  generateExams: (input) => {
-    const pool = get().questions.filter((q) => q.bankId === input.bankId)
-    const papers: MockExamPaper[] = Array.from({ length: input.count }, (_, i) => {
-      const shuffled = [...pool].sort(() => Math.random() - 0.5)
-      const pick = shuffled.slice(0, Math.min(3, shuffled.length)).map((q) => q.id)
-      return {
-        id: uid('exam'),
-        bankId: input.bankId,
-        title: `Đề tự sinh #${i + 1}`,
-        variantIndex: i + 1,
-        durationMinutes: input.durationMinutes,
-        questionIds: pick,
-        easyRatio: input.easyRatio,
-        mediumRatio: input.mediumRatio,
-        hardRatio: input.hardRatio,
-      }
-    })
-    set((s) => ({ exams: [...papers, ...s.exams] }))
-    return papers
-  },
-
-  updateExamTitle: (examId, title) => {
-    set((s) => ({
-      exams: s.exams.map((e) => (e.id === examId ? { ...e, title } : e)),
-    }))
-  },
-
-  addQuestionToExam: (examId, questionId) => {
-    set((s) => ({
-      exams: s.exams.map((e) =>
-        e.id === examId && !e.questionIds.includes(questionId)
-          ? { ...e, questionIds: [...e.questionIds, questionId] }
-          : e
-      ),
-    }))
-  },
-
-  removeQuestionFromExam: (examId, questionId) => {
-    set((s) => ({
-      exams: s.exams.map((e) =>
-        e.id === examId ? { ...e, questionIds: e.questionIds.filter((id) => id !== questionId) } : e
-      ),
-    }))
-  },
-
-  moveExamQuestion: (examId, questionId, direction) => {
-    set((s) => ({
-      exams: s.exams.map((e) => {
-        if (e.id !== examId) return e
-        const index = e.questionIds.indexOf(questionId)
-        const next = index + direction
-        if (index < 0 || next < 0 || next >= e.questionIds.length) return e
-        const questionIds = [...e.questionIds]
-        const [item] = questionIds.splice(index, 1)
-        if (!item) return e
-        questionIds.splice(next, 0, item)
-        return { ...e, questionIds }
-      }),
-    }))
-  },
-
   deleteRoom: (roomId) => {
     set((s) => ({
       rooms: s.rooms.filter((room) => room.id !== roomId),
@@ -330,9 +262,7 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
 
   assignQuestionBank: (roomId, bankId) => {
     set((s) => ({
-      rooms: s.rooms.map((r) =>
-        r.id === roomId ? { ...r, questionBankId: bankId, examPaperIds: [] } : r
-      ),
+      rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, questionBankId: bankId } : r)),
     }))
   },
 
@@ -417,21 +347,6 @@ export const useMockTeacherStore = create<MockTeacherState>((set, get) => ({
     }
     set((s) => ({ rooms: [room, ...s.rooms] }))
     return room
-  },
-
-  clearPasswordReminder: (identity) => {
-    const email = identity?.email?.toLowerCase() ?? ''
-    const local = email.split('@')[0]
-    const studentId = identity?.studentId?.toLowerCase() ?? ''
-    set((s) => ({
-      demoPasswordReminder: false,
-      students: s.students.map((stu) => {
-        const hit =
-          (email && (stu.email.toLowerCase() === email || stu.username.toLowerCase() === local)) ||
-          (studentId && stu.username.toLowerCase() === studentId)
-        return hit ? { ...stu, mustChangePassword: false } : stu
-      }),
-    }))
   },
 }))
 

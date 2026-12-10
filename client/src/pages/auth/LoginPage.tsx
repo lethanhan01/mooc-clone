@@ -101,6 +101,7 @@ export default function LoginPage() {
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        (err instanceof Error && err.message ? err.message : '') ||
         'Tên đăng nhập hoặc mật khẩu không chính xác'
       setErrors({ password: message })
       toast.error(message)

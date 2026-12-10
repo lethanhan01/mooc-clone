@@ -1,83 +1,129 @@
-import { Card, Badge, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/data-display'
-import { ButtonLink } from '@/components/ui/actions'
+import { useState } from 'react'
+import { Award, CheckCircle2, FileCheck2, TrendingUp } from 'lucide-react'
+import { Card, StatCard } from '@/components/ui/data-display'
+import { Button } from '@/components/ui/actions'
+import { FormField, Select } from '@/components/ui/forms'
+import { Box, Flex, Grid, VStack } from '@/components/ui/layout'
 import { Heading, Text } from '@/components/ui/typography'
-import { useRoomsListQuery } from '@/hooks/queries'
-import { formatDuration, roomStatusLabel, roomStatusTone } from '@/lib/room-status'
+import { useMyAttemptsQuery } from '@/hooks/queries'
+import { StudentHistoryCharts } from './StudentHistoryCharts'
+import { StudentHistoryTable } from './StudentHistoryTable'
+import {
+  ALL_SUBJECTS_VALUE,
+  buildChronologicalChartData,
+  buildSubjectAverageChartData,
+  computeHistorySummary,
+  extractAvailableSubjects,
+  filterAttemptsBySubject,
+} from './student-history.utils'
 
 export default function StudentHistoryPage() {
-  const { data: rooms = [], isLoading } = useRoomsListQuery()
+  const [selectedSubject, setSelectedSubject] = useState<string>(ALL_SUBJECTS_VALUE)
+  const { data: attempts = [], isLoading, isError, refetch } = useMyAttemptsQuery()
 
-  function renderStatusMessage() {
-    if (isLoading) {
-      return (
-        <Text size="sm" tone="muted" className="text-center py-6">
-          Đang tải dữ liệu lịch sử thi từ máy chủ...
-        </Text>
-      )
-    }
-    if (rooms.length === 0) {
-      return (
-        <Text size="sm" tone="muted" className="text-center py-6">
-          Chưa có bài thi nào được ghi nhận.
-        </Text>
-      )
-    }
-    return null
-  }
+  const availableSubjects = extractAvailableSubjects(attempts)
+  const subjectOptions = [
+    { value: ALL_SUBJECTS_VALUE, label: 'Tất cả các môn' },
+    ...availableSubjects.map((subject) => ({ value: subject, label: subject })),
+  ]
+
+  const filteredRows = filterAttemptsBySubject(attempts, selectedSubject)
+  const summary = computeHistorySummary(filteredRows)
+  const chronologicalData = buildChronologicalChartData(filteredRows)
+  const subjectAverages = buildSubjectAverageChartData(attempts)
+  const isFilteredBySubject = selectedSubject !== ALL_SUBJECTS_VALUE
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
-    <div className="space-y-6">
-      <header className="space-y-1">
-        <Heading level={1} className="text-2xl font-extrabold">
-          Lịch sử làm bài & phòng thi trực tuyến
-        </Heading>
-        <Text size="sm" tone="muted">
-          Theo dõi trạng thái và kết quả các bài thi đã tham gia trong hệ thống
-        </Text>
-      </header>
+    <VStack as="section" gap={6}>
+      <Flex
+        as="header"
+        direction="column"
+        gap={4}
+        className="md:flex-row md:items-end md:justify-between"
+      >
+        <VStack gap={1}>
+          <Heading level={1} size="lg">
+            Lịch sử & Biểu đồ kết quả thi
+          </Heading>
+          <Text tone="muted" size="sm">
+            Theo dõi điểm số các bài thi, luyện tập và phân tích tiến bộ theo từng môn học
+          </Text>
+        </VStack>
 
-      <Card as="section" className="p-4 sm:p-6 bg-surface border-line-subtle shadow-card rounded-2xl overflow-x-auto">
-        <Heading level={2} className="text-lg font-bold mb-3">
-          Danh sách phòng thi & bài làm
-        </Heading>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Mã phòng</TableHead>
-              <TableHead>Tên phòng thi</TableHead>
-              <TableHead className="text-center">Số câu</TableHead>
-              <TableHead>Thời lượng</TableHead>
-              <TableHead className="text-center">Trạng thái</TableHead>
-              <TableHead className="text-right">Xem lại</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rooms.map((room) => (
-              <TableRow key={room.id}>
-                <TableCell className="font-mono font-bold text-action-accent">{room.roomCode}</TableCell>
-                <TableCell>
-                  <p className="font-medium">{room.roomName}</p>
-                  <p className="text-xs text-text-muted">Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}</p>
-                </TableCell>
-                <TableCell className="text-center">{room.totalQuestions}</TableCell>
-                <TableCell className="text-sm text-text-secondary">{formatDuration(room.durationSeconds)}</TableCell>
-                <TableCell className="text-center">
-                  <Badge tone={roomStatusTone(room.status)} size="sm">
-                    {roomStatusLabel(room.status)}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-right">
-                  <ButtonLink to={`/student/rooms/${room.roomCode}/summary`} variant="ghost" size="sm">
-                    Chi tiết
-                  </ButtonLink>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {renderStatusMessage()}
-      </Card>
-    </div>
+        <Box className="w-full md:w-80">
+          <FormField id="history-subject-select" label="Chọn môn học">
+            <Select
+              id="history-subject-select"
+              ariaLabel="Chọn môn học"
+              value={selectedSubject}
+              onValueChange={setSelectedSubject}
+              clearable={false}
+              options={subjectOptions}
+              placeholder="Chọn môn học"
+            />
+          </FormField>
+        </Box>
+      </Flex>
+
+      {isError ? (
+        <Card as="section" className="border-status-danger-border bg-status-danger-bg">
+          <Flex align="center" justify="between" wrap="wrap" gap={3}>
+            <Text size="sm" className="font-medium text-status-danger-fg">
+              Không thể tải dữ liệu lịch sử làm bài từ máy chủ.
+            </Text>
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              Thử lại
+            </Button>
+          </Flex>
+        </Card>
+      ) : null}
+
+      <Grid cols={1} smCols={2} lgCols={4} gap={4}>
+        <StatCard
+          icon={<FileCheck2 className="h-5 w-5" />}
+          label="Số bài đã làm"
+          value={summary.totalCount}
+          hint={`${summary.examCount} bài thi · ${summary.practiceCount} luyện tập`}
+          tone="info"
+        />
+        <StatCard
+          icon={<TrendingUp className="h-5 w-5" />}
+          label="Điểm trung bình"
+          value={`${summary.averageScore10.toFixed(2)} / 10`}
+          hint={isFilteredBySubject ? `Môn ${selectedSubject}` : 'Tính trên tất cả bài đã chấm'}
+          tone="accent"
+        />
+        <StatCard
+          icon={<Award className="h-5 w-5" />}
+          label="Điểm cao nhất"
+          value={`${summary.highestScore10.toFixed(2)} / 10`}
+          hint="Thang điểm 10"
+          tone="success"
+        />
+        <StatCard
+          icon={<CheckCircle2 className="h-5 w-5" />}
+          label="Tỷ lệ câu đúng"
+          value={`${summary.averageAccuracy.toFixed(1)}%`}
+          hint="Tổng câu đúng trên tổng câu đã làm"
+          tone="warning"
+        />
+      </Grid>
+
+      {!isLoading && (chronologicalData.length > 0 || subjectAverages.length > 0) ? (
+        <StudentHistoryCharts
+          chronologicalData={chronologicalData}
+          subjectAverages={subjectAverages}
+          selectedSubject={selectedSubject}
+          onSelectSubject={setSelectedSubject}
+        />
+      ) : null}
+
+      <StudentHistoryTable
+        rows={filteredRows}
+        selectedSubject={selectedSubject}
+        isLoading={isLoading}
+        onClearSubject={() => setSelectedSubject(ALL_SUBJECTS_VALUE)}
+      />
+    </VStack>
   )
 }

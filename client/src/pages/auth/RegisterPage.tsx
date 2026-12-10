@@ -55,9 +55,9 @@ export default function RegisterPage() {
       navigate('/login', { replace: true })
     } catch (err: unknown) {
       const message =
-        err && typeof err === 'object' && 'response' in err
-          ? (err as { response?: { data?: { message?: string } } }).response?.data?.message || 'Đăng ký thất bại. Vui lòng thử lại.'
-          : 'Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.'
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        (err instanceof Error && err.message ? err.message : '') ||
+        'Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.'
       toast.error('Đăng ký không thành công', { description: message })
     } finally {
       setLoading(false)
