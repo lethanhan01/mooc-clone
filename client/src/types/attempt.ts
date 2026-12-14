@@ -2,24 +2,36 @@
  * attempt.ts - Kiểu dữ liệu Lượt thi và Chấm điểm trực tuyến đồng bộ với Server DTOs.
  */
 
+import type { QuestionResponse } from './question'
+
 export type AttemptMode = 'EXAM' | 'PRACTICE'
-export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'ABANDONED'
+export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'AUTO_SUBMITTED' | 'ABANDONED'
 
 export interface StartAttemptRequest {
   roomCode?: string
   mode: AttemptMode
+  topic?: string
+  difficulty?: string
+  questionCount?: number
+  bankId?: number
+  durationSeconds?: number
 }
 
 export interface SubmitAnswerRequest {
   questionId: number
   selectedOptionId?: number | null
+  selectedOptionIds?: number[]
+  answerText?: string
 }
 
 export interface AttemptAnswerResponse {
   questionId: number
   position: number
   selectedOptionId?: number | null
+  selectedOptionIds?: number[]
+  answerText?: string
   answeredAt?: string | null
+  isCorrect?: boolean
 }
 
 export interface AttemptTopicBreakdown {
@@ -50,6 +62,10 @@ export interface AttemptHistoryItem {
   topicBreakdowns: AttemptTopicBreakdown[]
 }
 
+export interface AttemptQuestionResponse extends QuestionResponse {
+  position?: number
+}
+
 export interface AttemptResultResponse {
   attemptId: number
   userId: number
@@ -57,8 +73,14 @@ export interface AttemptResultResponse {
   displayName: string
   roomId?: number | null
   roomCode?: string | null
+  roomName?: string | null
   mode: AttemptMode
   status: AttemptStatus
+  startedAt: string
+  deadlineAt?: string | null
+  serverNow?: string | null
+  submittedAt?: string | null
+  durationSeconds?: number
   totalQuestions: number
   answeredCount: number
   correctCount: number
@@ -66,7 +88,7 @@ export interface AttemptResultResponse {
   unansweredCount: number
   score10: number
   correctPercent: number
-  startedAt: string
-  submittedAt?: string | null
   answers: AttemptAnswerResponse[]
+  questions?: AttemptQuestionResponse[]
+  topicBreakdowns?: AttemptTopicBreakdown[]
 }

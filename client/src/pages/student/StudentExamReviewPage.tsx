@@ -2,7 +2,8 @@ import { useSearchParams, useParams } from 'react-router-dom'
 import { Card, Badge } from '@/components/ui/data-display'
 import { ButtonLink } from '@/components/ui/actions'
 import { Heading, Text } from '@/components/ui/typography'
-import { useRoomDetailQuery, useAttemptResultQuery, useQuestionsListQuery } from '@/hooks/queries'
+import { normalizeQuestionType } from '@/components/exam/exam-session.utils'
+import { useRoomDetailQuery, useAttemptResultQuery } from '@/hooks/queries'
 import { useExamStore } from '@/stores/examStore'
 
 export default function StudentExamReviewPage() {
@@ -13,11 +14,10 @@ export default function StudentExamReviewPage() {
 
   const { data: room } = useRoomDetailQuery(roomId)
   const { data: result, isLoading: isResultLoading } = useAttemptResultQuery(attemptId)
-  const { data: allQuestions = [], isLoading: isQuestionsLoading } = useQuestionsListQuery()
 
-  if (isResultLoading || isQuestionsLoading) {
+  if (isResultLoading) {
     return (
-      <Card as="section" className="p-8 text-center bg-surface border-line-subtle rounded-2xl">
+      <Card as="section" className="rounded-2xl border-line-subtle bg-surface p-8 text-center">
         <Text tone="muted">Đang tải chi tiết bài làm...</Text>
       </Card>
     )
@@ -25,7 +25,7 @@ export default function StudentExamReviewPage() {
 
   if (!result) {
     return (
-      <Card as="section" className="p-8 text-center bg-surface border-line-subtle rounded-2xl space-y-3">
+      <Card as="section" className="space-y-3 rounded-2xl border-line-subtle bg-surface p-8 text-center">
         <Text tone="muted">Chưa có kết quả bài nộp để xem lại</Text>
         <ButtonLink to={`/student/rooms/${roomId}/summary`} variant="outline">
           Về trang kết quả
@@ -34,36 +34,36 @@ export default function StudentExamReviewPage() {
     )
   }
 
-  // Map answers by questionId
-  const answersMap = new Map<number, number | null>()
-  result.answers.forEach((ans) => {
-    answersMap.set(ans.questionId, ans.selectedOptionId ?? null)
-  })
-
-  // Filter questions that were part of this attempt or room
-  const questions = allQuestions.filter(
-    (q) => answersMap.has(q.id) || (room?.topic && q.topic.toLowerCase().includes(room.topic.toLowerCase()))
-  )
+  const answersMap = new Map(result.answers.map((ans) => [ans.questionId, ans]))
+  const questions = result.questions ?? []
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="mx-auto max-w-3xl space-y-6">
       <header className="space-y-1">
         <Heading level={1} className="text-2xl font-extrabold">
           Xem lại bài làm chi tiết
         </Heading>
         <Text size="sm" tone="muted">
-          {room?.name ?? 'Phòng thi'} · Điểm {result.score10.toFixed(1)}/10 · {result.correctCount}/{result.totalQuestions} đúng
+          {room?.name ?? result.roomName ?? 'Phòng thi'} · Điểm {result.score10.toFixed(1)}/10 ·{' '}
+          {result.correctCount}/{result.totalQuestions} đúng
         </Text>
       </header>
 
-      <ol className="space-y-4 list-none p-0 m-0">
+      <ol className="m-0 list-none space-y-4 p-0">
         {questions.map((q, i) => {
-          const selectedOptionId = answersMap.get(q.id)
-          const selectedOpt = q.options.find((o) => o.id === selectedOptionId)
-          const correctOpt = q.options.find((o) => o.isCorrect)
-          const isCorrect = Boolean(selectedOpt?.isCorrect)
-          const unanswered = !selectedOptionId
+          const ans = answersMap.get(q.id)
+          const kind = normalizeQuestionType(q.questionType)
+          const selectedIds =
+            kind === 'MULTI'
+              ? ans?.selectedOptionIds ?? []
+              : ans?.selectedOptionId
+                ? [ans.selectedOptionId]
+                : []
+          const unanswered =
+            kind === 'FILL' ? !ans?.answerText?.trim() : selectedIds.length === 0
+          const isCorrect = Boolean(ans?.isCorrect)
+          const correctOpts = q.options.filter((o) => Boolean(o.isCorrect))
 
           let cardBorderBg = 'border-line-subtle bg-surface'
           let badgeTone: 'neutral' | 'accent' | 'danger' = 'neutral'
@@ -83,10 +83,7 @@ export default function StudentExamReviewPage() {
 
           return (
             <li key={q.id}>
-              <Card
-                as="article"
-                className={`p-5 border shadow-card rounded-2xl space-y-3 ${cardBorderBg}`}
-              >
+              <Card as="article" className={`space-y-3 rounded-2xl border p-5 shadow-card ${cardBorderBg}`}>
                 <header className="flex flex-wrap items-start justify-between gap-2">
                   <Heading level={2} className="text-sm font-semibold leading-relaxed">
                     Câu {i + 1}. {q.content}
@@ -96,32 +93,36 @@ export default function StudentExamReviewPage() {
                   </Badge>
                 </header>
 
-                <ul className="space-y-1.5 list-none p-0 m-0">
-                  {q.options.map((opt, oi) => {
-                    const isSel = opt.id === selectedOptionId
-                    const isAns = Boolean(opt.isCorrect)
-                    let optionClass = 'border-transparent text-text-secondary'
-                    if (isAns) {
-                      optionClass = 'border-status-success-fg/50 bg-status-success-bg/50 font-medium'
-                    } else if (isSel) {
-                      optionClass = 'border-status-danger-fg/50 bg-status-danger-bg/40'
-                    }
-                    return (
-                      <li
-                        key={opt.id}
-                        className={`rounded-xl px-3 py-2 text-sm border ${optionClass}`}
-                      >
-                        <strong>{String.fromCodePoint(65 + oi)}.</strong> {opt.content}
-                        {isAns ? ' ✓ (Đáp án đúng)' : null}
-                        {isSel && !isAns ? ' (Lựa chọn của bạn)' : null}
-                      </li>
-                    )
-                  })}
-                </ul>
+                {kind === 'FILL' ? (
+                  <p className="m-0 rounded-xl border border-line-subtle bg-surface-card px-3 py-2 text-sm">
+                    Câu trả lời của bạn:{' '}
+                    <strong>{ans?.answerText?.trim() ? ans.answerText : '— (Bỏ trống)'}</strong>
+                  </p>
+                ) : (
+                  <ul className="m-0 list-none space-y-1.5 p-0">
+                    {q.options.map((opt, oi) => {
+                      const isSel = selectedIds.includes(opt.id)
+                      const isAns = Boolean(opt.isCorrect)
+                      let optionClass = 'border-transparent text-text-secondary'
+                      if (isAns) {
+                        optionClass = 'border-status-success-fg/50 bg-status-success-bg/50 font-medium'
+                      } else if (isSel) {
+                        optionClass = 'border-status-danger-fg/50 bg-status-danger-bg/40'
+                      }
+                      return (
+                        <li key={opt.id} className={`rounded-xl border px-3 py-2 text-sm ${optionClass}`}>
+                          <strong>{String.fromCodePoint(65 + oi)}.</strong> {opt.content}
+                          {isAns ? ' ✓ (Đáp án đúng)' : null}
+                          {isSel && !isAns ? ' (Lựa chọn của bạn)' : null}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
 
-                {!unanswered && !isCorrect && correctOpt ? (
+                {(!isCorrect || unanswered) && correctOpts.length > 0 ? (
                   <p className="text-xs text-text-muted">
-                    Đáp án chính xác: {correctOpt.content}
+                    Đáp án chính xác: {correctOpts.map((o) => o.content).join(', ')}
                   </p>
                 ) : null}
               </Card>

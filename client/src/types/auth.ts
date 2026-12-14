@@ -10,6 +10,7 @@ export interface AuthUser {
   email: string
   fullName: string
   roles: Role[]
+  token?: string
   avatarUrl?: string | null
   studentId?: string | null
   department?: string | null
@@ -43,6 +44,24 @@ export interface AuthResponse {
   username: string
   displayName: string
   role: string
+  token?: string
+}
+
+export interface StudentAccountDto {
+  id: number
+  username: string
+  fullName: string
+  displayName: string
+  email: string
+  status: string
+  tempPassword: string
+  createdAt: string
+}
+
+export interface ImportStudentsResponse {
+  createdCount: number
+  skippedCount: number
+  students: StudentAccountDto[]
 }
 
 export interface ChangePasswordRequest {

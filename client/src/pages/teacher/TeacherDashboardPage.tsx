@@ -1,18 +1,29 @@
+import { useEffect, useState } from 'react'
 import { BookOpen, Layers3 } from 'lucide-react'
 import { Card, Badge } from '@/components/ui/data-display'
 import { ButtonLink } from '@/components/ui/actions'
 import { Heading, Text } from '@/components/ui/typography'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
+import { useAcademicCatalogQuery, useBanksListQuery, useRoomsListQuery } from '@/hooks/queries'
 
 export default function TeacherDashboardPage() {
-  const semesters = useMockTeacherStore((s) => s.semesters)
-  const selectedSemesterId = useMockTeacherStore((s) => s.selectedSemesterId)
-  const setSemester = useMockTeacherStore((s) => s.setSemester)
-  const subjects = useMockTeacherStore((s) => s.subjects)
-  const banks = useMockTeacherStore((s) => s.banks)
-  const rooms = useMockTeacherStore((s) => s.rooms)
+  const { data: catalog, isLoading: isCatalogLoading } = useAcademicCatalogQuery()
+  const { data: banks = [] } = useBanksListQuery()
+  const { data: rooms = [] } = useRoomsListQuery()
 
-  const visibleSubjects = subjects.filter((sub) => sub.semesterId === selectedSemesterId)
+  const semesters = catalog?.semesters ?? []
+  const subjects = catalog?.subjects ?? []
+
+  const [selectedSemesterId, setSelectedSemesterId] = useState<number>(0)
+
+  useEffect(() => {
+    if (selectedSemesterId === 0 && semesters.length > 0) {
+      const cur = semesters.find((s) => s.isCurrent) ?? semesters[0]
+      setSelectedSemesterId(cur.id)
+    }
+  }, [semesters, selectedSemesterId])
+
+  const activeSemesterId = selectedSemesterId || semesters.find((s) => s.isCurrent)?.id || semesters[0]?.id || 0
+  const visibleSubjects = subjects.filter((sub) => !activeSemesterId || sub.semesterId === activeSemesterId)
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page vertical stack] */
@@ -24,20 +35,20 @@ export default function TeacherDashboardPage() {
             Tổng quan giáo viên
           </Heading>
           <Text size="xs" tone="muted">
-            Danh sách môn theo kỳ — mock UI, chưa nối backend
+            Quản lý môn học theo kỳ, ngân hàng câu hỏi và phòng thi trên máy chủ SQLite
           </Text>
         </div>
         <label className="flex items-center gap-2 text-sm text-fg-secondary">
           <span>Kỳ học</span>
           <select
             className="min-h-11 rounded-lg border border-line-subtle bg-surface-card px-3 text-fg-primary"
-            value={selectedSemesterId}
-            onChange={(e) => setSemester(e.target.value)}
+            value={activeSemesterId}
+            onChange={(e) => setSelectedSemesterId(Number(e.target.value))}
           >
             {semesters.map((sem) => (
               <option key={sem.id} value={sem.id}>
                 {sem.label}
-                {sem.current ? ' (hiện tại)' : ''}
+                {sem.isCurrent ? ' (hiện tại)' : ''}
               </option>
             ))}
           </select>
@@ -59,7 +70,7 @@ export default function TeacherDashboardPage() {
         </Card>
         <Card as="article" className="border border-line-subtle bg-surface-card p-4 shadow-none">
           <Text size="xs" tone="muted">
-            Phòng thi mock
+            Phòng thi đang quản lý
           </Text>
           <p className="m-0 text-2xl font-bold text-fg-primary">{rooms.length}</p>
         </Card>
@@ -75,7 +86,9 @@ export default function TeacherDashboardPage() {
           </ButtonLink>
         </header>
 
-        {visibleSubjects.length === 0 ? (
+        {isCatalogLoading ? (
+          <Text tone="muted">Đang tải danh sách môn học từ máy chủ...</Text>
+        ) : visibleSubjects.length === 0 ? (
           <Text tone="muted">Không có môn nào trong kỳ đã chọn.</Text>
         ) : (
           <ul className="m-0 list-none space-y-3 p-0">
@@ -97,7 +110,7 @@ export default function TeacherDashboardPage() {
                         {subject.department} · {bankCount} bộ câu hỏi · {roomCount} phòng
                       </Text>
                       <Badge tone="info" size="sm">
-                        {semesters.find((s) => s.id === selectedSemesterId)?.label}
+                        {semesters.find((s) => s.id === activeSemesterId)?.label}
                       </Badge>
                     </div>
                     {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Subject actions] */}

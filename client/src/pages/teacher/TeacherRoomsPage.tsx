@@ -9,10 +9,8 @@ import { ConfirmDialog } from '@/components/ui/overlay'
 import { useDeleteRoomMutation, useFinishRoomMutation, useRoomsListQuery } from '@/hooks/queries'
 import { toast } from '@/lib/toast'
 import { TeacherApiRoomCard } from '@/pages/teacher/rooms/TeacherApiRoomCard'
-import {
-  TeacherMockRoomsSection,
-  type RoomFilterKey,
-} from '@/pages/teacher/rooms/TeacherMockRoomsSection'
+
+export type RoomFilterKey = 'all' | 'waiting' | 'in_progress' | 'finished'
 
 const FILTERS: Array<{ id: RoomFilterKey; label: string }> = [
   { id: 'all', label: 'Tất cả' },
@@ -126,8 +124,6 @@ export default function TeacherRoomsPage() {
           </Button>
         ))}
       </Flex>
-
-      <TeacherMockRoomsSection filter={filter} query={query} />
 
       <section aria-label="Danh sách phòng thi hệ thống" className="space-y-2.5">
         <Heading level={2} size="xs" className="text-fg-secondary">

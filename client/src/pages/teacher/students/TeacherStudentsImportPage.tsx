@@ -3,7 +3,8 @@ import { Card } from '@/components/ui/data-display'
 import { Button, SubmitButton } from '@/components/ui/actions'
 import { Form, FormField, Input, Textarea } from '@/components/ui/forms'
 import { Heading, Text } from '@/components/ui/typography'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
+import { useImportStudentsMutation, useStudentsListQuery } from '@/hooks/queries'
+import { parseCsvMatrix } from '@/utils/csv'
 import { toast } from '@/lib/toast'
 
 const SAMPLE = `username,fullName,email
@@ -17,8 +18,8 @@ interface StudentFormErrors {
 }
 
 export default function TeacherStudentsImportPage() {
-  const students = useMockTeacherStore((s) => s.students)
-  const importStudents = useMockTeacherStore((s) => s.importStudents)
+  const { data: students = [], isLoading } = useStudentsListQuery()
+  const importStudentsMutation = useImportStudentsMutation()
 
   const [username, setUsername] = useState('')
   const [fullName, setFullName] = useState('')
@@ -26,7 +27,7 @@ export default function TeacherStudentsImportPage() {
   const [errors, setErrors] = useState<StudentFormErrors>({})
   const [raw, setRaw] = useState(SAMPLE)
 
-  function handleAddStudent(event: React.FormEvent) {
+  async function handleAddStudent(event: React.FormEvent) {
     event.preventDefault()
     const nextUsername = username.trim()
     const nextFullName = fullName.trim()
@@ -57,36 +58,50 @@ export default function TeacherStudentsImportPage() {
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
-    const created = importStudents([
-      { username: nextUsername, fullName: nextFullName, email: nextEmail },
-    ])
-    toast.success(`Đã thêm tài khoản ${created[0]?.fullName ?? nextFullName}`)
-    setUsername('')
-    setFullName('')
-    setEmail('')
+    try {
+      const res = await importStudentsMutation.mutateAsync([
+        { username: nextUsername, fullName: nextFullName, email: nextEmail },
+      ])
+      if (res.createdCount === 0) {
+        toast.error('Tài khoản hoặc email đã tồn tại trên máy chủ')
+        return
+      }
+      toast.success(`Đã thêm tài khoản ${nextFullName}`)
+      setUsername('')
+      setFullName('')
+      setEmail('')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể thêm sinh viên')
+    }
   }
 
-  function handleImport() {
-    const lines = raw
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
+  async function handleImport() {
+    const matrix = parseCsvMatrix(raw)
+    if (matrix.length <= 1) {
+      toast.error('CSV không có dòng dữ liệu hợp lệ')
+      return
+    }
+    const rows = matrix
       .slice(1)
-    const rows = lines
-      .map((line) => {
-        const [csvUsername = '', csvFullName = '', csvEmail = ''] = line
-          .split(',')
-          .map((c) => c.trim())
-        return { username: csvUsername, fullName: csvFullName, email: csvEmail }
-      })
+      .map((cols) => ({
+        username: cols[0] ?? '',
+        fullName: cols[1] ?? '',
+        email: cols[2] ?? '',
+      }))
       .filter((row) => row.username || row.email)
 
     if (rows.length === 0) {
       toast.error('CSV không có dòng dữ liệu hợp lệ')
       return
     }
-    const created = importStudents(rows)
-    toast.success(`Đã import ${created.length} tài khoản`)
+    try {
+      const res = await importStudentsMutation.mutateAsync(rows)
+      toast.success(
+        `Đã import ${res.createdCount} tài khoản mới${res.skippedCount > 0 ? ` (bỏ qua ${res.skippedCount} dòng trùng/lỗi)` : ''}`
+      )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể import danh sách sinh viên')
+    }
   }
 
   return (
@@ -97,7 +112,7 @@ export default function TeacherStudentsImportPage() {
           Đăng ký sinh viên
         </Heading>
         <Text size="sm" tone="muted">
-          Thêm từng sinh viên trực tiếp hoặc nhập hàng loạt bằng CSV — hệ thống sinh mật khẩu tạm (mock)
+          Thêm từng sinh viên trực tiếp hoặc nhập hàng loạt bằng CSV — Server C11 + OpenSSL sinh mật khẩu tạm và lưu vào SQLite
         </Text>
       </header>
 
@@ -105,7 +120,7 @@ export default function TeacherStudentsImportPage() {
         <Heading level={2} className="mb-3 text-sm font-bold">
           Thêm sinh viên thủ công
         </Heading>
-        <Form onSubmit={handleAddStudent} noValidate className="space-y-3">
+        <Form onSubmit={(e) => void handleAddStudent(e)} noValidate className="space-y-3">
           {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Three-column student fields] */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <FormField
@@ -154,7 +169,7 @@ export default function TeacherStudentsImportPage() {
               />
             </FormField>
           </div>
-          <SubmitButton variant="primary" size="sm">
+          <SubmitButton variant="primary" size="sm" loading={importStudentsMutation.isPending}>
             Thêm sinh viên
           </SubmitButton>
         </Form>
@@ -170,7 +185,13 @@ export default function TeacherStudentsImportPage() {
             onChange={(e) => setRaw(e.target.value)}
           />
         </FormField>
-        <Button type="button" variant="outline" size="sm" onClick={handleImport}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={importStudentsMutation.isPending}
+          onClick={() => void handleImport()}
+        >
           Import tài khoản
         </Button>
       </Card>
@@ -179,13 +200,25 @@ export default function TeacherStudentsImportPage() {
         <Heading level={2} className="mb-3 text-sm font-bold">
           Tài khoản hiện có ({students.length})
         </Heading>
-        <ul className="m-0 list-none space-y-2 p-0">
-          {students.map((stu) => (
-            <li key={stu.id} className="rounded-lg border border-line-subtle px-3 py-2 text-sm">
-              {stu.fullName} · {stu.username} · {stu.email} · mk tạm: <code>{stu.tempPassword}</code>
-            </li>
-          ))}
-        </ul>
+        {isLoading ? (
+          <Text size="sm" tone="muted">
+            Đang tải danh sách sinh viên...
+          </Text>
+        ) : (
+          <ul className="m-0 list-none space-y-2 p-0">
+            {students.map((stu) => (
+              <li key={stu.id} className="rounded-lg border border-line-subtle px-3 py-2 text-sm">
+                {stu.fullName} · {stu.username} · {stu.email}
+                {stu.tempPassword ? (
+                  <>
+                    {' '}
+                    · mk tạm: <code>{stu.tempPassword}</code>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
     </div>
   )

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useSearchParams, useParams } from 'react-router-dom'
 import { Bookmark } from 'lucide-react'
 import { Card } from '@/components/ui/data-display'
@@ -7,7 +8,6 @@ import { useRoomDetailQuery, useAttemptResultQuery } from '@/hooks/queries'
 import { useExamStore } from '@/stores/examStore'
 import { useAuthStore } from '@/stores/authStore'
 import { formatDateTime } from '@/utils/date'
-import { MOCK_ROOMS } from '@/mocks/teacher-workflow.fixtures'
 
 function InfoRow({ label, value }: Readonly<{ label: string; value: string }>) {
   return (
@@ -22,22 +22,22 @@ export default function StudentExamSummaryPage() {
   const { roomId = '' } = useParams()
   const [searchParams] = useSearchParams()
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
-  const answers = useExamStore((s) => s.answers)
+  const clearSession = useExamStore((s) => s.clearSession)
   const attemptId = searchParams.get('attemptId') || storeAttemptId
   const user = useAuthStore((s) => s.user)
 
   const { data: room } = useRoomDetailQuery(roomId)
-  const numericAttempt =
-    attemptId && attemptId !== 'mock-attempt' && Number(attemptId) > 0 ? attemptId : undefined
+  const numericAttempt = attemptId && Number(attemptId) > 0 ? Number(attemptId) : undefined
   const { data: result, isLoading } = useAttemptResultQuery(numericAttempt)
-  const mockRoom = MOCK_ROOMS.find((r) => r.id === roomId)
 
-  const answeredCount = Object.keys(answers).length
-  const totalMock = 4
-  const correctMock = Math.max(0, answeredCount - 1)
+  useEffect(() => {
+    if (result && result.status !== 'IN_PROGRESS' && storeAttemptId === result.attemptId) {
+      clearSession()
+    }
+  }, [result, storeAttemptId, clearSession])
 
-  const title = room?.name ?? mockRoom?.name ?? 'Bài thi'
-  const reportAt = formatDateTime(new Date())
+  const title = room?.name ?? result?.roomName ?? 'Bài thi'
+  const reportAt = result?.submittedAt ? formatDateTime(new Date(result.submittedAt)) : formatDateTime(new Date())
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
@@ -61,8 +61,8 @@ export default function StudentExamSummaryPage() {
         <Heading level={2} className="border-b border-line-subtle bg-surface-sunken px-3 py-2 text-sm font-bold text-action-primary">
           Thông tin
         </Heading>
-        <InfoRow label="Họ tên" value={user?.fullName ?? '—'} />
-        <InfoRow label="Tên tài khoản" value={user?.studentId ?? user?.email ?? '—'} />
+        <InfoRow label="Họ tên" value={result?.displayName ?? user?.fullName ?? '—'} />
+        <InfoRow label="Tên tài khoản" value={result?.username ?? user?.username ?? user?.email ?? '—'} />
         <InfoRow label="Email" value={user?.email ?? '—'} />
         <InfoRow label="Bài thi" value={title} />
       </Card>
@@ -71,15 +71,20 @@ export default function StudentExamSummaryPage() {
         <Heading level={2} className="border-b border-line-subtle bg-surface-sunken px-3 py-2 text-sm font-bold text-action-primary">
           Các câu chấm điểm tự động
         </Heading>
-        {isLoading && attemptId && attemptId !== 'mock-attempt' ? (
+        {isLoading ? (
           <Text size="sm" tone="muted" className="block p-3">
-            Đang tải kết quả…
+            Đang tải kết quả từ máy chủ…
+          </Text>
+        ) : !result ? (
+          <Text size="sm" tone="muted" className="block p-3">
+            Chưa có dữ liệu kết quả cho lượt thi này.
           </Text>
         ) : (
           <>
-            <InfoRow label="Tổng số câu hỏi" value={String(result?.totalQuestions ?? totalMock)} />
-            <InfoRow label="Tổng số câu đã trả lời" value={String(result ? result.correctCount + result.wrongCount : answeredCount)} />
-            <InfoRow label="Tổng số câu trả lời đúng" value={String(result?.correctCount ?? correctMock)} />
+            <InfoRow label="Điểm số (thang 10)" value={`${result.score10.toFixed(1)} / 10 (${result.correctPercent.toFixed(1)}%)`} />
+            <InfoRow label="Tổng số câu hỏi" value={String(result.totalQuestions)} />
+            <InfoRow label="Tổng số câu đã trả lời" value={String(result.answeredCount)} />
+            <InfoRow label="Tổng số câu trả lời đúng" value={String(result.correctCount)} />
           </>
         )}
       </Card>
@@ -92,9 +97,11 @@ export default function StudentExamSummaryPage() {
       </Card>
 
       <footer className="flex flex-wrap gap-3">
-        <ButtonLink to={`/student/rooms/${roomId}/review?attemptId=${attemptId ?? ''}`} variant="primary" size="md">
-          Xem lại đáp án
-        </ButtonLink>
+        {numericAttempt ? (
+          <ButtonLink to={`/student/rooms/${roomId}/review?attemptId=${numericAttempt}`} variant="primary" size="md">
+            Xem lại đáp án
+          </ButtonLink>
+        ) : null}
         <ButtonLink to="/student/dashboard" variant="outline" size="md">
           Về khóa học của tôi
         </ButtonLink>

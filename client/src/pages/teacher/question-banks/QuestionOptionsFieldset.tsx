@@ -1,11 +1,10 @@
-import type { QuestionType } from '@/mocks/teacher-workflow.fixtures'
 import { Checkbox, Input } from '@/components/ui/forms'
 import { Text } from '@/components/ui/typography'
-import type { QuestionOptionDraft } from './question-editor.utils'
+import type { EditorQuestionType, QuestionOptionDraft } from './question-editor.utils'
 
 interface QuestionOptionsFieldsetProps {
   idPrefix: string
-  type: QuestionType
+  type: EditorQuestionType
   options: QuestionOptionDraft[]
   error?: string
   onContentChange: (index: number, value: string) => void

@@ -1,26 +1,51 @@
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Clock, ListChecks, Shield } from 'lucide-react'
 import { Card, Badge } from '@/components/ui/data-display'
 import { Button, ButtonLink } from '@/components/ui/actions'
 import { Heading, Text } from '@/components/ui/typography'
 import { InfoNoticeBanner } from '@/components/student/InfoNoticeBanner'
-import { useRoomDetailQuery, useStartAttemptMutation } from '@/hooks/queries'
+import {
+  useAcademicCatalogQuery,
+  useJoinRoomMutation,
+  useRoomDetailQuery,
+  useStartAttemptMutation,
+} from '@/hooks/queries'
 import { useExamStore } from '@/stores/examStore'
+import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
+import { gatewayClient } from '@/services/gatewayClient'
+import { queryKeys } from '@/lib/query-keys'
 import { formatDuration, roomStatusLabel, roomStatusTone } from '@/lib/room-status'
 import { toast } from '@/lib/toast'
-import { MOCK_ROOMS, MOCK_SUBJECTS } from '@/mocks/teacher-workflow.fixtures'
 
 export default function StudentWaitingRoomPage() {
   const { roomId = '' } = useParams()
-  const { data: room, isLoading } = useRoomDetailQuery(roomId)
+  const queryClient = useQueryClient()
+  const { data: room, isLoading } = useRoomDetailQuery(roomId, { polling: true })
+  const { data: catalog } = useAcademicCatalogQuery()
+  const joinRoomMutation = useJoinRoomMutation()
   const startAttemptMutation = useStartAttemptMutation()
   const startSession = useExamStore((s) => s.startSession)
   const navigate = useNavigate()
+  const [joinedWaiting, setJoinedWaiting] = useState(false)
 
-  const mockRoom = MOCK_ROOMS.find((r) => r.id === roomId)
-  const mockSubject = MOCK_SUBJECTS.find((s) => s.id === mockRoom?.subjectId)
+  useEffect(() => {
+    const unsubscribe = gatewayClient.onBroadcast((raw) => {
+      if (!raw || typeof raw !== 'object') return
+      const ev = raw as { eventType?: string; roomCode?: string }
+      if (
+        (ev.eventType === 'EXAM_STARTED' || ev.eventType === 'ROOM_OPENED') &&
+        ev.roomCode?.toUpperCase() === roomId.toUpperCase()
+      ) {
+        toast.info('Phòng thi đã được mở! Bạn có thể bắt đầu làm bài ngay.')
+        void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.detail(roomId) })
+      }
+    })
+    return unsubscribe
+  }, [roomId, queryClient])
 
-  if (isLoading && !mockRoom) {
+  if (isLoading) {
     return (
       <Card as="section" className="space-y-3 rounded-xl border-line-subtle bg-surface-card p-8 text-center shadow-none">
         <Text tone="muted">Đang tải thông tin phòng chờ thi...</Text>
@@ -28,7 +53,7 @@ export default function StudentWaitingRoomPage() {
     )
   }
 
-  if (!room && !mockRoom) {
+  if (!room) {
     return (
       <Card as="section" className="space-y-3 rounded-xl border-line-subtle bg-surface-card p-8 text-center shadow-none">
         <Heading level={1} className="text-xl font-bold">
@@ -41,42 +66,48 @@ export default function StudentWaitingRoomPage() {
     )
   }
 
+  const subject = catalog?.subjects.find((s) => s.id === room.subjectId)
+  const statusUpper = room.status.toUpperCase()
+  const isEnded = statusUpper === 'ENDED' || statusUpper === 'CANCELLED'
+  const isWaiting = statusUpper === 'WAITING'
+  const modeLabel = room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'
+
   async function beginNow() {
-    if (mockRoom && !room) {
-      startSession({
-        attemptId: -1,
-        roomCode: mockRoom.id,
-        durationSeconds: mockRoom.durationMinutes * 60,
-        endsAt: new Date(Date.now() + mockRoom.durationMinutes * 60 * 1000).toISOString(),
-        serverNow: new Date().toISOString(),
-      })
-      toast.success(mockRoom.mode === 'PRACTICE' ? 'Bắt đầu luyện tập (mock)' : 'Bắt đầu làm bài (mock)')
-      navigate(`/student/rooms/${mockRoom.id}/exam`)
+    if (!room) return
+    if (isEnded) {
+      toast.error('Phòng thi đã kết thúc')
       return
     }
     try {
+      await joinRoomMutation.mutateAsync(room.roomCode)
+      if (isWaiting) {
+        setJoinedWaiting(true)
+      }
       const attempt = await startAttemptMutation.mutateAsync({
-        roomCode: room!.roomCode,
-        mode: 'EXAM',
+        roomCode: room.roomCode,
+        mode: room.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM',
       })
+      if (attempt.status && attempt.status !== 'IN_PROGRESS') {
+        toast.info('Bạn đã hoàn thành bài thi trong phòng này')
+        navigate(`/student/rooms/${room.roomCode}/summary?attemptId=${attempt.attemptId}`)
+        return
+      }
+      const hydrated = extractInitialAnswersFromAttempt(attempt)
       startSession({
         attemptId: attempt.attemptId,
-        roomCode: room!.roomCode,
-        durationSeconds: room!.durationSeconds,
-        endsAt: room!.endsAt,
-        serverNow: room!.serverNow,
+        roomCode: room.roomCode,
+        durationSeconds: attempt.durationSeconds ?? room.durationSeconds,
+        endsAt: attempt.deadlineAt ?? room.endsAt,
+        serverNow: attempt.serverNow ?? room.serverNow,
+        ...hydrated,
       })
-      toast.success('Bắt đầu làm bài thi chính thức')
-      navigate(`/student/rooms/${room!.roomCode}/exam`)
-    } catch {
-      toast.error('Không thể bắt đầu lượt thi. Vui lòng thử lại.')
+      toast.success(isWaiting ? 'Đã ghi danh và chuẩn bị đề thi' : 'Bắt đầu làm bài thi chính thức')
+      navigate(`/student/rooms/${room.roomCode}/exam`)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể bắt đầu lượt thi. Vui lòng thử lại.'
+      toast.error(msg)
     }
   }
-
-  const title = room?.name ?? mockRoom?.name ?? 'Phòng thi'
-  const status = room?.status ?? mockRoom?.status ?? 'OPEN'
-  const duration = room ? formatDuration(room.durationSeconds) : `${mockRoom?.durationMinutes ?? 60} phút`
-  const modeLabel = mockRoom?.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Waiting layout] */
@@ -86,15 +117,27 @@ export default function StudentWaitingRoomPage() {
           {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
           <div>
             <Heading level={1} className="text-xl font-bold sm:text-2xl">
-              {title}
+              {room.name}
             </Heading>
             <Text size="sm" tone="muted">
-              {mockSubject ? `${mockSubject.code} · ${mockSubject.name}` : room?.topic}
+              {subject ? `${subject.code} · ${subject.name}` : room.topic || room.roomCode}
             </Text>
           </div>
-          <Button type="button" variant="primary" size="md" onClick={beginNow}>
-            Bắt đầu học →
-          </Button>
+          {isEnded ? (
+            <ButtonLink to="/student/history" variant="outline" size="md">
+              Xem lịch sử thi
+            </ButtonLink>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              disabled={joinRoomMutation.isPending || startAttemptMutation.isPending}
+              onClick={beginNow}
+            >
+              {isWaiting && !joinedWaiting ? 'Vào làm bài ngay →' : 'Bắt đầu học →'}
+            </Button>
+          )}
         </header>
 
         <InfoNoticeBanner title="Sinh viên đọc kỹ trước khi làm bài thi">
@@ -111,8 +154,12 @@ export default function StudentWaitingRoomPage() {
         </InfoNoticeBanner>
 
         <Card as="section" className="border border-line-subtle bg-surface-sunken p-4 shadow-none">
-          <Button type="button" variant="ghost" className="h-auto w-full justify-between px-0 py-1 text-left text-sm font-semibold">
-            {title}
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-auto w-full justify-between px-0 py-1 text-left text-sm font-semibold"
+          >
+            {room.name}
             <ListChecks size={16} aria-hidden />
           </Button>
           <ul className="mt-3 m-0 list-none space-y-2 p-0">
@@ -137,11 +184,11 @@ export default function StudentWaitingRoomPage() {
             </li>
             <li className="flex items-center gap-2 text-fg-secondary">
               <Clock size={14} className="text-action-primary" aria-hidden />
-              Thời gian làm bài: {duration}
+              Thời gian làm bài: {formatDuration(room.durationSeconds)}
             </li>
           </ul>
-          <Badge tone={room ? roomStatusTone(room.status) : 'info'} size="sm">
-            {room ? roomStatusLabel(room.status) : String(status)}
+          <Badge tone={roomStatusTone(room.status)} size="sm">
+            {roomStatusLabel(room.status)}
           </Badge>
         </Card>
       </aside>

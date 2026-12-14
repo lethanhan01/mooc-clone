@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { Card } from '@/components/ui/data-display'
@@ -6,7 +6,14 @@ import { Button, ButtonLink } from '@/components/ui/actions'
 import { Input } from '@/components/ui/forms'
 import { Heading, Text } from '@/components/ui/typography'
 import { ConfirmDialog } from '@/components/ui/overlay'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
+import {
+  useAssignRoomStudentsMutation,
+  useDeleteStudentMutation,
+  useImportAssignRoomMutation,
+  useRoomDetailQuery,
+  useStudentsListQuery,
+} from '@/hooks/queries'
+import { parseCsvMatrix } from '@/utils/csv'
 import { toast } from '@/lib/toast'
 
 const SAMPLE = `username,fullName,email
@@ -14,32 +21,58 @@ const SAMPLE = `username,fullName,email
 20236002,Phạm Thị D,d.pt236002@sis.hust.edu.vn`
 
 function parseAssigneeCsv(raw: string) {
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
+  const matrix = parseCsvMatrix(raw)
+  if (matrix.length <= 1) return []
+  return matrix
     .slice(1)
-    .map((line) => {
-      const [username = '', fullName = '', email = ''] = line.split(',').map((cell) => cell.trim())
-      return { username, fullName, email }
-    })
+    .map((cols) => ({
+      username: cols[0] ?? '',
+      fullName: cols[1] ?? '',
+      email: cols[2] ?? '',
+    }))
     .filter((row) => row.username || row.email)
 }
 
 export default function TeacherRoomAssignPage() {
   const { roomId = '' } = useParams()
-  const room = useMockTeacherStore((s) => s.rooms.find((r) => r.id === roomId))
-  const students = useMockTeacherStore((s) => s.students)
-  const setRoomAssignees = useMockTeacherStore((s) => s.setRoomAssignees)
-  const importRoomAssignees = useMockTeacherStore((s) => s.importRoomAssignees)
-  const removeStudent = useMockTeacherStore((s) => s.removeStudent)
-  const [selected, setSelected] = useState<string[]>(room?.assigneeIds ?? [])
+  const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: false })
+  const { data: students = [] } = useStudentsListQuery()
+  const assignMutation = useAssignRoomStudentsMutation()
+  const importAssignMutation = useImportAssignRoomMutation()
+  const deleteStudentMutation = useDeleteStudentMutation()
+
+  const [selected, setSelected] = useState<number[]>([])
+  const [syncedRoomCode, setSyncedRoomCode] = useState<string>('')
   const [csv, setCsv] = useState(SAMPLE)
   const [keyword, setKeyword] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
-  const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [deleteId, setDeleteId] = useState<number | null>(null)
 
-  if (!room) return <Text tone="muted">Không tìm thấy phòng mock.</Text>
+  useEffect(() => {
+    if (room && room.roomCode !== syncedRoomCode) {
+      setSelected(room.assignedStudentIds ?? [])
+      setSyncedRoomCode(room.roomCode)
+    }
+  }, [room, syncedRoomCode])
+
+  if (isRoomLoading) {
+    return (
+      <Card as="section" className="p-6 text-center shadow-none">
+        <Text tone="muted">Đang tải thông tin phòng thi...</Text>
+      </Card>
+    )
+  }
+
+  if (!room) {
+    return (
+      <Card as="section" className="p-6 text-center shadow-none">
+        <Text tone="muted">Không tìm thấy phòng thi.</Text>
+        <ButtonLink to="/teacher/rooms" variant="outline" size="sm" className="mt-3">
+          Về phòng thi
+        </ButtonLink>
+      </Card>
+    )
+  }
 
   const modeLabel = room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'
   const query = appliedQuery.trim().toLowerCase()
@@ -54,7 +87,7 @@ export default function TeacherRoomAssignPage() {
     <div className="space-y-4">
       <header>
         <Heading level={1} className="text-lg font-bold">
-          Phân sinh viên vào phòng
+          Phân sinh viên vào phòng · {room.roomCode}
         </Heading>
         <Text size="sm" tone="muted">
           {room.name} · {modeLabel} · chọn từ danh sách đã import hoặc nạp CSV cho phòng này
@@ -63,7 +96,7 @@ export default function TeacherRoomAssignPage() {
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
         <Heading level={2} className="mb-3 text-sm font-bold">
-          Danh sách đã có trong hệ thống
+          Danh sách đã có trong hệ thống ({students.length})
         </Heading>
         {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Search row] */}
         <div className="mb-3 flex flex-col gap-2 sm:flex-row">
@@ -131,9 +164,18 @@ export default function TeacherRoomAssignPage() {
             type="button"
             variant="primary"
             size="sm"
-            onClick={() => {
-              setRoomAssignees(room.id, selected)
-              toast.success(`Đã lưu ${selected.length} sinh viên vào phòng (mock)`)
+            disabled={assignMutation.isPending}
+            onClick={async () => {
+              try {
+                const res = await assignMutation.mutateAsync({
+                  roomCode: room.roomCode,
+                  studentIds: selected,
+                })
+                setSelected(res.assignedStudentIds)
+                toast.success(`Đã lưu ${res.assignedCount} sinh viên vào phòng ${room.roomCode}`)
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : 'Không thể phân sinh viên')
+              }
             }}
           >
             Lưu danh sách đã chọn
@@ -141,7 +183,7 @@ export default function TeacherRoomAssignPage() {
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm">
             Về phòng thi
           </ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.id}/logs`} variant="ghost" size="sm">
+          <ButtonLink to={`/teacher/rooms/${room.roomCode}/logs`} variant="ghost" size="sm">
             Xem log phòng
           </ButtonLink>
         </footer>
@@ -167,16 +209,23 @@ export default function TeacherRoomAssignPage() {
           type="button"
           variant="primary"
           size="sm"
-          onClick={() => {
+          disabled={importAssignMutation.isPending}
+          onClick={async () => {
             const rows = parseAssigneeCsv(csv)
             if (rows.length === 0) {
               toast.error('CSV không có dòng dữ liệu')
               return
             }
-            const result = importRoomAssignees(room.id, rows)
-            const nextIds = useMockTeacherStore.getState().rooms.find((r) => r.id === room.id)?.assigneeIds ?? []
-            setSelected(nextIds)
-            toast.success(`Đã gắn ${result.assigned} SV (${result.created} tài khoản mới)`)
+            try {
+              const res = await importAssignMutation.mutateAsync({
+                roomCode: room.roomCode,
+                students: rows,
+              })
+              setSelected((prev) => Array.from(new Set([...prev, ...res.assignedStudentIds])))
+              toast.success(`Đã gắn ${res.assignedCount} SV (${res.createdCount} tài khoản mới)`)
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Không thể nạp CSV sinh viên')
+            }
           }}
         >
           Gắn CSV vào phòng
@@ -189,18 +238,22 @@ export default function TeacherRoomAssignPage() {
         title="Xóa sinh viên?"
         description={
           studentToDelete
-            ? `${studentToDelete.fullName} (MSSV ${studentToDelete.username}) sẽ bị xóa khỏi danh sách và khỏi mọi phòng mock.`
+            ? `${studentToDelete.fullName} (MSSV ${studentToDelete.username}) sẽ bị xóa khỏi hệ thống SQLite.`
             : ''
         }
         confirmLabel="Xóa sinh viên"
         cancelLabel="Hủy"
         variant="danger"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!studentToDelete) return
-          removeStudent(studentToDelete.id)
-          setSelected((prev) => prev.filter((id) => id !== studentToDelete.id))
-          setDeleteId(null)
-          toast.success('Đã xóa sinh viên')
+          try {
+            await deleteStudentMutation.mutateAsync(studentToDelete.id)
+            setSelected((prev) => prev.filter((id) => id !== studentToDelete.id))
+            setDeleteId(null)
+            toast.success('Đã xóa sinh viên')
+          } catch {
+            toast.error('Không thể xóa sinh viên')
+          }
         }}
       />
     </div>

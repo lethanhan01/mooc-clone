@@ -1,12 +1,18 @@
 import { History } from 'lucide-react'
+import { Card } from '@/components/ui/data-display'
 import { Heading, Text } from '@/components/ui/typography'
 import { ButtonLink } from '@/components/ui/actions'
 import { CourseCard } from '@/components/student/CourseCard'
-import { MOCK_STUDENT_COURSES } from '@/mocks/teacher-workflow.fixtures'
+import { useAcademicCatalogQuery, useRoomsListQuery } from '@/hooks/queries'
 import { useAuthStore } from '@/stores/authStore'
+import { roomStatusLabel } from '@/lib/room-status'
 
 export default function StudentDashboardPage() {
   const user = useAuthStore((s) => s.user)
+  const { data: rooms = [], isLoading } = useRoomsListQuery()
+  const { data: catalog } = useAcademicCatalogQuery()
+
+  const subjects = catalog?.subjects ?? []
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
@@ -18,7 +24,7 @@ export default function StudentDashboardPage() {
             Khóa học của tôi
           </Heading>
           <Text size="sm" tone="muted">
-            Xin chào {user?.fullName ?? user?.email ?? 'sinh viên'} — danh sách phòng/môn được phân (mock)
+            Xin chào {user?.fullName ?? user?.email ?? 'sinh viên'} — các kỳ thi trực tuyến từ máy chủ
           </Text>
         </div>
         <ButtonLink to="/student/history" variant="outline" size="sm" leftIcon={<History size={14} />}>
@@ -26,20 +32,35 @@ export default function StudentDashboardPage() {
         </ButtonLink>
       </header>
 
-      <ul className="m-0 list-none space-y-4 p-0">
-        {MOCK_STUDENT_COURSES.map((course) => (
-          <li key={course.id}>
-            <CourseCard
-              title={course.title}
-              department={course.department}
-              code={course.code}
-              statusLabel={course.statusLabel}
-              ended={course.ended}
-              href={course.href}
-            />
-          </li>
-        ))}
-      </ul>
+      {isLoading ? (
+        <Card as="section" className="border border-line-subtle bg-surface-card p-6 text-center shadow-none">
+          <Text tone="muted">Đang tải danh sách phòng thi từ máy chủ...</Text>
+        </Card>
+      ) : rooms.length === 0 ? (
+        <Card as="section" className="border border-line-subtle bg-surface-card p-6 text-center shadow-none">
+          <Text tone="muted">Hiện chưa có phòng thi nào được mở.</Text>
+        </Card>
+      ) : (
+        <ul className="m-0 list-none space-y-4 p-0">
+          {rooms.map((room) => {
+            const subject = subjects.find((s) => s.id === room.subjectId)
+            const upperStatus = room.status.toUpperCase()
+            const ended = upperStatus === 'ENDED' || upperStatus === 'CANCELLED'
+            return (
+              <li key={room.id}>
+                <CourseCard
+                  title={room.roomName}
+                  department={subject?.department ?? 'Khoa CNTT'}
+                  code={`${room.roomCode}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''}`}
+                  statusLabel={roomStatusLabel(room.status)}
+                  ended={ended}
+                  href={ended ? '/student/history' : `/student/rooms/${room.roomCode}/waiting`}
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
   )
 }

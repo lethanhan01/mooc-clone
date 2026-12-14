@@ -88,6 +88,16 @@ export function TeacherApiRoomCard({
             </ButtonLink>
           ) : null}
 
+          <ButtonLink to={`/teacher/rooms/${room.roomCode}/edit`} size="sm" variant="ghost">
+            Chỉnh sửa
+          </ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.roomCode}/assign`} size="sm" variant="ghost">
+            Phân SV
+          </ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.roomCode}/logs`} size="sm" variant="ghost">
+            Log
+          </ButtonLink>
+
           {isWaiting || isEnded ? (
             <Button
               type="button"

@@ -13,6 +13,14 @@ export type RoomStatus =
   | 'cancelled'
 
 export type RoomVisibility = 'PUBLIC' | 'PRIVATE' | 'public' | 'private'
+export type RoomMode = 'EXAM' | 'PRACTICE'
+
+export interface AssignedStudentInfo {
+  id: number
+  username: string
+  displayName: string
+  email: string
+}
 
 export interface RoomSummaryDto {
   id: number
@@ -24,6 +32,13 @@ export interface RoomSummaryDto {
   participantsCount: number
   ownerId?: number
   ownerDisplayName?: string
+  subjectId?: number | null
+  bankId?: number | null
+  mode?: RoomMode | string
+  topic?: string
+  subjectName?: string
+  openAt?: string | null
+  closeAt?: string | null
 }
 
 export interface RoomDetailResponse {
@@ -39,12 +54,21 @@ export interface RoomDetailResponse {
   status: RoomStatus
   durationSeconds: number
   maxParticipants?: number | null
+  openAt?: string | null
+  closeAt?: string | null
   startedAt?: string | null
   endsAt?: string | null
   serverNow?: string | null
   ownerId?: number
   ownerDisplayName?: string
+  subjectId?: number | null
+  bankId?: number | null
+  mode?: RoomMode | string
+  subjectName?: string
+  subjectCode?: string
   participantUsernames?: string[]
+  assignedStudentIds?: number[]
+  assignedStudents?: AssignedStudentInfo[]
 }
 
 export interface CreateRoomRequest {
@@ -52,18 +76,52 @@ export interface CreateRoomRequest {
   name: string
   description?: string
   topic?: string
-  easyCount: number
-  mediumCount: number
-  hardCount: number
+  subjectId?: number
+  bankId?: number
+  mode?: RoomMode
+  easyCount?: number
+  mediumCount?: number
+  hardCount?: number
   visibility: RoomVisibility
   durationSeconds: number
   maxParticipants?: number | null
+  roomCount?: number
+  openAt?: string
+  closeAt?: string
+  assignedStudentIds?: number[]
 }
 
 export interface UpdateRoomRequest {
   name?: string
   description?: string
+  topic?: string
   visibility?: RoomVisibility
+  mode?: RoomMode
+  subjectId?: number
+  bankId?: number
   durationSeconds?: number
   maxParticipants?: number | null
+  openAt?: string
+  closeAt?: string
+}
+
+export interface BatchCreateRoomsResponse {
+  createdCount: number
+  rooms: RoomSummaryDto[]
+}
+
+export interface RoomResultRow {
+  userId: number
+  username: string
+  displayName: string
+  email: string
+  attemptId: number | null
+  status: string
+  totalQuestions: number
+  answeredCount: number
+  correctCount: number
+  wrongCount: number
+  score10: number
+  correctPercent: number
+  submittedAt: string | null
 }

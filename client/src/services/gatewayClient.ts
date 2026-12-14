@@ -32,6 +32,14 @@ export const GATEWAY_OPCODES = {
   EXAM_START_RESP: 0x21,
   EXAM_SUBMIT_REQ: 0x22,
   EXAM_SUBMIT_RESP: 0x23,
+  BANK_LIST_REQ: 0x30,
+  BANK_LIST_RESP: 0x31,
+  BANK_MUTATE_REQ: 0x32,
+  BANK_MUTATE_RESP: 0x33,
+  STUDENT_ADMIN_REQ: 0x34,
+  STUDENT_ADMIN_RESP: 0x35,
+  ROOM_ADMIN_REQ: 0x36,
+  ROOM_ADMIN_RESP: 0x37,
   SERVER_BROADCAST: 0x80,
   PING: 0xfe,
   PONG: 0xff,
@@ -40,6 +48,25 @@ export const GATEWAY_OPCODES = {
 export type GatewayOpcode = (typeof GATEWAY_OPCODES)[keyof typeof GATEWAY_OPCODES];
 
 const BROWSER_SESSION_KEY = 'mooc-gateway-tab-id';
+const AUTH_SESSION_STORAGE_KEY = 'mooc-auth-storage';
+
+function readStoredAuthIdentity(): { username?: string; token?: string } {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(AUTH_SESSION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as {
+      state?: { user?: { username?: string; studentId?: string | null; token?: string } | null };
+    };
+    const user = parsed?.state?.user;
+    if (!user) return {};
+    const username = user.username || user.studentId || undefined;
+    const token = user.token || undefined;
+    return { ...(username ? { username } : {}), ...(token ? { token } : {}) };
+  } catch {
+    return {};
+  }
+}
 
 function getBrowserSessionId(): string {
   if (typeof window === 'undefined') return 'default';
@@ -70,8 +97,14 @@ export const gatewayClient = {
    * Gửi một yêu cầu nghiệp vụ qua C Gateway và nhận phản hồi bất đồng bộ (Request-Response).
    */
   async request<T = unknown>(msgType: number, payload: unknown = {}): Promise<T> {
+    const authCtx = readStoredAuthIdentity();
+    const enrichedPayload =
+      typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+        ? { ...authCtx, ...(payload as Record<string, unknown>) }
+        : payload;
+
     if (this.isDesktop() && window.gatewayApi) {
-      return window.gatewayApi.request<T>(msgType, payload);
+      return window.gatewayApi.request<T>(msgType, enrichedPayload);
     }
 
     const response = await fetch('/__gateway', {
@@ -80,7 +113,7 @@ export const gatewayClient = {
         'Content-Type': 'application/json',
         'X-Gateway-Session': getBrowserSessionId(),
       },
-      body: JSON.stringify({ msgType, payload }),
+      body: JSON.stringify({ msgType, payload: enrichedPayload }),
     });
 
     const data = (await response.json().catch(() => null)) as

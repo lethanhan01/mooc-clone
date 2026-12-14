@@ -107,3 +107,49 @@ export function useFinishRoomMutation() {
     },
   })
 }
+
+export function useRoomResultsQuery(roomCode: string) {
+  return useQuery({
+    queryKey: queryKeys.rooms.results(roomCode),
+    queryFn: () => roomService.getRoomResults(roomCode),
+    enabled: Boolean(roomCode),
+  })
+}
+
+export function useRoomLogsQuery(roomCode: string, options?: { polling?: boolean }) {
+  return useQuery({
+    queryKey: queryKeys.rooms.logs(roomCode),
+    queryFn: () => roomService.getRoomLogs(roomCode),
+    enabled: Boolean(roomCode),
+    refetchInterval: options?.polling ? 3000 : false,
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function useAssignRoomStudentsMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ roomCode, studentIds }: { roomCode: string; studentIds: number[] }) =>
+      roomService.assignStudentsToRoom(roomCode, studentIds),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.all })
+    },
+  })
+}
+
+export function useImportAssignRoomMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      roomCode,
+      students,
+    }: {
+      roomCode: string
+      students: Array<{ username?: string; fullName?: string; displayName?: string; email?: string }>
+    }) => roomService.importAssignStudentsToRoom(roomCode, students),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.students.all })
+    },
+  })
+}

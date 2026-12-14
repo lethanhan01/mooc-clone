@@ -1,12 +1,13 @@
 import { gatewayClient, GATEWAY_OPCODES } from './gatewayClient'
-import type {
-  QuestionResponse,
-  CreateQuestionRequest,
-} from '@/types'
+import type { CreateQuestionRequest, QuestionResponse } from '@/types'
 
 export const questionService = {
   async getQuestions(): Promise<QuestionResponse[]> {
     return gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'questions' })
+  },
+
+  async getQuestionsByBank(bankId: number): Promise<QuestionResponse[]> {
+    return gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { bankId })
   },
 
   async getQuestionsByTopic(topic: string): Promise<QuestionResponse[]> {
@@ -19,6 +20,13 @@ export const questionService = {
 
   async createQuestion(payload: CreateQuestionRequest): Promise<QuestionResponse> {
     return gatewayClient.request<QuestionResponse>(GATEWAY_OPCODES.ROOM_CREATE_REQ, { question: payload })
+  },
+
+  async updateQuestion(id: number, payload: CreateQuestionRequest): Promise<QuestionResponse> {
+    return gatewayClient.request<QuestionResponse>(GATEWAY_OPCODES.BANK_MUTATE_REQ, {
+      action: 'update-question',
+      question: { ...payload, id },
+    })
   },
 
   async deleteQuestion(id: number): Promise<void> {

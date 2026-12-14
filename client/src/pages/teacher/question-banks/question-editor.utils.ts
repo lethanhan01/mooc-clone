@@ -1,4 +1,7 @@
-import type { Difficulty, MockQuestion, QuestionType } from '@/mocks/teacher-workflow.fixtures'
+import type { DifficultyLevel, QuestionResponse, QuestionType } from '@/types'
+
+export type EditorQuestionType = 'SINGLE' | 'MULTI' | 'FILL'
+export type EditorDifficulty = 'EASY' | 'MEDIUM' | 'HARD'
 
 export interface QuestionOptionDraft {
   key: string
@@ -13,20 +16,34 @@ export interface QuestionFormErrors {
 }
 
 export interface QuestionDraftPayload {
-  type: QuestionType
+  type: EditorQuestionType
   content: string
-  difficulty: Difficulty
+  difficulty: EditorDifficulty
   topic: string
   options: { content: string; isCorrect: boolean }[]
 }
 
-export const QUESTION_TYPE_OPTIONS: { value: QuestionType; label: string }[] = [
+export function toEditorQuestionType(raw?: QuestionType | string | null): EditorQuestionType {
+  const upper = (raw ?? 'SINGLE').toUpperCase()
+  if (upper === 'MULTI' || upper === 'MULTIPLE_CHOICE') return 'MULTI'
+  if (upper === 'FILL') return 'FILL'
+  return 'SINGLE'
+}
+
+export function toEditorDifficulty(raw?: DifficultyLevel | string | null): EditorDifficulty {
+  const upper = (raw ?? 'EASY').toUpperCase()
+  if (upper === 'MEDIUM') return 'MEDIUM'
+  if (upper === 'HARD') return 'HARD'
+  return 'EASY'
+}
+
+export const QUESTION_TYPE_OPTIONS: { value: EditorQuestionType; label: string }[] = [
   { value: 'SINGLE', label: 'Trắc nghiệm 1 đáp án' },
   { value: 'MULTI', label: 'Nhiều đáp án' },
   { value: 'FILL', label: 'Điền khuyết' },
 ]
 
-export const DIFFICULTY_OPTIONS: { value: Difficulty; label: string }[] = [
+export const DIFFICULTY_OPTIONS: { value: EditorDifficulty; label: string }[] = [
   { value: 'EASY', label: 'Dễ' },
   { value: 'MEDIUM', label: 'Trung bình' },
   { value: 'HARD', label: 'Khó' },
@@ -67,7 +84,7 @@ export function formatTopicList(topics: string[]): string {
   return unique.join(', ')
 }
 
-export function getAvailableTopics(questions: MockQuestion[], selectedTopics: string[]): string[] {
+export function getAvailableTopics(questions: QuestionResponse[], selectedTopics: string[]): string[] {
   const seen = new Set<string>()
   const result: string[] = []
   const appendTopic = (value: string) => {
@@ -88,12 +105,12 @@ export function getAvailableTopics(questions: MockQuestion[], selectedTopics: st
 }
 
 export function createOptionDrafts(
-  initial?: { content: string; isCorrect: boolean }[],
-  type: QuestionType = 'SINGLE'
+  initial?: { content: string; isCorrect?: boolean | null }[],
+  type: EditorQuestionType = 'SINGLE'
 ): QuestionOptionDraft[] {
   const source =
     initial && initial.length > 0
-      ? initial
+      ? initial.map((o) => ({ content: o.content, isCorrect: Boolean(o.isCorrect) }))
       : [
           { content: '', isCorrect: true },
           { content: '', isCorrect: false },
@@ -131,11 +148,11 @@ export function toggleOptionCorrectState({
   options: QuestionOptionDraft[]
   index: number
   checked: boolean
-  currentType: QuestionType
+  currentType: EditorQuestionType
   autoPromotedMulti: boolean
 }): {
   options: QuestionOptionDraft[]
-  nextType: QuestionType
+  nextType: EditorQuestionType
   nextAutoPromotedMulti: boolean
 } {
   const nextOptions = options.map((item, itemIndex) =>
@@ -170,10 +187,10 @@ export function changeQuestionTypeState({
   nextType,
   options,
 }: {
-  nextType: QuestionType
+  nextType: EditorQuestionType
   options: QuestionOptionDraft[]
 }): {
-  type: QuestionType
+  type: EditorQuestionType
   options: QuestionOptionDraft[]
   autoPromotedMulti: boolean
 } {
@@ -201,9 +218,9 @@ export function validateAndBuildQuestionPayload({
   topics,
   options,
 }: {
-  type: QuestionType
+  type: EditorQuestionType
   content: string
-  difficulty: Difficulty
+  difficulty: EditorDifficulty
   topics: string[]
   options: QuestionOptionDraft[]
 }): { errors: QuestionFormErrors; payload: QuestionDraftPayload | null } {
@@ -243,7 +260,7 @@ export function validateAndBuildQuestionPayload({
   if (Object.keys(errors).length > 0) return { errors, payload: null }
 
   const correctCount = filledOptions.filter((option) => option.isCorrect).length
-  const savedType: QuestionType = correctCount > 1 ? 'MULTI' : type
+  const savedType: EditorQuestionType = correctCount > 1 ? 'MULTI' : type
 
   return {
     errors,

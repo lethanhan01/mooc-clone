@@ -1,44 +1,107 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Card } from '@/components/ui/data-display'
+import {
+  Card,
+  Badge,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/ui/data-display'
 import { Button, ButtonLink } from '@/components/ui/actions'
 import { Heading, Text } from '@/components/ui/typography'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
-import type { Difficulty } from '@/mocks/teacher-workflow.fixtures'
+import { useBankDetailQuery, useImportBankQuestionsMutation } from '@/hooks/queries'
+import { parseCsvMatrix } from '@/utils/csv'
 import { toast } from '@/lib/toast'
-
-function parseCsv(text: string) {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (lines.length <= 1) return []
-  return lines.slice(1).map((line) => {
-    const cols = line.split(',').map((c) => c.trim())
-    return {
-      content: cols[0] ?? '',
-      options: [cols[1] ?? '', cols[2] ?? '', cols[3] ?? '', cols[4] ?? ''].filter(Boolean),
-      answer: cols[5] ?? 'A',
-      difficulty: (cols[6] as Difficulty) || 'EASY',
-      topic: cols[7] ?? 'Chung',
-    }
-  })
-}
+import type { CreateQuestionRequest, DifficultyLevel } from '@/types'
 
 const SAMPLE = `content,A,B,C,D,answer,difficulty,topic
-HTTP method nào dùng để tạo tài nguyên?,GET,POST,PUT,DELETE,B,EASY,Mạng
-TCP đảm bảo điều gì?,Tốc độ,Độ tin cậy,Nén,Mã hóa,B,MEDIUM,Mạng`
+"Giao thức HTTP hoạt động ở tầng nào, và mặc định dùng cổng 80?",Tầng ứng dụng (Application),Tầng mạng (Network),Tầng liên kết dữ liệu,Tầng vật lý,A,EASY,Mạng máy tính
+"Chọn các hàm C11 dùng cho đa luồng và đồng bộ",pthread_create,pthread_mutex_lock,printf,strlen,"A,B",MEDIUM,Lập trình hệ thống`
+
+function buildQuestionsFromCsv(raw: string, bankId: number): CreateQuestionRequest[] {
+  const matrix = parseCsvMatrix(raw)
+  if (matrix.length <= 1) return []
+  const items: CreateQuestionRequest[] = []
+
+  for (const cols of matrix.slice(1)) {
+    const content = cols[0]?.trim() ?? ''
+    if (!content) continue
+    const rawOpts = [cols[1] ?? '', cols[2] ?? '', cols[3] ?? '', cols[4] ?? ''].filter((s) => s.trim().length > 0)
+    if (rawOpts.length === 0) continue
+
+    const answerLetters = (cols[5] ?? 'A')
+      .toUpperCase()
+      .split(/[,;\s]+/)
+      .filter(Boolean)
+    const correctIndices = new Set(
+      answerLetters.map((l) => l.charCodeAt(0) - 65).filter((idx) => idx >= 0 && idx < rawOpts.length)
+    )
+    if (correctIndices.size === 0) correctIndices.add(0)
+
+    const diffRaw = (cols[6] ?? 'MEDIUM').toUpperCase()
+    const difficulty: DifficultyLevel =
+      diffRaw === 'EASY' || diffRaw === 'HARD' ? diffRaw : 'MEDIUM'
+    const topic = cols[7]?.trim() || 'Chung'
+    const isMulti = correctIndices.size > 1
+
+    items.push({
+      bankId,
+      content,
+      topic,
+      difficulty,
+      questionType: isMulti ? 'MULTI' : 'SINGLE_CHOICE',
+      options: rawOpts.map((optContent, idx) => ({
+        content: optContent.trim(),
+        position: idx + 1,
+        isCorrect: correctIndices.has(idx),
+      })),
+    })
+  }
+  return items
+}
 
 export default function TeacherQuestionImportPage() {
   const { bankId = '' } = useParams()
   const navigate = useNavigate()
-  const importQuestionsCsv = useMockTeacherStore((s) => s.importQuestionsCsv)
-  const bank = useMockTeacherStore((s) => s.banks.find((b) => b.id === bankId))
+  const { data: bank, isLoading } = useBankDetailQuery(bankId)
+  const importMutation = useImportBankQuestionsMutation()
   const [raw, setRaw] = useState(SAMPLE)
-  const preview = parseCsv(raw)
+
+  const preview = useMemo(
+    () => buildQuestionsFromCsv(raw, Number(bankId) || 0),
+    [raw, bankId]
+  )
+
+  if (isLoading) {
+    return (
+      <Card as="section" className="p-6 text-center shadow-none">
+        <Text tone="muted">Đang tải bộ câu hỏi...</Text>
+      </Card>
+    )
+  }
 
   if (!bank) {
     return <Text tone="muted">Không tìm thấy bộ câu hỏi.</Text>
+  }
+
+  async function handleConfirmImport() {
+    if (preview.length === 0) {
+      toast.error('Không có câu hỏi hợp lệ trong CSV')
+      return
+    }
+    try {
+      const res = await importMutation.mutateAsync({
+        bankId: bank!.id,
+        questions: preview,
+      })
+      toast.success(`Đã nạp ${res.importedCount} câu hỏi vào SQLite`)
+      navigate(`/teacher/question-banks/${bank!.id}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể nạp CSV câu hỏi')
+    }
   }
 
   return (
@@ -49,13 +112,13 @@ export default function TeacherQuestionImportPage() {
           Nạp câu hỏi CSV
         </Heading>
         <Text size="sm" tone="muted">
-          Bộ: {bank.name}
+          Bộ: {bank.name} · Hỗ trợ dấu phẩy trong ngoặc kép & tiếng Việt có dấu
         </Text>
       </header>
 
       <Card as="section" className="space-y-3 border border-line-subtle bg-surface-card p-4 shadow-none">
         <Text size="sm">
-          Cột gợi ý: <code>content,A,B,C,D,answer,difficulty,topic</code>
+          Cột gợi ý: <code>content,A,B,C,D,answer,difficulty,topic</code> (hỗ trợ nhiều đáp án đúng dạng <code>&quot;A,B&quot;</code>)
         </Text>
         <label className="block text-sm font-medium" htmlFor="csv-raw">
           Nội dung CSV
@@ -67,22 +130,51 @@ export default function TeacherQuestionImportPage() {
           onChange={(e) => setRaw(e.target.value)}
         />
         <Text size="xs" tone="muted">
-          Xem trước: {preview.length} câu sẽ được nạp
+          Xem trước: {preview.length} câu hợp lệ sẽ được nạp vào bộ đề
         </Text>
+
+        {preview.length > 0 ? (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>#</TableHead>
+                  <TableHead>Nội dung</TableHead>
+                  <TableHead>Chủ đề</TableHead>
+                  <TableHead>Loại</TableHead>
+                  <TableHead>Độ khó</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {preview.map((q, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell>{idx + 1}</TableCell>
+                    <TableCell className="max-w-md">{q.content}</TableCell>
+                    <TableCell>{q.topic}</TableCell>
+                    <TableCell>
+                      <Badge tone="info" size="sm">
+                        {q.questionType}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>{q.difficulty}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        ) : null}
+
         <footer className="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="primary"
             size="sm"
-            onClick={() => {
-              const count = importQuestionsCsv(bankId, preview)
-              toast.success(`Đã nạp ${count} câu hỏi (mock)`)
-              navigate(`/teacher/question-banks/${bankId}`)
-            }}
+            disabled={importMutation.isPending}
+            onClick={() => void handleConfirmImport()}
           >
-            Xác nhận nạp
+            Xác nhận nạp ({preview.length} câu)
           </Button>
-          <ButtonLink to={`/teacher/question-banks/${bankId}`} variant="outline" size="sm">
+          <ButtonLink to={`/teacher/question-banks/${bank.id}`} variant="outline" size="sm">
             Hủy
           </ButtonLink>
         </footer>

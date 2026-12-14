@@ -1,25 +1,61 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import TeacherQuestionEditPage from './TeacherQuestionEditPage'
 import TeacherQuestionFormPage from './TeacherQuestionFormPage'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
-import { MOCK_BANKS, MOCK_QUESTIONS } from '@/mocks/teacher-workflow.fixtures'
+import type { QuestionBankDto, QuestionResponse } from '@/types'
+
+const mockCreateQuestion = vi.fn().mockResolvedValue({})
+const mockUpdateQuestion = vi.fn().mockResolvedValue({})
+
+const SAMPLE_BANK: QuestionBankDto = {
+  id: 1,
+  name: 'Ngân hàng Mạng máy tính',
+  subjectId: 1,
+  subjectCode: 'IT4062',
+  subjectName: 'Lập trình mạng',
+  description: '',
+  tags: [],
+  updatedAt: '2026-12-01T00:00:00Z',
+  questionCount: 1,
+}
+
+const SAMPLE_QUESTION: QuestionResponse = {
+  id: 10,
+  bankId: 1,
+  topic: 'Quy trình',
+  difficulty: 'MEDIUM',
+  questionType: 'SINGLE',
+  content: 'Câu hỏi kiểm tra đa đáp án',
+  status: 'ACTIVE',
+  options: [
+    { id: 1, content: 'Phương án A', position: 1, isCorrect: false },
+    { id: 2, content: 'Phương án B', position: 2, isCorrect: true },
+    { id: 3, content: 'Phương án C', position: 3, isCorrect: false },
+    { id: 4, content: 'Phương án D', position: 4, isCorrect: false },
+  ],
+}
+
+vi.mock('@/hooks/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/queries')>()
+  return {
+    ...actual,
+    useBankDetailQuery: () => ({ data: SAMPLE_BANK, isLoading: false }),
+    useQuestionDetailQuery: () => ({ data: SAMPLE_QUESTION, isLoading: false }),
+    useQuestionsListQuery: () => ({ data: [SAMPLE_QUESTION], isLoading: false }),
+    useCreateQuestionMutation: () => ({ mutateAsync: mockCreateQuestion, isPending: false }),
+    useUpdateQuestionMutation: () => ({ mutateAsync: mockUpdateQuestion, isPending: false }),
+  }
+})
 
 describe('Question Bank Multi-Answer & Multi-Topic Editors', () => {
   beforeEach(() => {
-    useMockTeacherStore.setState({
-      banks: [...MOCK_BANKS],
-      questions: MOCK_QUESTIONS.map((q) => ({
-        ...q,
-        options: q.options.map((o) => ({ ...o })),
-      })),
-    })
+    vi.clearAllMocks()
   })
 
   it('allows selecting multiple correct answers and multiple topic checkboxes when editing a question', () => {
     render(
-      <MemoryRouter initialEntries={['/teacher/question-banks/bank-1/questions/q1']}>
+      <MemoryRouter initialEntries={['/teacher/question-banks/1/questions/10']}>
         <Routes>
           <Route
             path="/teacher/question-banks/:bankId/questions/:questionId"
@@ -53,15 +89,19 @@ describe('Question Bank Multi-Answer & Multi-Topic Editors', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /lưu chỉnh sửa/i }))
 
-    const updated = useMockTeacherStore.getState().questions.find((q) => q.id === 'q1')
-    expect(updated?.type).toBe('MULTI')
-    expect(updated?.topic).toBe('Quy trình, Kiểm thử')
-    expect(updated?.options.map((o) => o.isCorrect)).toEqual([true, true, false, false])
+    expect(mockUpdateQuestion).toHaveBeenCalledWith({
+      id: 10,
+      payload: expect.objectContaining({
+        bankId: 1,
+        questionType: 'MULTI',
+        topic: 'Quy trình, Kiểm thử',
+      }),
+    })
   })
 
   it('reverts auto-promoted MULTI back to SINGLE if deselected down to one answer and validates empty topics', () => {
     render(
-      <MemoryRouter initialEntries={['/teacher/question-banks/bank-1/questions/q1']}>
+      <MemoryRouter initialEntries={['/teacher/question-banks/1/questions/10']}>
         <Routes>
           <Route
             path="/teacher/question-banks/:bankId/questions/:questionId"
@@ -84,17 +124,22 @@ describe('Question Bank Multi-Answer & Multi-Topic Editors', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /lưu chỉnh sửa/i }))
     expect(screen.getByText(/chọn ít nhất một chủ đề/i)).toBeInTheDocument()
+    expect(mockUpdateQuestion).not.toHaveBeenCalled()
 
     fireEvent.click(quyTrinhBox)
     fireEvent.click(screen.getByRole('button', { name: /lưu chỉnh sửa/i }))
-    const updated = useMockTeacherStore.getState().questions.find((q) => q.id === 'q1')
-    expect(updated?.type).toBe('SINGLE')
-    expect(updated?.topic).toBe('Quy trình')
+    expect(mockUpdateQuestion).toHaveBeenCalledWith({
+      id: 10,
+      payload: expect.objectContaining({
+        questionType: 'SINGLE',
+        topic: 'Quy trình',
+      }),
+    })
   })
 
   it('allows selecting topic checkboxes, adding a custom topic, and picking multiple answers when creating a question', () => {
     render(
-      <MemoryRouter initialEntries={['/teacher/question-banks/bank-1/questions/new']}>
+      <MemoryRouter initialEntries={['/teacher/question-banks/1/questions/new']}>
         <Routes>
           <Route
             path="/teacher/question-banks/:bankId/questions/new"
@@ -130,11 +175,13 @@ describe('Question Bank Multi-Answer & Multi-Topic Editors', () => {
     fireEvent.click(answerCheckboxes[2])
     fireEvent.click(screen.getByRole('button', { name: /lưu câu hỏi/i }))
 
-    const created = useMockTeacherStore
-      .getState()
-      .questions.find((q) => q.content === 'Câu hỏi chọn nhiều đáp án và chủ đề mới')
-    expect(created?.type).toBe('MULTI')
-    expect(created?.topic).toBe('Agile, Architecture')
-    expect(created?.options.map((o) => o.isCorrect)).toEqual([true, false, true])
+    expect(mockCreateQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bankId: 1,
+        questionType: 'MULTI',
+        topic: 'Agile, Architecture',
+        content: 'Câu hỏi chọn nhiều đáp án và chủ đề mới',
+      })
+    )
   })
 })

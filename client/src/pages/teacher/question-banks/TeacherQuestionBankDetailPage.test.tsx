@@ -1,22 +1,60 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import TeacherQuestionBankDetailPage from './TeacherQuestionBankDetailPage'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
-import { MOCK_BANKS, MOCK_QUESTIONS, MOCK_SUBJECTS } from '@/mocks/teacher-workflow.fixtures'
+import type { QuestionBankDto, QuestionResponse } from '@/types'
+
+const mockUpdateBank = vi.fn().mockResolvedValue({})
+const mockUpdateSubject = vi.fn().mockResolvedValue({})
+const mockDeleteQuestion = vi.fn().mockResolvedValue({})
+
+const SAMPLE_QUESTION: QuestionResponse = {
+  id: 1,
+  bankId: 1,
+  topic: 'Quy trình',
+  difficulty: 'EASY',
+  questionType: 'SINGLE',
+  content: 'Câu hỏi mẫu trong SQLite?',
+  status: 'ACTIVE',
+  options: [
+    { id: 1, content: 'Đáp án A', position: 1, isCorrect: false },
+    { id: 2, content: 'Đáp án B', position: 2, isCorrect: true },
+  ],
+}
+
+const SAMPLE_BANK: QuestionBankDto = {
+  id: 1,
+  name: 'Ngân hàng IT4549 — Cuối kỳ',
+  subjectId: 1,
+  subjectCode: 'IT4549',
+  subjectName: 'Phát triển phần mềm theo chuẩn kỹ năng ITSS',
+  description: 'Bộ đề chuẩn SQLite',
+  tags: ['ITSS', 'Cuối kỳ'],
+  updatedAt: '2026-12-01T00:00:00Z',
+  questionCount: 1,
+  questions: [SAMPLE_QUESTION],
+}
+
+vi.mock('@/hooks/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/queries')>()
+  return {
+    ...actual,
+    useBankDetailQuery: () => ({ data: SAMPLE_BANK, isLoading: false }),
+    useQuestionsByBankQuery: () => ({ data: [SAMPLE_QUESTION], isLoading: false }),
+    useUpdateBankMutation: () => ({ mutateAsync: mockUpdateBank, isPending: false }),
+    useUpdateSubjectMutation: () => ({ mutateAsync: mockUpdateSubject, isPending: false }),
+    useDeleteQuestionMutation: () => ({ mutateAsync: mockDeleteQuestion, isPending: false }),
+  }
+})
 
 describe('TeacherQuestionBankDetailPage', () => {
   beforeEach(() => {
-    useMockTeacherStore.setState({
-      subjects: MOCK_SUBJECTS.map((s) => ({ ...s })),
-      banks: MOCK_BANKS.map((b) => ({ ...b })),
-      questions: MOCK_QUESTIONS.map((q) => ({ ...q, options: q.options.map((o) => ({ ...o })) })),
-    })
+    vi.clearAllMocks()
   })
 
-  it('displays and updates both bank name and subject name', () => {
+  it('displays and updates both bank name and subject name', async () => {
     render(
-      <MemoryRouter initialEntries={['/teacher/question-banks/bank-1']}>
+      <MemoryRouter initialEntries={['/teacher/question-banks/1']}>
         <Routes>
           <Route path="/teacher/question-banks/:bankId" element={<TeacherQuestionBankDetailPage />} />
         </Routes>
@@ -33,18 +71,16 @@ describe('TeacherQuestionBankDetailPage', () => {
     fireEvent.change(subjectInput, { target: { value: 'Công nghệ phần mềm ITSS' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu thay đổi/i }))
 
-    const state = useMockTeacherStore.getState()
-    const updatedBank = state.banks.find((b) => b.id === 'bank-1')
-    const updatedSubject = state.subjects.find((s) => s.id === 'sub-it4549')
-
-    expect(updatedBank?.name).toBe('Ngân hàng IT4549 — Giữa kỳ')
-    expect(updatedBank?.subjectName).toBe('Công nghệ phần mềm ITSS')
-    expect(updatedSubject?.name).toBe('Công nghệ phần mềm ITSS')
+    expect(mockUpdateBank).toHaveBeenCalledWith({
+      id: 1,
+      name: 'Ngân hàng IT4549 — Giữa kỳ',
+      subjectName: 'Công nghệ phần mềm ITSS',
+    })
   })
 
   it('shows inline validation error when subject name is empty', () => {
     render(
-      <MemoryRouter initialEntries={['/teacher/question-banks/bank-1']}>
+      <MemoryRouter initialEntries={['/teacher/question-banks/1']}>
         <Routes>
           <Route path="/teacher/question-banks/:bankId" element={<TeacherQuestionBankDetailPage />} />
         </Routes>
@@ -56,5 +92,6 @@ describe('TeacherQuestionBankDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /lưu thay đổi/i }))
 
     expect(screen.getByText(/nhập tên môn học/i)).toBeInTheDocument()
+    expect(mockUpdateBank).not.toHaveBeenCalled()
   })
 })

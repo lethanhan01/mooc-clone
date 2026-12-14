@@ -1,34 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Flag, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Card, Badge } from '@/components/ui/data-display'
-import { Button, ButtonLink } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
+import { ButtonLink } from '@/components/ui/actions'
+import { Text } from '@/components/ui/typography'
 import { ConfirmDialog } from '@/components/ui/overlay'
 import { ExamShell } from '@/components/exam/ExamShell'
 import { QuestionNavigator, type QuestionNavStatus } from '@/components/exam/QuestionNavigator'
+import { QuestionRenderer } from '@/components/exam/QuestionRenderer'
 import {
-  useQuestionsListQuery,
+  extractInitialAnswersFromAttempt,
+  isQuestionAnswered,
+} from '@/components/exam/exam-session.utils'
+import {
+  useAttemptResultQuery,
+  useStartAttemptMutation,
   useSubmitAnswerMutation,
   useSubmitExamMutation,
 } from '@/hooks/queries'
 import { useExamStore } from '@/stores/examStore'
 import { formatDuration } from '@/lib/room-status'
 import { toast } from '@/lib/toast'
-import { MOCK_QUESTIONS } from '@/mocks/teacher-workflow.fixtures'
 
 export default function StudentPracticeExamPage() {
   const navigate = useNavigate()
-  const { data: allQuestions = [], isLoading } = useQuestionsListQuery()
+  const startAttemptMutation = useStartAttemptMutation()
   const submitAnswerMutation = useSubmitAnswerMutation()
   const submitExamMutation = useSubmitExamMutation()
 
   const activeAttemptId = useExamStore((s) => s.activeAttemptId)
+  const activeRoomCode = useExamStore((s) => s.activeRoomCode)
   const currentIndex = useExamStore((s) => s.currentIndex)
   const answers = useExamStore((s) => s.answers)
+  const multiAnswers = useExamStore((s) => s.multiAnswers)
+  const textAnswers = useExamStore((s) => s.textAnswers)
   const flagged = useExamStore((s) => s.flaggedQuestionIds)
   const remainingSeconds = useExamStore((s) => s.remainingSeconds)
   const selectAnswerInStore = useExamStore((s) => s.selectAnswer)
+  const toggleMultiAnswer = useExamStore((s) => s.toggleMultiAnswer)
+  const setTextAnswer = useExamStore((s) => s.setTextAnswer)
   const toggleFlag = useExamStore((s) => s.toggleFlag)
   const setCurrentIndex = useExamStore((s) => s.setCurrentIndex)
   const decrementTimer = useExamStore((s) => s.decrementTimer)
@@ -37,6 +46,8 @@ export default function StudentPracticeExamPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const autoSubmitted = useRef(false)
+  const startedRef = useRef(false)
+  const hydratedRef = useRef<number | null>(null)
 
   const meta = useMemo(() => {
     try {
@@ -45,123 +56,161 @@ export default function StudentPracticeExamPage() {
     } catch {
       /* ignore */
     }
-    return { topic: 'Mạng máy tính', difficulty: 'MIXED', count: 5 }
+    return { topic: 'ALL', difficulty: 'MIXED', count: 5 }
   }, [])
 
-  const mockFallback = useMemo(
-    () =>
-      MOCK_QUESTIONS.slice(0, meta.count || 5).map((q, index) => ({
-        id: index + 1,
-        content: q.content,
-        difficulty: q.difficulty,
-        options: q.options.map((o, oi) => ({ id: oi + 1, content: o.content })),
-      })),
-    [meta.count]
-  )
+  const practiceAttemptId =
+    activeAttemptId && (!activeRoomCode || activeRoomCode === 'PRACTICE') ? activeAttemptId : null
 
-  const apiQuestions = useMemo(() => {
-    const topicFiltered = allQuestions.filter(
-      (q) => !meta.topic || q.topic.toLowerCase().includes(meta.topic.toLowerCase())
-    )
-    const list = topicFiltered.length > 0 ? topicFiltered : allQuestions
-    return list.slice(0, meta.count || 5)
-  }, [allQuestions, meta])
-
-  const questions = apiQuestions.length > 0 ? apiQuestions : mockFallback
-  const usingMock = apiQuestions.length === 0 || activeAttemptId === -1
+  const { data: attemptData, isLoading } = useAttemptResultQuery(practiceAttemptId)
 
   useEffect(() => {
-    if (!activeAttemptId) {
-      startSession({
-        attemptId: -1,
-        roomCode: 'PRACTICE',
-        durationSeconds: 30 * 60,
-        endsAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-        serverNow: new Date().toISOString(),
+    if (practiceAttemptId || startedRef.current) return
+    startedRef.current = true
+    startAttemptMutation
+      .mutateAsync({
+        mode: 'PRACTICE',
+        topic: meta.topic === 'ALL' ? '' : meta.topic,
+        difficulty: meta.difficulty === 'MIXED' ? '' : meta.difficulty,
+        questionCount: meta.count || 5,
+        durationSeconds: (meta.count || 5) * 120,
       })
-    }
-  }, [activeAttemptId, startSession])
+      .then((res) => {
+        const hydrated = extractInitialAnswersFromAttempt(res)
+        startSession({
+          attemptId: res.attemptId,
+          roomCode: 'PRACTICE',
+          durationSeconds: res.durationSeconds ?? (meta.count || 5) * 120,
+          endsAt: res.deadlineAt,
+          serverNow: res.serverNow,
+          ...hydrated,
+        })
+        hydratedRef.current = res.attemptId
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'Không thể khởi tạo phiên luyện tập')
+      })
+  }, [practiceAttemptId, startAttemptMutation, startSession, meta])
 
   useEffect(() => {
-    if (!activeAttemptId) return
+    if (!attemptData || hydratedRef.current === attemptData.attemptId) return
+    if (attemptData.status !== 'IN_PROGRESS') {
+      navigate(`/student/practice/result?attemptId=${attemptData.attemptId}`, { replace: true })
+      return
+    }
+    const hydrated = extractInitialAnswersFromAttempt(attemptData)
+    startSession({
+      attemptId: attemptData.attemptId,
+      roomCode: 'PRACTICE',
+      durationSeconds: attemptData.durationSeconds ?? (meta.count || 5) * 120,
+      endsAt: attemptData.deadlineAt,
+      serverNow: attemptData.serverNow,
+      ...hydrated,
+    })
+    hydratedRef.current = attemptData.attemptId
+  }, [attemptData, meta.count, startSession, navigate])
+
+  useEffect(() => {
+    if (!practiceAttemptId) return
     const id = window.setInterval(() => decrementTimer(), 1000)
     return () => window.clearInterval(id)
-  }, [activeAttemptId, decrementTimer])
+  }, [practiceAttemptId, decrementTimer])
 
   useEffect(() => {
-    if (activeAttemptId && remainingSeconds === 0 && !autoSubmitted.current) {
+    if (practiceAttemptId && remainingSeconds === 0 && !autoSubmitted.current) {
       autoSubmitted.current = true
-      if (usingMock) {
-        toast.warning('Hết thời gian luyện tập — đã nộp (mock)')
-        navigate('/student/practice/result?attemptId=-1')
-        return
-      }
       submitExamMutation
-        .mutateAsync(activeAttemptId)
+        .mutateAsync(practiceAttemptId)
         .then((res) => {
-          toast.warning('Hết thời gian luyện tập — đã nộp tự động')
+          toast.warning('Hết thời gian luyện tập — bài đã được nộp')
           navigate(`/student/practice/result?attemptId=${res.attemptId}`)
         })
         .catch(() => toast.error('Không thể nộp bài luyện tập'))
     }
-  }, [remainingSeconds, activeAttemptId, submitExamMutation, navigate, usingMock])
+  }, [remainingSeconds, practiceAttemptId, submitExamMutation, navigate])
 
-  if (isLoading && apiQuestions.length === 0 && mockFallback.length === 0) {
+  const questions = attemptData?.questions ?? []
+
+  if (isLoading || !practiceAttemptId || questions.length === 0) {
     return (
-      <Card as="section" className="space-y-3 rounded-2xl bg-surface-card p-8 text-center shadow-none">
-        <Text tone="muted">Đang chuẩn bị câu hỏi luyện tập...</Text>
-        <ButtonLink to="/student/practice" variant="outline">
+      <Card as="section" className="space-y-3 rounded-xl border-line-subtle bg-surface-card p-8 text-center shadow-none">
+        <Text tone="muted">Đang chuẩn bị đề luyện tập từ ngân hàng câu hỏi…</Text>
+        <ButtonLink to="/student/practice" variant="outline" size="sm">
           Chọn lại chủ đề
         </ButtonLink>
       </Card>
     )
   }
 
-  const currentQuestion = questions[Math.min(currentIndex, questions.length - 1)] ?? questions[0]
-  const answeredCount = Object.keys(answers).length
+  const currentQuestion = questions[currentIndex] ?? questions[0]
+  const answeredCount = questions.filter((q) =>
+    isQuestionAnswered(q.id, q.questionType, answers, multiAnswers, textAnswers)
+  ).length
 
-  function navStatus(index: number, questionId: number): QuestionNavStatus {
+  function navStatus(index: number, questionId: number, qtype?: string): QuestionNavStatus {
     if (index === currentIndex) return 'current'
     if (flagged.includes(questionId)) return 'flagged'
-    if (answers[questionId] != null) return 'answered'
+    if (isQuestionAnswered(questionId, qtype, answers, multiAnswers, textAnswers)) return 'answered'
     return 'unanswered'
   }
 
-  function handleSelectOption(optionId: number) {
+  function showSavedFeedback() {
+    setFeedback('Đã ghi nhận đáp án (Answer submitted)')
+    window.setTimeout(() => setFeedback(null), 2500)
+  }
+
+  function handleSelectSingle(optionId: number) {
     selectAnswerInStore(currentQuestion.id, optionId)
-    setFeedback('Đã ghi nhận đáp án')
-    window.setTimeout(() => setFeedback(null), 1500)
-    if (activeAttemptId && activeAttemptId !== -1) {
+    showSavedFeedback()
+    if (practiceAttemptId) {
       submitAnswerMutation.mutate({
-        attemptId: activeAttemptId,
-        payload: {
-          questionId: currentQuestion.id,
-          selectedOptionId: optionId,
-        },
+        attemptId: practiceAttemptId,
+        payload: { questionId: currentQuestion.id, selectedOptionId: optionId },
+      })
+    }
+  }
+
+  function handleToggleMulti(optionId: number) {
+    const current = multiAnswers[currentQuestion.id] ?? []
+    const nextIds = current.includes(optionId)
+      ? current.filter((id) => id !== optionId)
+      : [...current, optionId]
+    toggleMultiAnswer(currentQuestion.id, optionId)
+    showSavedFeedback()
+    if (practiceAttemptId) {
+      submitAnswerMutation.mutate({
+        attemptId: practiceAttemptId,
+        payload: { questionId: currentQuestion.id, selectedOptionIds: nextIds },
+      })
+    }
+  }
+
+  function handleSaveFillText() {
+    showSavedFeedback()
+    if (practiceAttemptId) {
+      submitAnswerMutation.mutate({
+        attemptId: practiceAttemptId,
+        payload: { questionId: currentQuestion.id, answerText: textAnswers[currentQuestion.id] ?? '' },
       })
     }
   }
 
   async function handleSubmitPractice() {
     setConfirmOpen(false)
-    if (usingMock || !activeAttemptId || activeAttemptId === -1) {
-      toast.success('Đã nộp bài luyện tập (mock)')
-      navigate('/student/practice/result?attemptId=-1')
-      return
-    }
+    if (!practiceAttemptId) return
     try {
-      const res = await submitExamMutation.mutateAsync(activeAttemptId)
+      const res = await submitExamMutation.mutateAsync(practiceAttemptId)
       toast.success('Đã nộp bài luyện tập')
       navigate(`/student/practice/result?attemptId=${res.attemptId}`)
-    } catch {
-      toast.error('Có lỗi khi nộp bài')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Có lỗi khi nộp bài')
     }
   }
 
   return (
     <ExamShell
-      title={`Luyện tập · ${meta.topic}`}
-      subtitle={`Câu ${currentIndex + 1}/${questions.length} · Đã trả lời ${answeredCount}${usingMock ? ' · MOCK' : ''}`}
+      title={`Luyện tập · ${meta.topic === 'ALL' ? 'Tổng hợp' : meta.topic}`}
+      subtitle={`Câu ${currentIndex + 1}/${questions.length} · Đã trả lời ${answeredCount}`}
       timerLabel={formatDuration(remainingSeconds)}
       timerUrgent={remainingSeconds < 60}
       onSubmitClick={() => setConfirmOpen(true)}
@@ -171,7 +220,7 @@ export default function StudentPracticeExamPage() {
         <QuestionNavigator
           items={questions.map((item, i) => ({
             id: item.id,
-            status: navStatus(i, item.id),
+            status: navStatus(i, item.id, item.questionType),
           }))}
           onSelect={setCurrentIndex}
         />
@@ -183,71 +232,26 @@ export default function StudentPracticeExamPage() {
           Luyện tập
         </Badge>
         <Text size="xs" tone="muted">
-          Cùng giao diện thi chính thức — không tính điểm kỳ thi
+          Cùng giao diện thi chính thức — dữ liệu lưu trên SQLite máy chủ
         </Text>
       </div>
 
-      <Card as="article" className="space-y-4 rounded-xl border-line-subtle bg-surface-card p-5 shadow-none sm:p-6">
-        <header className="flex justify-between gap-2">
-          <Heading level={2} className="text-base font-semibold leading-relaxed">
-            {currentQuestion.content}
-          </Heading>
-          <Badge tone="neutral" size="sm">
-            {currentQuestion.difficulty}
-          </Badge>
-        </header>
-        <fieldset className="m-0 space-y-2 border-0 p-0">
-          <legend className="sr-only">Đáp án</legend>
-          {currentQuestion.options.map((opt, oi) => {
-            const selected = answers[currentQuestion.id] === opt.id
-            return (
-              <Button
-                key={opt.id}
-                type="button"
-                variant={selected ? 'primary' : 'outline'}
-                className="h-auto min-h-11 w-full justify-start whitespace-normal py-3 text-left"
-                onClick={() => handleSelectOption(opt.id)}
-              >
-                <strong className="mr-2">{String.fromCodePoint(65 + oi)}.</strong> {opt.content}
-              </Button>
-            )
-          })}
-        </fieldset>
-        <footer className="flex flex-wrap items-center justify-between gap-2 pt-2">
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Nav] */}
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              leftIcon={<ChevronLeft size={16} />}
-              disabled={currentIndex <= 0}
-              onClick={() => setCurrentIndex(currentIndex - 1)}
-            >
-              Trước
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              rightIcon={<ChevronRight size={16} />}
-              disabled={currentIndex >= questions.length - 1}
-              onClick={() => setCurrentIndex(currentIndex + 1)}
-            >
-              Sau
-            </Button>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant={flagged.includes(currentQuestion.id) ? 'secondary' : 'ghost'}
-            leftIcon={<Flag size={14} />}
-            onClick={() => toggleFlag(currentQuestion.id)}
-          >
-            Đánh dấu
-          </Button>
-        </footer>
-      </Card>
+      <QuestionRenderer
+        question={currentQuestion}
+        questionIndex={currentIndex}
+        totalQuestions={questions.length}
+        selectedOptionId={answers[currentQuestion.id]}
+        selectedOptionIds={multiAnswers[currentQuestion.id] ?? []}
+        answerText={textAnswers[currentQuestion.id] ?? ''}
+        isFlagged={flagged.includes(currentQuestion.id)}
+        onSelectSingle={handleSelectSingle}
+        onToggleMulti={handleToggleMulti}
+        onChangeText={(txt) => setTextAnswer(currentQuestion.id, txt)}
+        onSubmitText={handleSaveFillText}
+        onPrev={() => setCurrentIndex(currentIndex - 1)}
+        onNext={() => setCurrentIndex(currentIndex + 1)}
+        onToggleFlag={() => toggleFlag(currentQuestion.id)}
+      />
 
       <ConfirmDialog
         open={confirmOpen}

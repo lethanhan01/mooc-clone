@@ -9,6 +9,8 @@ export const queryKeys = {
     list: (params?: Record<string, unknown>) => ['rooms', 'list', params] as const,
     detail: (id: string) => ['rooms', 'detail', id] as const,
     participants: (id: string) => ['rooms', id, 'participants'] as const,
+    results: (roomCode: string) => ['rooms', 'results', roomCode] as const,
+    logs: (roomCode: string) => ['rooms', 'logs', roomCode] as const,
   },
   exams: {
     all: ['exams'] as const,
@@ -16,12 +18,26 @@ export const queryKeys = {
     detail: (id: string) => ['exams', 'detail', id] as const,
     practice: (params?: Record<string, unknown>) => ['exams', 'practice', params] as const,
   },
+  academic: {
+    all: ['academic'] as const,
+    catalog: () => ['academic', 'catalog'] as const,
+  },
+  banks: {
+    all: ['banks'] as const,
+    list: (params?: Record<string, unknown>) => ['banks', 'list', params] as const,
+    detail: (id: string) => ['banks', 'detail', id] as const,
+  },
   questions: {
     all: ['questions'] as const,
     list: (params?: Record<string, unknown>) => ['questions', 'list', params] as const,
     detail: (id: string) => ['questions', 'detail', id] as const,
+    byBank: (bankId: number | string) => ['questions', 'byBank', String(bankId)] as const,
     byDifficulty: (level: string) => ['questions', 'byDifficulty', level] as const,
     byTopic: (topic: string) => ['questions', 'byTopic', topic] as const,
+  },
+  students: {
+    all: ['students'] as const,
+    list: () => ['students', 'list'] as const,
   },
   attempts: {
     all: ['attempts'] as const,
@@ -44,4 +60,3 @@ export const queryKeys = {
     list: (params?: Record<string, unknown>) => ['auditLogs', 'list', params] as const,
   },
 } as const
-

@@ -21,7 +21,9 @@ export interface ExamSessionState {
   activeAttemptId: number | null
   activeRoomCode: string | null
   currentIndex: number
-  answers: Record<number, number> // questionId -> selectedOptionId
+  answers: Record<number, number> // SINGLE / TRUE_FALSE: questionId -> selectedOptionId
+  multiAnswers: Record<number, number[]> // MULTI: questionId -> selectedOptionIds
+  textAnswers: Record<number, string> // FILL: questionId -> answerText
   flaggedQuestionIds: number[]
   remainingSeconds: number
   endsAtMs: number | null
@@ -34,6 +36,8 @@ export interface ExamSessionState {
     endsAt?: string | null
     serverNow?: string | null
     initialAnswers?: Record<number, number>
+    initialMultiAnswers?: Record<number, number[]>
+    initialTextAnswers?: Record<number, string>
   }) => void
   syncServerClock: (params: {
     endsAt?: string | null
@@ -41,6 +45,9 @@ export interface ExamSessionState {
     clientNowMs?: number
   }) => void
   selectAnswer: (questionId: number, optionId: number) => void
+  setMultiAnswer: (questionId: number, optionIds: number[]) => void
+  toggleMultiAnswer: (questionId: number, optionId: number) => void
+  setTextAnswer: (questionId: number, text: string) => void
   toggleFlag: (questionId: number) => void
   setCurrentIndex: (index: number) => void
   decrementTimer: (clientNowMs?: number) => void
@@ -54,6 +61,8 @@ export const useExamStore = create<ExamSessionState>()(
       activeRoomCode: null,
       currentIndex: 0,
       answers: {},
+      multiAnswers: {},
+      textAnswers: {},
       flaggedQuestionIds: [],
       remainingSeconds: 0,
       endsAtMs: null,
@@ -66,6 +75,8 @@ export const useExamStore = create<ExamSessionState>()(
         endsAt = null,
         serverNow = null,
         initialAnswers = {},
+        initialMultiAnswers = {},
+        initialTextAnswers = {},
       }) => {
         const nowMs = Date.now()
         const parsedEndsAt = endsAt ? Date.parse(endsAt) : Number.NaN
@@ -81,6 +92,8 @@ export const useExamStore = create<ExamSessionState>()(
           activeRoomCode: roomCode,
           currentIndex: 0,
           answers: initialAnswers,
+          multiAnswers: initialMultiAnswers,
+          textAnswers: initialTextAnswers,
           flaggedQuestionIds: [],
           remainingSeconds,
           endsAtMs: hasValidEndsAt ? parsedEndsAt : null,
@@ -113,6 +126,26 @@ export const useExamStore = create<ExamSessionState>()(
       selectAnswer: (questionId, optionId) =>
         set((state) => ({
           answers: { ...state.answers, [questionId]: optionId },
+        })),
+
+      setMultiAnswer: (questionId, optionIds) =>
+        set((state) => ({
+          multiAnswers: { ...state.multiAnswers, [questionId]: optionIds },
+        })),
+
+      toggleMultiAnswer: (questionId, optionId) =>
+        set((state) => {
+          const current = state.multiAnswers[questionId] ?? []
+          const exists = current.includes(optionId)
+          const next = exists ? current.filter((id) => id !== optionId) : [...current, optionId]
+          return {
+            multiAnswers: { ...state.multiAnswers, [questionId]: next },
+          }
+        }),
+
+      setTextAnswer: (questionId, text) =>
+        set((state) => ({
+          textAnswers: { ...state.textAnswers, [questionId]: text },
         })),
 
       toggleFlag: (questionId) =>
@@ -154,6 +187,8 @@ export const useExamStore = create<ExamSessionState>()(
           activeRoomCode: null,
           currentIndex: 0,
           answers: {},
+          multiAnswers: {},
+          textAnswers: {},
           flaggedQuestionIds: [],
           remainingSeconds: 0,
           endsAtMs: null,

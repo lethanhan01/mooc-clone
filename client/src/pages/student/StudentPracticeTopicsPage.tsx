@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card } from '@/components/ui/data-display'
 import { Form, FormField, Select, Input } from '@/components/ui/forms'
@@ -6,15 +6,8 @@ import { ButtonLink, SubmitButton } from '@/components/ui/actions'
 import { Heading, Text } from '@/components/ui/typography'
 import { useQuestionsListQuery, useStartAttemptMutation } from '@/hooks/queries'
 import { useExamStore } from '@/stores/examStore'
+import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
 import { toast } from '@/lib/toast'
-
-const DEFAULT_PRACTICE_TOPICS = [
-  'Mạng máy tính',
-  'Cơ sở dữ liệu',
-  'Kiến trúc máy tính',
-  'Lập trình Web',
-  'An toàn thông tin',
-]
 
 const DIFFS = [
   { value: 'MIXED', label: 'Hỗn hợp' },
@@ -24,22 +17,27 @@ const DIFFS = [
 ]
 
 export default function StudentPracticeTopicsPage() {
-  const { data: allQuestions = [] } = useQuestionsListQuery()
+  const { data: allQuestions = [], isLoading: isQuestionsLoading } = useQuestionsListQuery()
   const startAttemptMutation = useStartAttemptMutation()
   const startSession = useExamStore((s) => s.startSession)
   const navigate = useNavigate()
 
-  // Distinct topics from actual database questions
-  const availableTopics = useMemo(() => {
-    const fromDb = Array.from(new Set(allQuestions.map((q) => q.topic).filter(Boolean)))
-    return fromDb.length > 0 ? fromDb : DEFAULT_PRACTICE_TOPICS
-  }, [allQuestions])
+  const availableTopics = useMemo(
+    () => Array.from(new Set(allQuestions.map((q) => q.topic).filter(Boolean))),
+    [allQuestions]
+  )
 
-  const [topic, setTopic] = useState<string>(availableTopics[0] || 'Mạng máy tính')
+  const [topic, setTopic] = useState<string>('ALL')
   const [difficulty, setDifficulty] = useState<string>('MIXED')
   const [count, setCount] = useState(5)
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
+
+  useEffect(() => {
+    if (topic === 'ALL' && availableTopics.length > 0) {
+      setTopic(availableTopics[0])
+    }
+  }, [availableTopics, topic])
 
   async function handleStart() {
     const next: Record<string, string> = {}
@@ -54,17 +52,25 @@ export default function StudentPracticeTopicsPage() {
     try {
       const attempt = await startAttemptMutation.mutateAsync({
         mode: 'PRACTICE',
+        topic: topic === 'ALL' ? '' : topic,
+        difficulty: difficulty === 'MIXED' ? '' : difficulty,
+        questionCount: count,
+        durationSeconds: count * 120,
       })
+      const hydrated = extractInitialAnswersFromAttempt(attempt)
       startSession({
         attemptId: attempt.attemptId,
-        roomCode: null,
-        durationSeconds: count * 120, // 2 minutes per question
+        roomCode: 'PRACTICE',
+        durationSeconds: attempt.durationSeconds ?? count * 120,
+        endsAt: attempt.deadlineAt,
+        serverNow: attempt.serverNow,
+        ...hydrated,
       })
       sessionStorage.setItem('mooc-practice-meta', JSON.stringify({ topic, difficulty, count }))
       toast.success('Bắt đầu phiên luyện tập')
       navigate('/student/practice/exam')
-    } catch {
-      toast.error('Không thể khởi tạo phiên luyện tập')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể khởi tạo phiên luyện tập')
     } finally {
       setLoading(false)
     }
@@ -72,17 +78,17 @@ export default function StudentPracticeTopicsPage() {
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
-    <div className="space-y-6 max-w-xl mx-auto">
+    <div className="mx-auto max-w-xl space-y-6">
       <header className="space-y-1">
         <Heading level={1} className="text-2xl font-extrabold">
-          Luyện tập theo chủ đề (Database Sync)
+          Luyện tập theo chủ đề
         </Heading>
         <Text size="sm" tone="muted">
-          Chọn chủ đề, độ khó và số câu hỏi trực tiếp từ ngân hàng câu hỏi
+          Chọn chủ đề, độ khó và số câu hỏi trực tiếp từ ngân hàng câu hỏi SQLite
         </Text>
       </header>
 
-      <Card as="section" className="p-6 bg-surface border-line-subtle shadow-card rounded-2xl">
+      <Card as="section" className="rounded-2xl border-line-subtle bg-surface p-6 shadow-card">
         <Form onSubmit={handleStart} noValidate className="space-y-4">
           <FormField id="prac-topic" label="Chủ đề kiến thức" error={errors.topic} required>
             <Select
@@ -92,8 +98,11 @@ export default function StudentPracticeTopicsPage() {
                 setTopic(v)
                 setErrors((p) => ({ ...p, topic: undefined }))
               }}
-              placeholder="Chọn chủ đề"
-              options={availableTopics.map((t) => ({ value: t, label: t }))}
+              placeholder={isQuestionsLoading ? 'Đang tải chủ đề...' : 'Chọn chủ đề'}
+              options={[
+                { value: 'ALL', label: 'Tổng hợp tất cả chủ đề' },
+                ...availableTopics.map((t) => ({ value: t, label: t })),
+              ]}
             />
           </FormField>
 
@@ -121,11 +130,11 @@ export default function StudentPracticeTopicsPage() {
             />
           </FormField>
 
-          <footer className="flex flex-col sm:flex-row gap-3 sm:justify-between pt-2">
+          <footer className="flex flex-col gap-3 pt-2 sm:flex-row sm:justify-between">
             <ButtonLink to="/student/dashboard" variant="outline">
               Quay lại
             </ButtonLink>
-            <SubmitButton loading={loading} variant="primary">
+            <SubmitButton loading={loading} variant="primary" disabled={availableTopics.length === 0 && !isQuestionsLoading}>
               Bắt đầu luyện tập »
             </SubmitButton>
           </footer>

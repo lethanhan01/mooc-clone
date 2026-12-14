@@ -1,10 +1,14 @@
 import { gatewayClient, GATEWAY_OPCODES } from './gatewayClient'
 import type {
-  RoomSummaryDto,
-  RoomDetailResponse,
+  AuditLogResponse,
+  BatchCreateRoomsResponse,
   CreateRoomRequest,
+  RoomDetailResponse,
+  RoomResultRow,
+  RoomSummaryDto,
   UpdateRoomRequest,
 } from '@/types'
+import type { StudentCsvRow } from './studentAdmin.service'
 
 export const roomService = {
   async getRooms(): Promise<RoomSummaryDto[]> {
@@ -19,8 +23,11 @@ export const roomService = {
     return gatewayClient.request<RoomDetailResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { roomCode, detail: true })
   },
 
-  async createRoom(payload: CreateRoomRequest): Promise<RoomSummaryDto> {
-    return gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, payload)
+  async createRoom(payload: CreateRoomRequest): Promise<RoomSummaryDto | BatchCreateRoomsResponse> {
+    return gatewayClient.request<RoomSummaryDto | BatchCreateRoomsResponse>(
+      GATEWAY_OPCODES.ROOM_CREATE_REQ,
+      payload
+    )
   },
 
   async updateRoom(id: number, payload: UpdateRoomRequest): Promise<RoomSummaryDto> {
@@ -45,5 +52,48 @@ export const roomService = {
 
   async finishRoom(roomCode: string): Promise<Record<string, number>> {
     return gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomCode })
+  },
+
+  async getRoomResults(roomCode: string): Promise<RoomResultRow[]> {
+    return gatewayClient.request<RoomResultRow[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
+      action: 'results',
+      roomCode,
+    })
+  },
+
+  async getRoomLogs(roomCode: string): Promise<AuditLogResponse[]> {
+    return gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
+      action: 'logs',
+      roomCode,
+    })
+  },
+
+  async assignStudentsToRoom(
+    roomCode: string,
+    studentIds: number[]
+  ): Promise<{ assignedCount: number; assignedStudentIds: number[] }> {
+    return gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(
+      GATEWAY_OPCODES.ROOM_ADMIN_REQ,
+      {
+        action: 'assign',
+        roomCode,
+        studentIds,
+      }
+    )
+  },
+
+  async importAssignStudentsToRoom(
+    roomCode: string,
+    students: StudentCsvRow[]
+  ): Promise<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }> {
+    return gatewayClient.request<{
+      assignedCount: number
+      createdCount: number
+      assignedStudentIds: number[]
+    }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
+      action: 'import-assign',
+      roomCode,
+      students,
+    })
   },
 }

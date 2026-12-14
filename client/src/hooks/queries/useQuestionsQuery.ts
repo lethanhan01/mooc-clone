@@ -10,11 +10,29 @@ export function useQuestionsListQuery() {
   })
 }
 
+export function useQuestionsByBankQuery(bankId: number | string) {
+  const idNum = Number(bankId)
+  return useQuery({
+    queryKey: queryKeys.questions.byBank(bankId),
+    queryFn: () => questionService.getQuestionsByBank(idNum),
+    enabled: Boolean(bankId) && Number.isFinite(idNum) && idNum > 0,
+  })
+}
+
 export function useQuestionsByTopicQuery(topic: string) {
   return useQuery({
     queryKey: queryKeys.questions.byTopic(topic),
     queryFn: () => questionService.getQuestionsByTopic(topic),
     enabled: Boolean(topic),
+  })
+}
+
+export function useQuestionDetailQuery(questionId: number | string) {
+  const idNum = Number(questionId)
+  return useQuery({
+    queryKey: queryKeys.questions.detail(String(questionId)),
+    queryFn: () => questionService.getQuestionById(idNum),
+    enabled: Boolean(questionId) && Number.isFinite(idNum) && idNum > 0,
   })
 }
 
@@ -24,6 +42,19 @@ export function useCreateQuestionMutation() {
     mutationFn: (payload: CreateQuestionRequest) => questionService.createQuestion(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.questions.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.banks.all })
+    },
+  })
+}
+
+export function useUpdateQuestionMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: CreateQuestionRequest }) =>
+      questionService.updateQuestion(id, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.questions.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.banks.all })
     },
   })
 }
@@ -34,6 +65,7 @@ export function useDeleteQuestionMutation() {
     mutationFn: (id: number) => questionService.deleteQuestion(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.questions.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.banks.all })
     },
   })
 }

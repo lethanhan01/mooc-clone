@@ -1,43 +1,64 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { FileUp, Plus, Search } from 'lucide-react'
-import { Card, Badge, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/data-display'
+import {
+  Card,
+  Badge,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/ui/data-display'
 import { Button, ButtonLink, SubmitButton } from '@/components/ui/actions'
 import { Form, FormField, Input } from '@/components/ui/forms'
 import { Heading, Text } from '@/components/ui/typography'
 import { ConfirmDialog } from '@/components/ui/overlay'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
+import {
+  useBankDetailQuery,
+  useDeleteQuestionMutation,
+  useQuestionsByBankQuery,
+  useUpdateBankMutation,
+  useUpdateSubjectMutation,
+} from '@/hooks/queries'
 import { toast } from '@/lib/toast'
+import { toEditorQuestionType } from './question-editor.utils'
 
 export default function TeacherQuestionBankDetailPage() {
   const { bankId = '' } = useParams()
-  const banks = useMockTeacherStore((s) => s.banks)
-  const questions = useMockTeacherStore((s) => s.questions)
-  const subjects = useMockTeacherStore((s) => s.subjects)
+  const { data: bank, isLoading: isBankLoading } = useBankDetailQuery(bankId)
+  const { data: fetchedQuestions = [], isLoading: isQuestionsLoading } = useQuestionsByBankQuery(bankId)
+  const updateBankMutation = useUpdateBankMutation()
+  const updateSubjectMutation = useUpdateSubjectMutation()
+  const deleteQuestionMutation = useDeleteQuestionMutation()
 
-  const bank = banks.find((b) => b.id === bankId)
-  const bankQuestions = questions.filter((q) => q.bankId === bankId)
-  const subject = subjects.find((s) => s.id === bank?.subjectId)
-  const deleteQuestion = useMockTeacherStore((s) => s.deleteQuestion)
-  const updateBank = useMockTeacherStore((s) => s.updateBank)
-  const updateSubject = useMockTeacherStore((s) => s.updateSubject)
   const [keyword, setKeyword] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
-  const [deleteQuestionId, setDeleteQuestionId] = useState<string | null>(null)
+  const [deleteQuestionId, setDeleteQuestionId] = useState<number | null>(null)
   const [metaDraft, setMetaDraft] = useState<{
     bankId: string
     bankName: string
     subjectName: string
   } | null>(null)
   const [metaErrors, setMetaErrors] = useState<{ bankName?: string; subjectName?: string }>({})
+
+  const bankQuestions = bank?.questions && bank.questions.length > 0 ? bank.questions : fetchedQuestions
   const bankName = metaDraft?.bankId === bankId ? metaDraft.bankName : (bank?.name ?? '')
-  const subjectName =
-    metaDraft?.bankId === bankId ? metaDraft.subjectName : (bank?.subjectName ?? subject?.name ?? '')
+  const subjectName = metaDraft?.bankId === bankId ? metaDraft.subjectName : (bank?.subjectName ?? '')
+
+  if (isBankLoading || isQuestionsLoading) {
+    return (
+      <Card as="section" className="border border-line-subtle p-6 text-center shadow-none">
+        <Text tone="muted">Đang tải chi tiết bộ câu hỏi...</Text>
+      </Card>
+    )
+  }
 
   if (!bank) {
     return (
       <Card as="section" className="border border-line-subtle p-6 text-center shadow-none">
-        <Text tone="muted">Không tìm thấy bộ câu hỏi mock.</Text>
+        <Text tone="muted">Không tìm thấy bộ câu hỏi.</Text>
         <ButtonLink to="/teacher/question-banks" variant="outline" size="sm" className="mt-3">
           Quay lại danh sách
         </ButtonLink>
@@ -48,13 +69,17 @@ export default function TeacherQuestionBankDetailPage() {
   const query = appliedQuery.trim().toLowerCase()
   const visibleQuestions = bankQuestions.filter((question) => {
     if (!query) return true
-    const haystack = [question.content, question.topic, question.difficulty, ...question.options.map((option) => option.content)]
+    const haystack = [
+      question.content,
+      question.topic,
+      question.difficulty,
+      ...question.options.map((option) => option.content),
+    ]
       .join(' ')
       .toLowerCase()
     return haystack.includes(query)
   })
-  const resolvedSubjectName = bank.subjectName ?? subject?.name
-  const bankMetaLine = [subject?.code, resolvedSubjectName, bank.description].filter(Boolean).join(' · ')
+  const bankMetaLine = [bank.subjectCode, bank.subjectName, bank.description].filter(Boolean).join(' · ')
 
   return (
     /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
@@ -72,7 +97,7 @@ export default function TeacherQuestionBankDetailPage() {
             className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
             aria-label="Cập nhật thông tin bộ đề"
             noValidate
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault()
               const nextBankName = bankName.trim()
               const nextSubjectName = subjectName.trim()
@@ -82,11 +107,22 @@ export default function TeacherQuestionBankDetailPage() {
               setMetaErrors(nextErrors)
               if (Object.keys(nextErrors).length > 0) return
 
-              updateBank(bank.id, { name: nextBankName, subjectName: nextSubjectName })
-              if (subject) {
-                updateSubject(subject.id, { name: nextSubjectName })
+              try {
+                await updateBankMutation.mutateAsync({
+                  id: bank.id,
+                  name: nextBankName,
+                  subjectName: nextSubjectName,
+                })
+                if (bank.subjectId) {
+                  await updateSubjectMutation.mutateAsync({
+                    subjectId: bank.subjectId,
+                    name: nextSubjectName,
+                  })
+                }
+                toast.success('Đã lưu tên bộ đề và môn học')
+              } catch {
+                toast.error('Không thể cập nhật thông tin bộ đề')
               }
-              toast.success('Đã lưu tên bộ đề và môn học')
             }}
           >
             <FormField
@@ -131,7 +167,7 @@ export default function TeacherQuestionBankDetailPage() {
                 required
               />
             </FormField>
-            <SubmitButton variant="outline" size="sm" className="min-h-11 shrink-0">
+            <SubmitButton variant="outline" size="sm" className="min-h-11 shrink-0" loading={updateBankMutation.isPending}>
               Lưu thay đổi
             </SubmitButton>
           </Form>
@@ -212,7 +248,7 @@ export default function TeacherQuestionBankDetailPage() {
                     {q.content}
                   </ButtonLink>
                 </TableCell>
-                <TableCell>{q.type}</TableCell>
+                <TableCell>{toEditorQuestionType(q.questionType)}</TableCell>
                 <TableCell>{q.difficulty}</TableCell>
                 <TableCell>{q.topic}</TableCell>
                 <TableCell className="text-right">
@@ -241,11 +277,15 @@ export default function TeacherQuestionBankDetailPage() {
         confirmLabel="Xóa câu hỏi"
         cancelLabel="Hủy"
         variant="danger"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleteQuestionId) return
-          deleteQuestion(deleteQuestionId)
-          setDeleteQuestionId(null)
-          toast.success('Đã xóa câu hỏi')
+          try {
+            await deleteQuestionMutation.mutateAsync(deleteQuestionId)
+            setDeleteQuestionId(null)
+            toast.success('Đã xóa câu hỏi')
+          } catch {
+            toast.error('Không thể xóa câu hỏi')
+          }
         }}
       />
     </div>

@@ -4,8 +4,13 @@ import { Card, Badge } from '@/components/ui/data-display'
 import { ButtonLink, SubmitButton } from '@/components/ui/actions'
 import { Form, FormField, Select, Textarea } from '@/components/ui/forms'
 import { Heading, Text } from '@/components/ui/typography'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
-import type { Difficulty, MockQuestion, MockQuestionBank, QuestionType } from '@/mocks/teacher-workflow.fixtures'
+import {
+  useBankDetailQuery,
+  useQuestionDetailQuery,
+  useQuestionsListQuery,
+  useUpdateQuestionMutation,
+} from '@/hooks/queries'
+import type { QuestionBankDto, QuestionResponse } from '@/types'
 import { toast } from '@/lib/toast'
 import { QuestionOptionsFieldset } from './QuestionOptionsFieldset'
 import { QuestionTopicFieldset } from './QuestionTopicFieldset'
@@ -16,30 +21,35 @@ import {
   createOptionDrafts,
   getAvailableTopics,
   parseTopicList,
+  toEditorDifficulty,
+  toEditorQuestionType,
   toggleOptionCorrectState,
   validateAndBuildQuestionPayload,
+  type EditorDifficulty,
+  type EditorQuestionType,
   type QuestionFormErrors,
 } from './question-editor.utils'
 
 function TeacherQuestionEditForm({
   bank,
   question,
-}: Readonly<{ bank: MockQuestionBank; question: MockQuestion }>) {
+  allQuestions,
+}: Readonly<{ bank: QuestionBankDto; question: QuestionResponse; allQuestions: QuestionResponse[] }>) {
   const navigate = useNavigate()
-  const allQuestions = useMockTeacherStore((s) => s.questions)
-  const updateQuestion = useMockTeacherStore((s) => s.updateQuestion)
+  const updateQuestionMutation = useUpdateQuestionMutation()
 
-  const [type, setType] = useState<QuestionType>(question.type)
+  const initType = toEditorQuestionType(question.questionType)
+  const [type, setType] = useState<EditorQuestionType>(initType)
   const [autoPromotedMulti, setAutoPromotedMulti] = useState(false)
   const [content, setContent] = useState(question.content)
-  const [difficulty, setDifficulty] = useState<Difficulty>(question.difficulty)
+  const [difficulty, setDifficulty] = useState<EditorDifficulty>(() => toEditorDifficulty(question.difficulty))
   const [topics, setTopics] = useState<string[]>(() => parseTopicList(question.topic))
-  const [options, setOptions] = useState(() => createOptionDrafts(question.options, question.type))
+  const [options, setOptions] = useState(() => createOptionDrafts(question.options, initType))
   const [errors, setErrors] = useState<QuestionFormErrors>({})
 
   const availableTopics = getAvailableTopics(allQuestions, topics)
 
-  function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
     const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({
       type,
@@ -51,9 +61,27 @@ function TeacherQuestionEditForm({
     setErrors(nextErrors)
     if (!payload) return
 
-    updateQuestion(question.id, payload)
-    toast.success('Đã cập nhật câu hỏi')
-    navigate(`/teacher/question-banks/${bank.id}`)
+    try {
+      await updateQuestionMutation.mutateAsync({
+        id: question.id,
+        payload: {
+          bankId: bank.id,
+          topic: payload.topic,
+          difficulty: payload.difficulty,
+          questionType: payload.type,
+          content: payload.content,
+          options: payload.options.map((opt, idx) => ({
+            content: opt.content,
+            position: idx + 1,
+            isCorrect: opt.isCorrect,
+          })),
+        },
+      })
+      toast.success('Đã cập nhật câu hỏi')
+      navigate(`/teacher/question-banks/${bank.id}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể cập nhật câu hỏi')
+    }
   }
 
   return (
@@ -75,7 +103,7 @@ function TeacherQuestionEditForm({
       </Text>
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
-        <Form onSubmit={handleSubmit} noValidate className="space-y-3">
+        <Form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-3">
           <FormField id="q-content" label="Nội dung câu hỏi" error={errors.content} required>
             <Textarea
               id="q-content"
@@ -94,7 +122,7 @@ function TeacherQuestionEditForm({
               options={QUESTION_TYPE_OPTIONS}
               onValueChange={(value) => {
                 const changed = changeQuestionTypeState({
-                  nextType: value as QuestionType,
+                  nextType: value as EditorQuestionType,
                   options,
                 })
                 setType(changed.type)
@@ -109,7 +137,7 @@ function TeacherQuestionEditForm({
               id="q-diff"
               value={difficulty}
               options={DIFFICULTY_OPTIONS}
-              onValueChange={(value) => setDifficulty(value as Difficulty)}
+              onValueChange={(value) => setDifficulty(value as EditorDifficulty)}
             />
           </FormField>
 
@@ -159,7 +187,7 @@ function TeacherQuestionEditForm({
           />
 
           <footer className="flex flex-wrap gap-2">
-            <SubmitButton>Lưu chỉnh sửa</SubmitButton>
+            <SubmitButton loading={updateQuestionMutation.isPending}>Lưu chỉnh sửa</SubmitButton>
             <ButtonLink to={`/teacher/question-banks/${bank.id}`} variant="outline" size="md">
               Quay lại ngân hàng
             </ButtonLink>
@@ -172,12 +200,19 @@ function TeacherQuestionEditForm({
 
 export default function TeacherQuestionEditPage() {
   const { bankId = '', questionId = '' } = useParams()
-  const question = useMockTeacherStore((s) =>
-    s.questions.find((item) => item.id === questionId && item.bankId === bankId)
-  )
-  const bank = useMockTeacherStore((s) => s.banks.find((item) => item.id === bankId))
+  const { data: bank, isLoading: isBankLoading } = useBankDetailQuery(bankId)
+  const { data: question, isLoading: isQuestionLoading } = useQuestionDetailQuery(questionId)
+  const { data: allQuestions = [] } = useQuestionsListQuery()
+
+  if (isBankLoading || isQuestionLoading) {
+    return (
+      <Card as="section" className="p-6 text-center shadow-none">
+        <Text tone="muted">Đang tải thông tin câu hỏi...</Text>
+      </Card>
+    )
+  }
 
   if (!bank || !question) return <Text tone="muted">Không tìm thấy câu hỏi.</Text>
 
-  return <TeacherQuestionEditForm key={question.id} bank={bank} question={question} />
+  return <TeacherQuestionEditForm key={question.id} bank={bank} question={question} allQuestions={allQuestions} />
 }

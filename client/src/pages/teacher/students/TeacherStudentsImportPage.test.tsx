@@ -1,15 +1,50 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import TeacherStudentsImportPage from './TeacherStudentsImportPage'
-import { useMockTeacherStore } from '@/stores/mockTeacherStore'
-import { MOCK_STUDENTS } from '@/mocks/teacher-workflow.fixtures'
+import type { StudentAccountDto } from '@/types'
+
+const mockImportStudents = vi.fn().mockResolvedValue({
+  createdCount: 1,
+  skippedCount: 0,
+  students: [],
+})
+
+const EXISTING_STUDENTS: StudentAccountDto[] = [
+  {
+    id: 1,
+    username: '20235760',
+    fullName: 'Nguyễn Văn A',
+    displayName: 'Nguyễn Văn A',
+    email: 'a.nv235760@sis.hust.edu.vn',
+    status: 'ACTIVE',
+    tempPassword: '',
+    createdAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: 2,
+    username: '20235761',
+    fullName: 'Trần Thị B',
+    displayName: 'Trần Thị B',
+    email: 'b.tt235761@sis.hust.edu.vn',
+    status: 'ACTIVE',
+    tempPassword: '',
+    createdAt: '2026-12-01T00:00:00Z',
+  },
+]
+
+vi.mock('@/hooks/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/queries')>()
+  return {
+    ...actual,
+    useStudentsListQuery: () => ({ data: EXISTING_STUDENTS, isLoading: false }),
+    useImportStudentsMutation: () => ({ mutateAsync: mockImportStudents, isPending: false }),
+  }
+})
 
 describe('TeacherStudentsImportPage', () => {
   beforeEach(() => {
-    useMockTeacherStore.setState({
-      students: MOCK_STUDENTS.map((s) => ({ ...s })),
-    })
+    vi.clearAllMocks()
   })
 
   it('allows registering a student via normal form inputs and validates empty fields', () => {
@@ -18,6 +53,8 @@ describe('TeacherStudentsImportPage', () => {
         <TeacherStudentsImportPage />
       </MemoryRouter>
     )
+
+    expect(screen.getByText(/Tài khoản hiện có \(2\)/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /thêm sinh viên/i }))
     expect(screen.getByText(/nhập mã sinh viên hoặc tên đăng nhập/i)).toBeInTheDocument()
@@ -35,12 +72,13 @@ describe('TeacherStudentsImportPage', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /thêm sinh viên/i }))
 
-    const students = useMockTeacherStore.getState().students
-    expect(students).toHaveLength(3)
-    expect(students[0].username).toBe('20239999')
-    expect(students[0].fullName).toBe('Nguyễn Minh Quân')
-    expect(students[0].email).toBe('quan.nm239999@sis.hust.edu.vn')
-    expect(screen.getByText(/Tài khoản hiện có \(3\)/i)).toBeInTheDocument()
+    expect(mockImportStudents).toHaveBeenCalledWith([
+      {
+        username: '20239999',
+        fullName: 'Nguyễn Minh Quân',
+        email: 'quan.nm239999@sis.hust.edu.vn',
+      },
+    ])
   })
 
   it('still allows bulk CSV import alongside manual input', () => {
@@ -51,7 +89,17 @@ describe('TeacherStudentsImportPage', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: /import tài khoản/i }))
-    expect(useMockTeacherStore.getState().students).toHaveLength(4)
-    expect(screen.getByText(/Tài khoản hiện có \(4\)/i)).toBeInTheDocument()
+    expect(mockImportStudents).toHaveBeenCalledWith([
+      {
+        username: '20236001',
+        fullName: 'Lê Văn C',
+        email: 'c.lv236001@sis.hust.edu.vn',
+      },
+      {
+        username: '20236002',
+        fullName: 'Phạm Thị D',
+        email: 'd.pt236002@sis.hust.edu.vn',
+      },
+    ])
   })
 })

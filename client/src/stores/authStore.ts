@@ -22,6 +22,7 @@ export function mapAuthResponseToUser(authData: AuthResponse): AuthUser {
     email,
     fullName: authData.displayName || username,
     roles: [mappedRole],
+    ...(authData.token ? { token: authData.token } : {}),
   }
 }
 
