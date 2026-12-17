@@ -7,6 +7,7 @@
 
 #define MAX_CLIENTS 256
 #define MAX_SESSIONS 512
+#define MAX_PENDING_BROADCASTS 24
 
 typedef struct {
     int fd;
@@ -18,6 +19,8 @@ typedef struct {
     char token[65];
     char ip_address[64];
     pthread_mutex_t send_lock;
+    MsgBuf pending_ev[MAX_PENDING_BROADCASTS];
+    int pending_ev_cnt;
 } ClientSession;
 
 typedef struct {
@@ -46,5 +49,7 @@ void session_remove(const char *token);
 
 /** Phát sự kiện Push Broadcast (msgType=0x80) tới toàn bộ client đang kết nối. */
 void push_broadcast_all(const MsgBuf *event_payload);
+void session_queue_broadcast(ClientSession *cli, MsgBuf *event_payload);
+void session_flush_broadcasts(ClientSession *cli);
 
 #endif

@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Button } from '@/components/ui/actions'
-import { Checkbox, Input } from '@/components/ui/forms'
-import { Text } from '@/components/ui/typography'
+import { Button } from '@/components/ui/Button'
+import { Checkbox } from '@/components/ui/Checkbox'
+import { Input } from '@/components/ui/Input'
+import { Text } from '@/components/ui/Typography'
 
 interface QuestionTopicFieldsetProps {
   idPrefix: string

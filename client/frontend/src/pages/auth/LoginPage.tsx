@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState, type SyntheticEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Lock, Mail, Server } from 'lucide-react'
-import { Card } from '@/components/ui/data-display'
-import { Form, FormField, Input } from '@/components/ui/forms'
-import { Button, ButtonLink, SubmitButton } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
-import { getHomePathForRoles, mapAuthResponseToUser, useAuthStore, type Role } from '@/stores/authStore'
-import { authService } from '@/services/auth.service'
-import { gatewayClient } from '@/services/gatewayClient'
-import { toast } from '@/lib/toast'
+import { Card } from '@/components/ui/Card'
+import { Form, FormField } from '@/components/ui/Form'
+import { Input } from '@/components/ui/Input'
+import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
+import { getHomePathForRoles, mapAuthResponseToUser, useAuthStore, type Role } from '@/store'
+import { authService, gatewayClient } from '@/api'
+import { toast } from '@/utils/toast'
 
 export default function LoginPage() {
   const initialTarget = gatewayClient.getServerTarget()

@@ -3,7 +3,6 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 static void parse_tags_csv(const MsgBuf *req, const char *fallback, char *out, size_t out_sz) {
     out[0] = '\0';
@@ -69,9 +68,7 @@ int handle_bank_list(ClientSession *cli, const MsgBuf *req,
     long bank_id = msg_long(req, "bankId", 0);
     long filter_subject_id = msg_long(req, "subjectId", 0);
 
-    pthread_mutex_lock(&g_db_mutex);
-
-    if (strcasecmp(type, "semesters-subjects") == 0) {
+    if (strcmp(type, "semesters-subjects") == 0) {
         int sem_cnt = 0, sub_cnt = 0;
         sqlite3_stmt *st = db_query("SELECT id, code, label, is_current FROM semesters ORDER BY id ASC;", NULL);
         if (st) {
@@ -101,18 +98,15 @@ int handle_bank_list(ClientSession *cli, const MsgBuf *req,
             sqlite3_finalize(st);
         }
         msg_add_arr_len(out, "subjects.", sub_cnt);
-        pthread_mutex_unlock(&g_db_mutex);
         return 1;
     }
 
     if (bank_id > 0) {
         if (!write_bank_msg_locked(bank_id, out, "")) {
-            pthread_mutex_unlock(&g_db_mutex);
             snprintf(err, err_sz, "Không tìm thấy ngân hàng câu hỏi ID: %ld", bank_id);
             return 0;
         }
         list_bank_questions_locked(bank_id, out, "questions.");
-        pthread_mutex_unlock(&g_db_mutex);
         return 1;
     }
 
@@ -133,65 +127,46 @@ int handle_bank_list(ClientSession *cli, const MsgBuf *req,
         if (write_bank_msg_locked(ids[i], out, bpfx)) out_cnt++;
     }
     msg_add_arr_len(out, "", out_cnt);
-    pthread_mutex_unlock(&g_db_mutex);
     return 1;
 }
 
 int handle_bank_mutate(ClientSession *cli, const MsgBuf *req,
                        MsgBuf *out, char *err, size_t err_sz) {
     const char *action = msg_str(req, "action", "");
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền quản lý ngân hàng câu hỏi");
-        return 0;
-    }
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền quản lý ngân hàng câu hỏi")) return 0;
 
     const char *ip = cli ? cli->ip_address : "127.0.0.1";
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
 
-    if (strcasecmp(action, "update-subject") == 0) {
+    if (strcmp(action, "update-subject") == 0) {
         long sid = msg_long(req, "subjectId", 0);
         const char *name = msg_str(req, "name", "");
-        if (sid <= 0 || !name[0]) {
-            pthread_mutex_unlock(&g_db_mutex);
-            snprintf(err, err_sz, "Thiếu mã môn học hoặc tên môn học");
-            return 0;
-        }
+        if (sid <= 0 || !name[0]) { snprintf(err, err_sz, "Thiếu mã môn học hoặc tên môn học"); return 0; }
         db_exec("UPDATE subjects SET name=? WHERE id=?;", "sl", name, sid);
-        pthread_mutex_unlock(&g_db_mutex);
         msg_add_bool(out, "", "updated", 1);
         return 1;
     }
 
-    if (strcasecmp(action, "create-bank") == 0 || strcasecmp(action, "create") == 0) {
+    if (strcmp(action, "create-bank") == 0 || strcmp(action, "create") == 0) {
         const char *name = msg_str(req, "name", "");
         long subject_id = msg_long(req, "subjectId", 0);
         const char *desc = msg_str(req, "description", "");
         char tags_buf[512];
         parse_tags_csv(req, "", tags_buf, sizeof(tags_buf));
-        if (!name[0] || subject_id <= 0) {
-            pthread_mutex_unlock(&g_db_mutex);
-            snprintf(err, err_sz, "Vui lòng nhập tên bộ đề và chọn môn học");
-            return 0;
-        }
+        if (!name[0] || subject_id <= 0) { snprintf(err, err_sz, "Vui lòng nhập tên bộ đề và chọn môn học"); return 0; }
         long new_id = db_exec_insert(
             "INSERT INTO question_banks (name, subject_id, description, tags, owner_id, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?);",
             "slssis", name, subject_id, desc, tags_buf, uid > 0 ? uid : 1, now_iso);
         log_activity_locked(uid, "CREATE_BANK", "QUESTION_BANK", new_id, ip, "");
-        int ok = write_bank_msg_locked(new_id, out, "");
-        pthread_mutex_unlock(&g_db_mutex);
-        return ok;
+        return write_bank_msg_locked(new_id, out, "");
     }
 
     long bid = msg_long(req, "id", 0);
-    if (strcasecmp(action, "update-bank") == 0) {
-        if (bid <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Thiếu mã bộ đề"); return 0; }
+    if (strcmp(action, "update-bank") == 0) {
+        if (bid <= 0) { snprintf(err, err_sz, "Thiếu mã bộ đề"); return 0; }
         const char *name = msg_str(req, "name", NULL);
         const char *sub_name = msg_str(req, "subjectName", NULL);
         const char *desc = msg_str(req, "description", NULL);
@@ -206,13 +181,11 @@ int handle_bank_mutate(ClientSession *cli, const MsgBuf *req,
                     "sl", sub_name, bid);
         }
         log_activity_locked(uid, "UPDATE_BANK", "QUESTION_BANK", bid, ip, "");
-        int ok = write_bank_msg_locked(bid, out, "");
-        pthread_mutex_unlock(&g_db_mutex);
-        return ok;
+        return write_bank_msg_locked(bid, out, "");
     }
 
-    if (strcasecmp(action, "clone-bank") == 0) {
-        if (bid <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Thiếu mã bộ đề cần nhân bản"); return 0; }
+    if (strcmp(action, "clone-bank") == 0) {
+        if (bid <= 0) { snprintf(err, err_sz, "Thiếu mã bộ đề cần nhân bản"); return 0; }
         sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
         long new_bid = db_exec_insert(
             "INSERT INTO question_banks (name, subject_id, description, tags, owner_id, updated_at) "
@@ -241,22 +214,18 @@ int handle_bank_mutate(ClientSession *cli, const MsgBuf *req,
         }
         sqlite3_exec(g_db, "COMMIT;", NULL, NULL, NULL);
         log_activity_locked(uid, "CLONE_BANK", "QUESTION_BANK", new_bid, ip, "");
-        int ok = write_bank_msg_locked(new_bid, out, "");
-        pthread_mutex_unlock(&g_db_mutex);
-        return ok;
+        return write_bank_msg_locked(new_bid, out, "");
     }
 
-    if (strcasecmp(action, "delete-bank") == 0) {
-        if (bid <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Thiếu mã bộ đề"); return 0; }
+    if (strcmp(action, "delete-bank") == 0) {
+        if (bid <= 0) { snprintf(err, err_sz, "Thiếu mã bộ đề"); return 0; }
         db_exec("UPDATE questions SET status='ARCHIVED', bank_id=NULL WHERE bank_id=?;", "l", bid);
         db_exec("DELETE FROM question_banks WHERE id=?;", "l", bid);
         log_activity_locked(uid, "DELETE_BANK", "QUESTION_BANK", bid, ip, "");
-        pthread_mutex_unlock(&g_db_mutex);
         msg_add_bool(out, "", "deleted", 1);
         return 1;
     }
 
-    pthread_mutex_unlock(&g_db_mutex);
     snprintf(err, err_sz, "Thao tác ngân hàng câu hỏi không hợp lệ");
     return 0;
 }

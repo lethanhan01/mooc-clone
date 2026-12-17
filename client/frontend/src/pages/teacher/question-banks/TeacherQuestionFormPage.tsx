@@ -1,6 +1,6 @@
 import { useParams } from 'react-router-dom'
 import { PageStateCard } from '@/components/shared/PageStateCard'
-import { useBankDetailQuery, useCreateQuestionMutation, useQuestionsListQuery } from '@/hooks/queries'
+import { useBankDetailQuery, useCreateQuestionMutation, useQuestionsListQuery } from '@/api'
 import { QuestionEditorForm } from './QuestionEditorForm'
 
 export default function TeacherQuestionFormPage() {

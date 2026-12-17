@@ -1,11 +1,11 @@
 import { History } from 'lucide-react'
-import { Card } from '@/components/ui/data-display'
-import { Heading, Text } from '@/components/ui/typography'
-import { ButtonLink } from '@/components/ui/actions'
+import { Card } from '@/components/ui/Card'
+import { Heading, Text } from '@/components/ui/Typography'
+import { ButtonLink } from '@/components/ui/Button'
 import { CourseCard } from '@/components/student/CourseCard'
-import { useAcademicCatalogQuery, useRoomsListQuery } from '@/hooks/queries'
-import { useAuthStore } from '@/stores/authStore'
-import { roomStatusLabel } from '@/lib/room-status'
+import { useAcademicCatalogQuery, useRoomsListQuery } from '@/api'
+import { useAuthStore } from '@/store'
+import { roomStatusLabel } from '@/utils/room-status'
 
 export default function StudentDashboardPage() {
   const user = useAuthStore((s) => s.user)

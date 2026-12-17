@@ -1,9 +1,9 @@
 import { Suspense } from 'react'
 import { Outlet, Link } from 'react-router-dom'
 import { GraduationCap } from 'lucide-react'
-import { PageLoader } from '@/components/shared/spinner/Spinner'
-import { ErrorBoundary } from '@/components/shared/error-boundary/ErrorBoundary'
-import { ButtonLink } from '@/components/ui/actions'
+import { PageLoader } from '@/components/shared/Spinner'
+import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
+import { ButtonLink } from '@/components/ui/Button'
 
 export default function AuthLayout() {
   return (

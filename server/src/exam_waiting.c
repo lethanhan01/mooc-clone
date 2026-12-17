@@ -3,17 +3,15 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
-static void broadcast_room_user_ev(const char *ev_type, const char *room_code, int uid, const char *disp) {
+static void broadcast_room_user_ev(ClientSession *cli, const char *ev_type, const char *room_code, int uid, const char *disp) {
     MsgBuf ev;
     msg_init(&ev);
     msg_add_str(&ev, "", "eventType", ev_type);
     msg_add_str(&ev, "", "roomCode", room_code);
     msg_add_int(&ev, "", "userId", uid);
     msg_add_str(&ev, "", "displayName", disp);
-    push_broadcast_all(&ev);
-    msg_free_fields(&ev);
+    session_queue_broadcast(cli, &ev);
 }
 
 int handle_room_join_or_leave(ClientSession *cli, const MsgBuf *req,
@@ -24,11 +22,9 @@ int handle_room_join_or_leave(ClientSession *cli, const MsgBuf *req,
     char safe_code[16];
     snprintf(safe_code, sizeof(safe_code), "%.12s", raw_code);
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
     char uname[64] = {0}, disp[128] = {0}, role[16] = {0};
     if (!resolve_actor_user_locked(cli, req, &uid, uname, sizeof(uname), disp, sizeof(disp), role, sizeof(role))) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Vui lòng đăng nhập để vào phòng thi");
         return 0;
     }
@@ -49,24 +45,17 @@ int handle_room_join_or_leave(ClientSession *cli, const MsgBuf *req,
         }
         sqlite3_finalize(st);
     }
-    if (rid <= 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Không tìm thấy phòng thi với mã: %s", safe_code);
-        return 0;
-    }
+    if (rid <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng thi với mã: %s", safe_code); return 0; }
 
     const char *ip = cli ? cli->ip_address : "127.0.0.1";
     char meta[128];
     snprintf(meta, sizeof(meta), "roomCode=%s", safe_code);
 
-    if (strcasecmp(action, "leave") == 0) {
-        if (strcasecmp(vis, "PRIVATE") != 0) {
-            db_exec("DELETE FROM room_members WHERE room_id=? AND user_id=?;", "li", rid, uid);
-        }
+    if (strcmp(action, "leave") == 0) {
+        if (strcmp(vis, "PRIVATE") != 0) db_exec("DELETE FROM room_members WHERE room_id=? AND user_id=?;", "li", rid, uid);
         log_activity_locked(uid, "LEAVE_ROOM", "EXAM_ROOM", rid, ip, meta);
-        pthread_mutex_unlock(&g_db_mutex);
         msg_add_bool(out, "", "left", 1);
-        broadcast_room_user_ev("STUDENT_LEFT", safe_code, uid, disp);
+        broadcast_room_user_ev(cli, "STUDENT_LEFT", safe_code, uid, disp);
         return 1;
     }
 
@@ -77,21 +66,18 @@ int handle_room_join_or_leave(ClientSession *cli, const MsgBuf *req,
         sqlite3_finalize(st);
     }
     if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Phòng thi đã kết thúc hoặc bị hủy");
         return 0;
     }
 
-    if (strcasecmp(vis, "PRIVATE") == 0 && strcmp(role, "TEACHER") != 0 &&
+    if (strcmp(vis, "PRIVATE") == 0 && strcmp(role, "TEACHER") != 0 &&
         !db_scalar_long("SELECT 1 FROM room_members WHERE room_id=? AND user_id=? LIMIT 1;", "li", rid, uid)) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
         return 0;
     }
 
     long cur_cnt = db_scalar_long("SELECT COUNT(*) FROM room_members WHERE room_id=?;", "l", rid);
     if (has_max && max_part > 0 && cur_cnt >= max_part) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Phòng thi đã đầy");
         return 0;
     }
@@ -100,10 +86,9 @@ int handle_room_join_or_leave(ClientSession *cli, const MsgBuf *req,
     now_iso_utc(joined_at, sizeof(joined_at));
     db_exec("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);", "lis", rid, uid, joined_at);
     log_activity_locked(uid, "JOIN_ROOM", "EXAM_ROOM", rid, ip, meta);
-    int ok = build_room_summary_by_id_locked(rid, out, "");
-    pthread_mutex_unlock(&g_db_mutex);
 
+    int ok = build_room_summary_by_id_locked(rid, out, "");
     const char *req_disp = msg_str(req, "displayName", "");
-    broadcast_room_user_ev("PARTICIPANT_JOINED", safe_code, uid, req_disp[0] ? req_disp : disp);
+    broadcast_room_user_ev(cli, "PARTICIPANT_JOINED", safe_code, uid, req_disp[0] ? req_disp : disp);
     return ok;
 }

@@ -2,11 +2,9 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/hooks/queries'
-import { attemptService } from '@/services/attempt.service'
-import { gatewayClient } from '@/services/gatewayClient'
-import { useExamStore } from '@/stores/examStore'
-import { toast } from '@/lib/toast'
+import { attemptService, gatewayClient, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
+import { useExamStore } from '@/store'
+import { toast } from '@/utils/toast'
 
 export default function StudentLiveExamPage() {
   const { roomId = '' } = useParams()
@@ -51,6 +49,7 @@ export default function StudentLiveExamPage() {
           attemptId: res.attemptId,
           roomCode: room.roomCode,
           durationSeconds: res.durationSeconds ?? room.durationSeconds,
+          remainingSeconds: res.remainingSeconds,
           endsAt: res.deadlineAt ?? room.endsAt,
           serverNow: res.serverNow ?? room.serverNow,
           ...hydrated,

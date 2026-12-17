@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Card } from '@/components/ui/data-display'
-import { Form, FormField, Input } from '@/components/ui/forms'
-import { Button, ButtonLink, SubmitButton } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
-import { ConfirmDialog } from '@/components/ui/overlay'
+import { Card } from '@/components/ui/Card'
+import { Form, FormField } from '@/components/ui/Form'
+import { Input } from '@/components/ui/Input'
+import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import {
   useAcademicCatalogQuery,
@@ -13,8 +14,8 @@ import {
   useDeleteRoomMutation,
   useRoomDetailQuery,
   useUpdateRoomMutation,
-} from '@/hooks/queries'
-import { toast } from '@/lib/toast'
+} from '@/api'
+import { toast } from '@/utils/toast'
 import type { RoomMode, RoomSummaryDto, BatchCreateRoomsResponse } from '@/types'
 
 function toDatetimeLocal(iso?: string | null) {

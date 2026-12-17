@@ -33,6 +33,7 @@ static void *client_thread_fn(void *arg) {
     ClientSession *cli = (ClientSession *)arg;
     server_handle_client(cli);
 
+    session_flush_broadcasts(cli);
     pthread_mutex_lock(&g_clients_mutex);
     if (cli->fd >= 0) {
         close(cli->fd);
@@ -44,6 +45,7 @@ static void *client_thread_fn(void *arg) {
     cli->display_name[0] = '\0';
     cli->role[0] = '\0';
     cli->token[0] = '\0';
+    cli->pending_ev_cnt = 0;
     pthread_mutex_unlock(&g_clients_mutex);
     return NULL;
 }
@@ -143,6 +145,7 @@ int main(int argc, char **argv) {
                 slot->display_name[0] = '\0';
                 slot->role[0] = '\0';
                 slot->token[0] = '\0';
+                slot->pending_ev_cnt = 0;
                 snprintf(slot->ip_address, sizeof(slot->ip_address), "%s", ip_buf);
                 break;
             }

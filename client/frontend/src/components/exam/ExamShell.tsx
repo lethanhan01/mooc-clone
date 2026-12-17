@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import { Heading, Text } from '@/components/ui/typography'
-import { Button } from '@/components/ui/actions'
-import { cn } from '@/utils'
+import { Heading, Text } from '@/components/ui/Typography'
+import { Button } from '@/components/ui/Button'
+import { cn } from '@/utils/cn'
 
 export interface ExamShellProps {
   title: string

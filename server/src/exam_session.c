@@ -3,7 +3,6 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 #include <time.h>
 
 #define SUBMIT_GRACE_PERIOD_SEC 2
@@ -21,6 +20,20 @@ static void append_picked_stmt(sqlite3_stmt *st, int limit, long *qids, int *qcn
     sqlite3_finalize(st);
 }
 
+static void append_filtered_questions_locked(long bank_id, const char *topic, const char *diff,
+                                           int want, int max_q, long *qids, int *qcnt) {
+    if (want <= 0 || *qcnt >= max_q) return;
+    const char *t = topic ? topic : "", *d = diff ? diff : "";
+    sqlite3_stmt *st = db_query(
+        "SELECT id FROM questions WHERE status='ACTIVE' "
+        "AND (? <= 0 OR bank_id = ?) "
+        "AND (? = '' OR lower(topic) LIKE '%' || lower(?) || '%') "
+        "AND (? = '' OR difficulty = ?) "
+        "ORDER BY RANDOM() LIMIT ?;",
+        "llssssi", bank_id, bank_id, t, t, d, d, max_q);
+    append_picked_stmt(st, want, qids, qcnt, max_q);
+}
+
 static void select_exam_questions_locked(long bank_id, const char *topic,
                                          int easy_cnt, int med_cnt, int hard_cnt,
                                          long *qids, int *qcnt) {
@@ -28,41 +41,18 @@ static void select_exam_questions_locked(long bank_id, const char *topic,
     if (target <= 0) target = 10;
     if (target > MAX_PICK_QUESTIONS) target = MAX_PICK_QUESTIONS;
 
-    const char *diffs[3] = { "EASY", "MEDIUM", "HARD" };
+    const char *diffs[4] = { "EASY", "MEDIUM", "HARD", "" };
     int lims[3] = { easy_cnt, med_cnt, hard_cnt };
+    const char *eff_topic = (bank_id <= 0 && topic) ? topic : "";
 
-    if (bank_id > 0) {
-        for (int i = 0; i < 3; i++) {
-            if (lims[i] > 0) {
-                append_picked_stmt(db_query(
-                    "SELECT id FROM questions WHERE status='ACTIVE' AND bank_id=? AND difficulty=? ORDER BY RANDOM() LIMIT ?;",
-                    "lsi", bank_id, diffs[i], target), lims[i], qids, qcnt, target);
-            }
-        }
-        if (*qcnt < target) {
-            append_picked_stmt(db_query(
-                "SELECT id FROM questions WHERE status='ACTIVE' AND bank_id=? ORDER BY RANDOM() LIMIT ?;",
-                "li", bank_id, target), target - *qcnt, qids, qcnt, target);
-        }
-    } else if (topic && topic[0]) {
-        for (int i = 0; i < 3; i++) {
-            if (lims[i] > 0) {
-                append_picked_stmt(db_query(
-                    "SELECT id FROM questions WHERE status='ACTIVE' AND lower(topic) LIKE '%' || lower(?) || '%' AND difficulty=? ORDER BY RANDOM() LIMIT ?;",
-                    "ssi", topic, diffs[i], target), lims[i], qids, qcnt, target);
-            }
-        }
-        if (*qcnt < target) {
-            append_picked_stmt(db_query(
-                "SELECT id FROM questions WHERE status='ACTIVE' AND lower(topic) LIKE '%' || lower(?) || '%' ORDER BY RANDOM() LIMIT ?;",
-                "si", topic, target), target - *qcnt, qids, qcnt, target);
+    if (bank_id > 0 || eff_topic[0]) {
+        for (int i = 0; i < 4; i++) {
+            int want = (i < 3) ? lims[i] : (target - *qcnt);
+            append_filtered_questions_locked(bank_id, eff_topic, diffs[i], want, target, qids, qcnt);
         }
     }
-
     if (*qcnt < target && bank_id <= 0) {
-        append_picked_stmt(db_query(
-            "SELECT id FROM questions WHERE status='ACTIVE' ORDER BY RANDOM() LIMIT ?;", "i", target),
-            target - *qcnt, qids, qcnt, target);
+        append_filtered_questions_locked(0, "", "", target - *qcnt, target, qids, qcnt);
     }
 }
 
@@ -71,13 +61,8 @@ int handle_attempt_start(ClientSession *cli, const MsgBuf *req,
     const char *mode = msg_str(req, "mode", "PRACTICE");
     const char *room_code = msg_str(req, "roomCode", "");
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    if (!resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, NULL, 0)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Vui lòng đăng nhập để bắt đầu lượt thi");
-        return 0;
-    }
+    if (!require_uid(cli, req, &uid, err, err_sz, "Vui lòng đăng nhập để bắt đầu lượt thi")) return 0;
 
     long room_id = 0, bank_id = 0, deadline_epoch = 0;
     int easy_cnt = 0, med_cnt = 0, hard_cnt = 0, take_count = 10;
@@ -109,19 +94,17 @@ int handle_attempt_start(ClientSession *cli, const MsgBuf *req,
             sqlite3_finalize(st);
         }
 
-        if (room_id <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Không tìm thấy phòng: %s", room_code); return 0; }
+        if (room_id <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng: %s", room_code); return 0; }
         if (strcmp(rstatus, "RUNNING") == 0 && ends_epoch > 0 && now_t >= ends_epoch) {
             finish_room_by_code_locked(room_code, 1);
             snprintf(rstatus, sizeof(rstatus), "ENDED");
         }
         if (strcmp(rstatus, "ENDED") == 0 || strcmp(rstatus, "CANCELLED") == 0) {
-            pthread_mutex_unlock(&g_db_mutex);
             snprintf(err, err_sz, "Phòng thi đã kết thúc");
             return 0;
         }
-        if (strcasecmp(rvis, "PRIVATE") == 0) {
+        if (strcmp(rvis, "PRIVATE") == 0) {
             if (!db_scalar_long("SELECT 1 FROM room_members WHERE room_id=? AND user_id=? LIMIT 1;", "li", room_id, uid)) {
-                pthread_mutex_unlock(&g_db_mutex);
                 snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công vào phòng");
                 return 0;
             }
@@ -139,11 +122,7 @@ int handle_attempt_start(ClientSession *cli, const MsgBuf *req,
                 "SELECT id FROM exam_attempts WHERE user_id=? AND room_id=? AND status IN ('SUBMITTED', 'AUTO_SUBMITTED') ORDER BY id DESC LIMIT 1;",
                 "il", uid, room_id);
         }
-        if (existing_id > 0) {
-            int ok = build_attempt_result_locked(existing_id, out, "");
-            pthread_mutex_unlock(&g_db_mutex);
-            return ok;
-        }
+        if (existing_id > 0) return build_attempt_result_locked(existing_id, out, "");
         deadline_epoch = (ends_epoch > 0) ? ends_epoch : (long)(now_t + dur_sec);
     } else {
         int req_count = msg_int(req, "questionCount", 10);
@@ -163,29 +142,11 @@ int handle_attempt_start(ClientSession *cli, const MsgBuf *req,
     } else {
         const char *req_topic = msg_str(req, "topic", ""), *req_diff = msg_str(req, "difficulty", "");
         long req_bank = msg_long(req, "bankId", 0);
-        int all_topic = (!req_topic[0] || strcasecmp(req_topic, "ALL") == 0 || strcmp(req_topic, "Tổng hợp") == 0);
-        int all_diff = (!req_diff[0] || strcasecmp(req_diff, "ALL") == 0);
-
-        sqlite3_stmt *qst = NULL;
-        if (req_bank > 0 && !all_diff)
-            qst = db_query("SELECT id FROM questions WHERE status='ACTIVE' AND bank_id=? AND difficulty=? ORDER BY RANDOM() LIMIT ?;", "lsi", req_bank, req_diff, take_count);
-        else if (req_bank > 0)
-            qst = db_query("SELECT id FROM questions WHERE status='ACTIVE' AND bank_id=? ORDER BY RANDOM() LIMIT ?;", "li", req_bank, take_count);
-        else if (!all_topic && !all_diff)
-            qst = db_query("SELECT id FROM questions WHERE status='ACTIVE' AND lower(topic) LIKE '%' || lower(?) || '%' AND difficulty=? ORDER BY RANDOM() LIMIT ?;", "ssi", req_topic, req_diff, take_count);
-        else if (!all_topic)
-            qst = db_query("SELECT id FROM questions WHERE status='ACTIVE' AND lower(topic) LIKE '%' || lower(?) || '%' ORDER BY RANDOM() LIMIT ?;", "si", req_topic, take_count);
-        else if (!all_diff)
-            qst = db_query("SELECT id FROM questions WHERE status='ACTIVE' AND difficulty=? ORDER BY RANDOM() LIMIT ?;", "si", req_diff, take_count);
-        else
-            qst = db_query("SELECT id FROM questions WHERE status='ACTIVE' ORDER BY RANDOM() LIMIT ?;", "i", take_count);
-        append_picked_stmt(qst, take_count, qids, &qcnt, take_count);
-
-        if (qcnt == 0) {
-            pthread_mutex_unlock(&g_db_mutex);
-            snprintf(err, err_sz, "Không có câu hỏi nào phù hợp với chủ đề/độ khó đã chọn");
-            return 0;
-        }
+        int all_topic = (!req_topic[0] || strcmp(req_topic, "ALL") == 0 || strcmp(req_topic, "Tổng hợp") == 0);
+        int all_diff = (!req_diff[0] || strcmp(req_diff, "ALL") == 0 || strcmp(req_diff, "MIXED") == 0);
+        append_filtered_questions_locked(req_bank, (req_bank > 0 || all_topic) ? "" : req_topic,
+                                         all_diff ? "" : req_diff, take_count, take_count, qids, &qcnt);
+        if (qcnt == 0) { snprintf(err, err_sz, "Không có câu hỏi nào phù hợp với chủ đề/độ khó đã chọn"); return 0; }
     }
 
     char started_iso[32], deadline_iso[32];
@@ -193,14 +154,13 @@ int handle_attempt_start(ClientSession *cli, const MsgBuf *req,
     format_iso_utc((time_t)deadline_epoch, deadline_iso, sizeof(deadline_iso));
 
     sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-    const char *eff_mode = (strcasecmp(mode, "EXAM") == 0) ? "EXAM" : "PRACTICE";
+    const char *eff_mode = (strcmp(mode, "EXAM") == 0) ? "EXAM" : "PRACTICE";
     long attempt_id = db_exec_insert(
         "INSERT INTO exam_attempts (user_id, room_id, mode, status, started_at, deadline_at, deadline_epoch) "
         "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, ?);",
         "iLsssl", uid, room_id, eff_mode, started_iso, deadline_iso, deadline_epoch);
     if (attempt_id <= 0) {
         sqlite3_exec(g_db, "ROLLBACK;", NULL, NULL, NULL);
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Không thể khởi tạo lượt làm bài");
         return 0;
     }
@@ -215,9 +175,7 @@ int handle_attempt_start(ClientSession *cli, const MsgBuf *req,
     log_activity_locked(uid, strcmp(eff_mode, "EXAM") == 0 ? "START_EXAM" : "START_PRACTICE",
                         room_id > 0 ? "EXAM_ROOM" : "EXAM_ATTEMPT", room_id > 0 ? room_id : attempt_id,
                         cli ? cli->ip_address : "127.0.0.1", meta);
-    int ok = build_attempt_result_locked(attempt_id, out, "");
-    pthread_mutex_unlock(&g_db_mutex);
-    return ok;
+    return build_attempt_result_locked(attempt_id, out, "");
 }
 
 static int validate_active_attempt_locked(ClientSession *cli, const MsgBuf *req, long attempt_id,
@@ -226,7 +184,7 @@ static int validate_active_attempt_locked(ClientSession *cli, const MsgBuf *req,
     int uid = 0, owner_uid = 0;
     long room_id = 0, deadline_epoch = 0;
     char status[32] = {0}, rcode[32] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, NULL, 0);
+    if (!require_uid(cli, req, &uid, err, err_sz, "Vui lòng đăng nhập")) return 0;
 
     sqlite3_stmt *st = db_query(
         "SELECT user_id, COALESCE(room_id, 0), status, deadline_epoch FROM exam_attempts WHERE id=? LIMIT 1;", "l", attempt_id);
@@ -305,14 +263,10 @@ int handle_attempt_submit_answer(ClientSession *cli, const MsgBuf *req,
 
     if (attempt_id <= 0 || question_id <= 0) { snprintf(err, err_sz, "Thiếu attemptId hoặc questionId"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int owner_uid = 0, total_q = 0, answered_q = 0;
     long room_id = 0;
     char rcode[32] = {0}, now_iso[32];
-    if (!validate_active_attempt_locked(cli, req, attempt_id, &owner_uid, &room_id, rcode, sizeof(rcode), err, err_sz)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        return 0;
-    }
+    if (!validate_active_attempt_locked(cli, req, attempt_id, &owner_uid, &room_id, rcode, sizeof(rcode), err, err_sz)) return 0;
 
     now_iso_utc(now_iso, sizeof(now_iso));
     db_exec("INSERT OR IGNORE INTO attempt_answers (attempt_id, question_id, position, selected_option_id, answer_text) "
@@ -333,19 +287,16 @@ int handle_attempt_submit_answer(ClientSession *cli, const MsgBuf *req,
             if (sqlite3_step(st) == SQLITE_ROW) { total_q = sqlite3_column_int(st, 0); answered_q = sqlite3_column_int(st, 1); }
             sqlite3_finalize(st);
         }
-    }
-    pthread_mutex_unlock(&g_db_mutex);
-
-    if (room_id > 0 && rcode[0]) {
-        MsgBuf ev;
-        msg_init(&ev);
-        msg_add_str(&ev, "", "eventType", "ANSWER_PROGRESS");
-        msg_add_str(&ev, "", "roomCode", rcode);
-        msg_add_int(&ev, "", "userId", owner_uid);
-        msg_add_int(&ev, "", "answeredCount", answered_q);
-        msg_add_int(&ev, "", "totalQuestions", total_q);
-        push_broadcast_all(&ev);
-        msg_free_fields(&ev);
+        if (rcode[0]) {
+            MsgBuf ev;
+            msg_init(&ev);
+            msg_add_str(&ev, "", "eventType", "ANSWER_PROGRESS");
+            msg_add_str(&ev, "", "roomCode", rcode);
+            msg_add_int(&ev, "", "userId", owner_uid);
+            msg_add_int(&ev, "", "answeredCount", answered_q);
+            msg_add_int(&ev, "", "totalQuestions", total_q);
+            session_queue_broadcast(cli, &ev);
+        }
     }
 
     msg_add_bool(out, "", "saved", 1);
@@ -357,15 +308,9 @@ int handle_attempt_toggle_flag(ClientSession *cli, const MsgBuf *req,
     long attempt_id = msg_long(req, "attemptId", 0), question_id = msg_long(req, "questionId", 0);
     int flagged = msg_bool(req, "isFlagged", 0) ? 1 : 0;
     if (attempt_id <= 0 || question_id <= 0) { snprintf(err, err_sz, "Thiếu attemptId hoặc questionId"); return 0; }
+    if (!validate_active_attempt_locked(cli, req, attempt_id, NULL, NULL, NULL, 0, err, err_sz)) return 0;
 
-    pthread_mutex_lock(&g_db_mutex);
-    if (!validate_active_attempt_locked(cli, req, attempt_id, NULL, NULL, NULL, 0, err, err_sz)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        return 0;
-    }
     db_exec("UPDATE attempt_answers SET is_flagged=? WHERE attempt_id=? AND question_id=?;", "ill", flagged, attempt_id, question_id);
-    pthread_mutex_unlock(&g_db_mutex);
-
     msg_add_bool(out, "", "isFlagged", flagged);
     return 1;
 }
@@ -375,14 +320,11 @@ int handle_attempt_tab_switch(ClientSession *cli, const MsgBuf *req,
     long attempt_id = msg_long(req, "attemptId", 0);
     if (attempt_id <= 0) { snprintf(err, err_sz, "Thiếu attemptId"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int owner_uid = 0;
     long room_id = 0;
     char rcode[32] = {0}, disp[128] = {0};
-    if (!validate_active_attempt_locked(cli, req, attempt_id, &owner_uid, &room_id, rcode, sizeof(rcode), err, err_sz)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        return 0;
-    }
+    if (!validate_active_attempt_locked(cli, req, attempt_id, &owner_uid, &room_id, rcode, sizeof(rcode), err, err_sz)) return 0;
+
     sqlite3_stmt *st = db_query("SELECT display_name FROM users WHERE id=? LIMIT 1;", "i", owner_uid);
     if (st) {
         if (sqlite3_step(st) == SQLITE_ROW) snprintf(disp, sizeof(disp), "%s", stmt_str(st, 0));
@@ -393,7 +335,6 @@ int handle_attempt_tab_switch(ClientSession *cli, const MsgBuf *req,
     snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%ld", rcode, attempt_id);
     log_activity_locked(owner_uid, "TAB_SWITCH", room_id > 0 ? "EXAM_ROOM" : "EXAM_ATTEMPT",
                         room_id > 0 ? room_id : attempt_id, cli ? cli->ip_address : "127.0.0.1", meta);
-    pthread_mutex_unlock(&g_db_mutex);
 
     if (room_id > 0 && rcode[0]) {
         MsgBuf ev;
@@ -402,8 +343,7 @@ int handle_attempt_tab_switch(ClientSession *cli, const MsgBuf *req,
         msg_add_str(&ev, "", "roomCode", rcode);
         msg_add_int(&ev, "", "userId", owner_uid);
         msg_add_str(&ev, "", "displayName", disp);
-        push_broadcast_all(&ev);
-        msg_free_fields(&ev);
+        session_queue_broadcast(cli, &ev);
     }
 
     msg_add_bool(out, "", "logged", 1);

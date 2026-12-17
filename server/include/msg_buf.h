@@ -18,10 +18,8 @@ typedef struct {
     uint32_t seq_id;
 } MsgBuf;
 
-MsgBuf *msg_create(void);
 void msg_init(MsgBuf *m);
 void msg_free_fields(MsgBuf *m);
-void msg_destroy(MsgBuf *m);
 
 int msg_parse(MsgBuf *m, const char *raw_buf);
 char *msg_serialize(const MsgBuf *m, int msg_type, uint32_t seq_id);
@@ -32,7 +30,6 @@ long msg_long(const MsgBuf *m, const char *key, long def);
 double msg_double(const MsgBuf *m, const char *key, double def);
 int msg_bool(const MsgBuf *m, const char *key, int def);
 int msg_has(const MsgBuf *m, const char *key);
-int msg_has_raw(const MsgBuf *m, const char *key);
 int msg_has_ns(const MsgBuf *m, const char *ns);
 
 int msg_arr_len(const MsgBuf *m, const char *arr_key);

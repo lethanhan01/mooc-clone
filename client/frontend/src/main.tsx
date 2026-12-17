@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, HashRouter } from 'react-router-dom'
 import App from './App'
-import { onLogout } from './stores/authStore'
+import { onLogout } from './store'
 import './styles/globals.css'
 
 const queryClient = new QueryClient({

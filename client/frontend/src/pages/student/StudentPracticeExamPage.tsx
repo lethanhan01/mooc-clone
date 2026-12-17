@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { useAttemptResultQuery, useStartAttemptMutation } from '@/hooks/queries'
-import { useExamStore } from '@/stores/examStore'
-import { toast } from '@/lib/toast'
+import { useAttemptResultQuery, useStartAttemptMutation } from '@/api'
+import { useExamStore } from '@/store'
+import { toast } from '@/utils/toast'
 
 export default function StudentPracticeExamPage() {
   const startAttemptMutation = useStartAttemptMutation()
@@ -50,6 +50,7 @@ export default function StudentPracticeExamPage() {
           attemptId: res.attemptId,
           roomCode: 'PRACTICE',
           durationSeconds: res.durationSeconds ?? fallbackDuration,
+          remainingSeconds: res.remainingSeconds,
           endsAt: res.deadlineAt,
           serverNow: res.serverNow,
           ...hydrated,

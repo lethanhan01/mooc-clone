@@ -1,18 +1,11 @@
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Cell,
-} from 'recharts'
-import { Card } from '@/components/ui/data-display'
-import { Grid, VStack } from '@/components/ui/layout'
-import { Heading, Text } from '@/components/ui/typography'
+import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell } from 'recharts'
+import { Card } from '@/components/ui/Card'
+import { Grid, VStack } from '@/components/ui/Layout'
+import { Heading, Text } from '@/components/ui/Typography'
+import type { SubjectAveragePoint } from '@/types'
+import { ScoreTimelineTooltip, SubjectAverageTooltip } from './StudentHistoryChartTooltips'
+import { ALL_SUBJECTS_VALUE, type ChronologicalPoint } from './student-history.utils'
+
 const CHART_COLORS = {
   actionAccent: 'var(--color-action-accent)',
   chartGrid: 'var(--color-chart-grid)',
@@ -21,57 +14,25 @@ const CHART_COLORS = {
   chart1: 'var(--color-chart-1)',
   chart2: 'var(--color-chart-2)',
 } as const
-import { ScoreTimelineTooltip, SubjectAverageTooltip } from './StudentHistoryChartTooltips'
-import {
-  ALL_SUBJECTS_VALUE,
-  type ChronologicalPoint,
-  type SubjectAveragePoint,
-} from './student-history.utils'
 
-export interface StudentHistoryChartsProps {
-  chronologicalData: ChronologicalPoint[]
-  subjectAverages: SubjectAveragePoint[]
-  selectedSubject: string
-  onSelectSubject?: (subject: string) => void
-}
-
-export function StudentHistoryCharts({
-  chronologicalData,
-  subjectAverages,
-  selectedSubject,
-  onSelectSubject,
-}: Readonly<StudentHistoryChartsProps>) {
+export function StudentHistoryCharts({ chronologicalData, subjectAverages, selectedSubject, onSelectSubject }: Readonly<{
+  chronologicalData: ChronologicalPoint[]; subjectAverages: SubjectAveragePoint[]; selectedSubject: string; onSelectSubject?: (s: string) => void
+}>) {
   const isAllSubjects = selectedSubject === ALL_SUBJECTS_VALUE
-
   const handleBarSelect = (entry: unknown) => {
     if (!onSelectSubject || !entry || typeof entry !== 'object') return
-    const record = entry as { subject?: unknown; payload?: { subject?: unknown } }
-    const subjectName =
-      typeof record.subject === 'string'
-        ? record.subject
-        : typeof record.payload?.subject === 'string'
-          ? record.payload.subject
-          : null
-
-    if (subjectName) {
-      onSelectSubject(selectedSubject === subjectName ? ALL_SUBJECTS_VALUE : subjectName)
-    }
+    const rec = entry as { subject?: unknown; payload?: { subject?: unknown } }
+    const subject = typeof rec.subject === 'string' ? rec.subject : typeof rec.payload?.subject === 'string' ? rec.payload.subject : null
+    if (subject) onSelectSubject(selectedSubject === subject ? ALL_SUBJECTS_VALUE : subject)
   }
 
   return (
     <Grid cols={1} lgCols={2} gap={4}>
       <Card as="section">
         <VStack gap={1}>
-          <Heading level={2} size="sm">
-            Biểu đồ tiến trình điểm số (thang 10)
-          </Heading>
-          <Text tone="muted" size="sm">
-            {isAllSubjects
-              ? 'Xu hướng điểm số qua tất cả các bài thi và luyện tập'
-              : `Xu hướng điểm môn: ${selectedSubject}`}
-          </Text>
+          <Heading level={2} size="sm">Biểu đồ tiến trình điểm số (thang 10)</Heading>
+          <Text tone="muted" size="sm">{isAllSubjects ? 'Xu hướng điểm số qua tất cả các bài thi và luyện tập' : `Xu hướng điểm môn: ${selectedSubject}`}</Text>
         </VStack>
-
         <div className="mt-4 h-72 w-full" data-testid="score-timeline-chart">
           {chronologicalData.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
@@ -83,111 +44,42 @@ export function StudentHistoryCharts({
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.chartGrid} vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }}
-                  axisLine={{ stroke: CHART_COLORS.chartGrid }}
-                  tickLine={false}
-                />
-                <YAxis
-                  domain={[0, 10]}
-                  ticks={[0, 2, 4, 6, 8, 10]}
-                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
+                <XAxis dataKey="label" tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }} axisLine={{ stroke: CHART_COLORS.chartGrid }} tickLine={false} />
+                <YAxis domain={[0, 10]} ticks={[0, 2, 4, 6, 8, 10]} tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
                 <Tooltip content={<ScoreTimelineTooltip />} />
-                <Area
-                  type="monotone"
-                  dataKey="score10"
-                  name="Điểm (thang 10)"
-                  stroke={CHART_COLORS.actionAccent}
-                  strokeWidth={2.5}
-                  fill="url(#studentScoreAreaGrad)"
-                  dot={{
-                    r: 4,
-                    fill: CHART_COLORS.actionAccent,
-                    stroke: CHART_COLORS.surfaceCard,
-                    strokeWidth: 2,
-                  }}
-                  activeDot={{
-                    r: 6,
-                    fill: CHART_COLORS.chart1,
-                    stroke: CHART_COLORS.surfaceCard,
-                    strokeWidth: 2,
-                  }}
-                />
+                <Area type="monotone" dataKey="score10" name="Điểm (thang 10)" stroke={CHART_COLORS.actionAccent} strokeWidth={2.5} fill="url(#studentScoreAreaGrad)"
+                  dot={{ r: 4, fill: CHART_COLORS.actionAccent, stroke: CHART_COLORS.surfaceCard, strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: CHART_COLORS.chart1, stroke: CHART_COLORS.surfaceCard, strokeWidth: 2 }} />
               </AreaChart>
             </ResponsiveContainer>
           ) : (
-            <VStack align="center" justify="center" className="h-full">
-              <Text tone="muted" size="sm">
-                Chưa có bài đã chấm điểm cho môn học này.
-              </Text>
-            </VStack>
+            <VStack align="center" justify="center" className="h-full"><Text tone="muted" size="sm">Chưa có bài đã chấm điểm cho môn học này.</Text></VStack>
           )}
         </div>
       </Card>
 
       <Card as="section">
         <VStack gap={1}>
-          <Heading level={2} size="sm">
-            Điểm trung bình theo từng môn
-          </Heading>
-          <Text tone="muted" size="sm">
-            Nhấn vào cột môn học để lọc bảng kết quả bên dưới
-          </Text>
+          <Heading level={2} size="sm">Điểm trung bình theo từng môn</Heading>
+          <Text tone="muted" size="sm">Nhấn vào cột môn học để lọc bảng kết quả bên dưới</Text>
         </VStack>
-
         <div className="mt-4 h-72 w-full" data-testid="subject-average-chart">
           {subjectAverages.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={subjectAverages} margin={{ top: 10, right: 16, left: -12, bottom: 12 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.chartGrid} vertical={false} />
-                <XAxis
-                  dataKey="shortSubject"
-                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 11 }}
-                  axisLine={{ stroke: CHART_COLORS.chartGrid }}
-                  tickLine={false}
-                  interval={0}
-                />
-                <YAxis
-                  domain={[0, 10]}
-                  ticks={[0, 2, 4, 6, 8, 10]}
-                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  content={<SubjectAverageTooltip />}
-                  cursor={{ fill: CHART_COLORS.chartGrid, opacity: 0.25 }}
-                />
-                <Bar
-                  dataKey="averageScore10"
-                  name="Điểm trung bình"
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={48}
-                  className="cursor-pointer"
-                  onClick={handleBarSelect}
-                >
-                  {subjectAverages.map((item) => {
-                    const fillColor =
-                      selectedSubject === item.subject
-                        ? CHART_COLORS.actionAccent
-                        : isAllSubjects
-                          ? CHART_COLORS.chart2
-                          : CHART_COLORS.chartGrid
-                    return <Cell key={item.subject} fill={fillColor} />
-                  })}
+                <XAxis dataKey="shortSubject" tick={{ fill: CHART_COLORS.chartAxis, fontSize: 11 }} axisLine={{ stroke: CHART_COLORS.chartGrid }} tickLine={false} interval={0} />
+                <YAxis domain={[0, 10]} ticks={[0, 2, 4, 6, 8, 10]} tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
+                <Tooltip content={<SubjectAverageTooltip />} cursor={{ fill: CHART_COLORS.chartGrid, opacity: 0.25 }} />
+                <Bar dataKey="averageScore10" name="Điểm trung bình" radius={[6, 6, 0, 0]} maxBarSize={48} className="cursor-pointer" onClick={handleBarSelect}>
+                  {subjectAverages.map((item) => (
+                    <Cell key={item.subject} fill={selectedSubject === item.subject ? CHART_COLORS.actionAccent : isAllSubjects ? CHART_COLORS.chart2 : CHART_COLORS.chartGrid} />
+                  ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <VStack align="center" justify="center" className="h-full">
-              <Text tone="muted" size="sm">
-                Chưa đủ dữ liệu tổng hợp theo môn học.
-              </Text>
-            </VStack>
+            <VStack align="center" justify="center" className="h-full"><Text tone="muted" size="sm">Chưa đủ dữ liệu tổng hợp theo môn học.</Text></VStack>
           )}
         </div>
       </Card>

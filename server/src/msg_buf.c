@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 static char *copy_range(const char *s, size_t len, int unesc) {
     char *p = (char *)malloc(len + 1);
@@ -44,14 +43,12 @@ static const MsgField *find_field(const MsgBuf *m, const char *key) {
 }
 
 void msg_init(MsgBuf *m) { if (m) { memset(m, 0, sizeof(*m)); m->msg_type = -1; } }
-MsgBuf *msg_create(void) { MsgBuf *m = (MsgBuf *)calloc(1, sizeof(MsgBuf)); if (m) m->msg_type = -1; return m; }
 void msg_free_fields(MsgBuf *m) {
     if (!m) return;
     for (int i = 0; i < m->count; i++) { free(m->items[i].key); free(m->items[i].val); }
     free(m->items);
     msg_init(m);
 }
-void msg_destroy(MsgBuf *m) { if (m) { msg_free_fields(m); free(m); } }
 
 int msg_parse(MsgBuf *m, const char *raw_buf) {
     if (!m || !raw_buf) return 0;
@@ -137,7 +134,7 @@ long msg_long(const MsgBuf *m, const char *k, long def) {
 int msg_bool(const MsgBuf *m, const char *k, int def) {
     const MsgField *f = find_field(m, k);
     if (!f || !f->val) return def;
-    if (f->type == 'b') return strcmp(f->val, "1") == 0 || strcasecmp(f->val, "true") == 0;
+    if (f->type == 'b') return strcmp(f->val, "1") == 0 || strcmp(f->val, "true") == 0 || strcmp(f->val, "TRUE") == 0;
     return (f->type == 'i') ? (strtol(f->val, NULL, 10) != 0) : def;
 }
 int msg_int(const MsgBuf *m, const char *k, int def) {
@@ -149,7 +146,6 @@ double msg_double(const MsgBuf *m, const char *k, double def) {
     return (f && f->val && (f->type == 'i' || f->type == 'f')) ? strtod(f->val, NULL) : def;
 }
 int msg_has(const MsgBuf *m, const char *k) { const MsgField *f = find_field(m, k); return f && f->type != 'z'; }
-int msg_has_raw(const MsgBuf *m, const char *k) { return find_field(m, k) != NULL; }
 int msg_has_ns(const MsgBuf *m, const char *ns) {
     if (!m || !ns || !ns[0]) return 0;
     size_t nl = strlen(ns);

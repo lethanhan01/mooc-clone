@@ -1,6 +1,6 @@
-import { Button } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
-import { cn } from '@/utils'
+import { Button } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
+import { cn } from '@/utils/cn'
 
 export type QuestionNavStatus = 'unanswered' | 'answered' | 'current' | 'flagged' | 'confirmed'
 

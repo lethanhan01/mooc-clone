@@ -1,6 +1,0 @@
-export { Box } from './Box'
-export type { BoxProps } from './Box'
-export { Flex, HStack, VStack } from './Flex'
-export type { FlexProps } from './Flex'
-export { Grid } from './Grid'
-export type { GridProps } from './Grid'

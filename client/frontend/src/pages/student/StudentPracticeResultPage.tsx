@@ -1,12 +1,13 @@
 import { useSearchParams } from 'react-router-dom'
 import { CheckCircle2, Trophy, XCircle } from 'lucide-react'
-import { StatCard, Badge } from '@/components/ui/data-display'
-import { ButtonLink } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
+import { Badge } from '@/components/ui/Badge'
+import { StatCard } from '@/components/ui/StatCard'
+import { ButtonLink } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
 import { AutoGradedScoreCard, useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
 import { PageStateCard } from '@/components/shared/PageStateCard'
-import { useAttemptResultQuery } from '@/hooks/queries'
-import { useExamStore } from '@/stores/examStore'
+import { useAttemptResultQuery } from '@/api'
+import { useExamStore } from '@/store'
 import { formatDateTime } from '@/utils/date'
 
 export default function StudentPracticeResultPage() {

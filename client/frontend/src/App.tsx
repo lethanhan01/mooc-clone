@@ -1,8 +1,8 @@
 import { Suspense } from 'react'
 import { Toaster } from 'sonner'
-import { ErrorBoundary } from './components/shared/error-boundary/ErrorBoundary'
-import { FullScreenLoader } from './components/shared/spinner/Spinner'
-import { AppRoutes } from './routes/AppRoutes'
+import { ErrorBoundary } from './components/shared/ErrorBoundary'
+import { FullScreenLoader } from './components/shared/Spinner'
+import { AppRoutes } from './routes'
 
 export default function App() {
   return (

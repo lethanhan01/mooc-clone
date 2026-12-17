@@ -3,7 +3,6 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 #include <time.h>
 
 void lazy_evaluate_room_locked(const char *room_code, const char *status, long ends_epoch) {
@@ -80,23 +79,7 @@ static void write_monitor_rows_locked(long rid, const char *room_code, MsgBuf *o
         long suid = (long)sqlite3_column_int64(pst, 0), attempt_id = (long)sqlite3_column_int64(pst, 3);
         const char *astatus = stmt_str(pst, 4);
         int total = 0, answered = 0, correct = 0;
-        if (attempt_id > 0) {
-            sqlite3_stmt *ast = db_query(
-                "SELECT aa.question_id, q.question_type, COALESCE(aa.selected_option_id, 0), COALESCE(aa.answer_text, '') "
-                "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id WHERE aa.attempt_id=?;", "l", attempt_id);
-            if (ast) {
-                while (sqlite3_step(ast) == SQLITE_ROW) {
-                    int is_ans = 0, is_corr = 0;
-                    grade_attempt_question_locked((long)sqlite3_column_int64(ast, 0), stmt_str(ast, 1),
-                                                  (long)sqlite3_column_int64(ast, 2), stmt_str(ast, 3),
-                                                  &is_ans, &is_corr);
-                    total++;
-                    if (is_ans) answered++;
-                    if (is_corr) correct++;
-                }
-                sqlite3_finalize(ast);
-            }
-        }
+        if (attempt_id > 0) grade_attempt_summary_locked(attempt_id, &total, &answered, &correct, NULL, NULL, 0);
         int tab_switches = (int)db_scalar_long(
             "SELECT COUNT(*) FROM audit_logs WHERE actor_user_id=? AND action='TAB_SWITCH' "
             "AND (entity_id=? OR lower(metadata) LIKE '%' || lower(?) || '%');", "lls", suid, rid, room_code);
@@ -214,17 +197,18 @@ int handle_room_list(ClientSession *cli, const MsgBuf *req,
     long req_id = msg_long(req, "id", 0);
     const char *req_code = msg_str(req, "roomCode", "");
 
-    pthread_mutex_lock(&g_db_mutex);
     if (msg_has(req, "id") && req_id > 0) {
-        int ok = build_room_summary_by_id_locked(req_id, out, "");
-        pthread_mutex_unlock(&g_db_mutex);
-        if (!ok) { snprintf(err, err_sz, "Không tìm thấy phòng thi với ID: %ld", req_id); return 0; }
+        if (!build_room_summary_by_id_locked(req_id, out, "")) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi với ID: %ld", req_id);
+            return 0;
+        }
         return 1;
     }
     if (req_code[0]) {
-        int ok = write_room_detail_by_code_locked(req_code, out);
-        pthread_mutex_unlock(&g_db_mutex);
-        if (!ok) { snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", req_code); return 0; }
+        if (!write_room_detail_by_code_locked(req_code, out)) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", req_code);
+            return 0;
+        }
         return 1;
     }
 
@@ -252,7 +236,6 @@ int handle_room_list(ClientSession *cli, const MsgBuf *req,
         if (build_room_summary_by_id_locked(ids[i], out, rpfx)) out_cnt++;
     }
     msg_add_arr_len(out, "", out_cnt);
-    pthread_mutex_unlock(&g_db_mutex);
     return 1;
 }
 
@@ -262,28 +245,20 @@ int handle_room_create_or_update(ClientSession *cli, const MsgBuf *req,
     int has_id = msg_has(req, "id");
     long req_id = msg_long(req, "id", 0);
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền quản lý phòng thi");
-        return 0;
-    }
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền quản lý phòng thi")) return 0;
     const char *ip = cli ? cli->ip_address : "127.0.0.1";
 
-    if (has_id && strcasecmp(action, "delete") == 0) {
+    if (has_id && strcmp(action, "delete") == 0) {
         db_exec("DELETE FROM exam_rooms WHERE id=?;", "l", req_id);
         log_activity_locked(uid, "DELETE_ROOM", "EXAM_ROOM", req_id, ip, "");
-        pthread_mutex_unlock(&g_db_mutex);
         msg_add_bool(out, "", "deleted", 1);
         return 1;
     }
 
     if (has_id) {
         const char *vis = msg_str(req, "visibility", NULL);
-        const char *eff_vis = vis ? ((strcasecmp(vis, "PRIVATE") == 0) ? "PRIVATE" : "PUBLIC") : NULL;
+        const char *eff_vis = vis ? ((strcmp(vis, "PRIVATE") == 0) ? "PRIVATE" : "PUBLIC") : NULL;
         db_exec("UPDATE exam_rooms SET name=COALESCE(?, name), description=COALESCE(?, description), "
                 "topic=COALESCE(?, topic), visibility=COALESCE(?, visibility), status=COALESCE(?, status), "
                 "mode=COALESCE(?, mode), duration_seconds=COALESCE(?, duration_seconds), "
@@ -299,9 +274,10 @@ int handle_room_create_or_update(ClientSession *cli, const MsgBuf *req,
                 msg_has(req, "bankId") ? msg_long(req, "bankId", 0) : 0L,
                 msg_str(req, "openAt", NULL), msg_str(req, "closeAt", NULL), req_id);
         log_activity_locked(uid, "UPDATE_ROOM", "EXAM_ROOM", req_id, ip, "");
-        int ok = build_room_summary_by_id_locked(req_id, out, "");
-        pthread_mutex_unlock(&g_db_mutex);
-        if (!ok) { snprintf(err, err_sz, "Không tìm thấy phòng thi ID: %ld", req_id); return 0; }
+        if (!build_room_summary_by_id_locked(req_id, out, "")) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi ID: %ld", req_id);
+            return 0;
+        }
         return 1;
     }
 
@@ -314,8 +290,8 @@ int handle_room_create_or_update(ClientSession *cli, const MsgBuf *req,
     int duration_sec = msg_int(req, "durationSeconds", 1800), room_count = msg_int(req, "roomCount", 1);
     int max_part = msg_int(req, "maxParticipants", 0), assign_len = msg_arr_len(req, "assignedStudentIds");
 
-    if (!room_code[0] || !name[0]) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Mã phòng và tên phòng không được để trống"); return 0; }
-    if (strlen(room_code) > 12) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Mã phòng tối đa 12 ký tự"); return 0; }
+    if (!room_code[0] || !name[0]) { snprintf(err, err_sz, "Mã phòng và tên phòng không được để trống"); return 0; }
+    if (strlen(room_code) > 12) { snprintf(err, err_sz, "Mã phòng tối đa 12 ký tự"); return 0; }
 
     if (bank_id > 0 && (easy_cnt + med_cnt + hard_cnt) == 0) {
         sqlite3_stmt *bst = db_query(
@@ -334,18 +310,18 @@ int handle_room_create_or_update(ClientSession *cli, const MsgBuf *req,
         if (easy_cnt + med_cnt + hard_cnt == 0) { easy_cnt = 2; med_cnt = 2; hard_cnt = 1; }
     }
     if (easy_cnt < 0 || med_cnt < 0 || hard_cnt < 0 || (easy_cnt + med_cnt + hard_cnt) <= 0) {
-        pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải lớn hơn 0"); return 0;
+        snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải lớn hơn 0"); return 0;
     }
     if (duration_sec < 60 || duration_sec > 7200) {
-        pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Thời gian làm bài từ 60 đến 7200 giây"); return 0;
+        snprintf(err, err_sz, "Thời gian làm bài từ 60 đến 7200 giây"); return 0;
     }
     if (room_count < 1) room_count = 1;
     if (room_count > 20) room_count = 20;
 
     char created_at[32];
     now_iso_utc(created_at, sizeof(created_at));
-    const char *eff_vis = (strcasecmp(vis, "PRIVATE") == 0) ? "PRIVATE" : "PUBLIC";
-    const char *eff_mode = (strcasecmp(mode, "PRACTICE") == 0) ? "PRACTICE" : "EXAM";
+    const char *eff_vis = (strcmp(vis, "PRIVATE") == 0) ? "PRIVATE" : "PUBLIC";
+    const char *eff_mode = (strcmp(mode, "PRACTICE") == 0) ? "PRACTICE" : "EXAM";
 
     long created_ids[20];
     int total_created = 0;
@@ -368,11 +344,8 @@ int handle_room_create_or_update(ClientSession *cli, const MsgBuf *req,
             cur_code, uid > 0 ? uid : 1, subject_id, bank_id, eff_mode,
             cur_name, desc, topic, easy_cnt, med_cnt, hard_cnt, eff_vis,
             duration_sec, max_part, open_at, close_at, created_at);
-        if (new_rid <= 0) {
-            pthread_mutex_unlock(&g_db_mutex);
-            snprintf(err, err_sz, "Mã phòng đã tồn tại: %s", cur_code);
-            return 0;
-        }
+        if (new_rid <= 0) { snprintf(err, err_sz, "Mã phòng đã tồn tại: %s", cur_code); return 0; }
+
         for (int a_i = 0; a_i < assign_len; a_i++) {
             long aid = msg_arr_idx_long(req, "assignedStudentIds", a_i, 0);
             if (aid > 0) db_exec("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);",
@@ -384,26 +357,21 @@ int handle_room_create_or_update(ClientSession *cli, const MsgBuf *req,
         created_ids[total_created++] = new_rid;
     }
 
-    MsgBuf evs[20];
-    if (room_count == 1 && total_created == 1) {
-        build_room_summary_by_id_locked(created_ids[0], out, "");
-        msg_init(&evs[0]);
-        msg_add_str(&evs[0], "", "eventType", "ROOM_CREATED");
-        build_room_summary_by_id_locked(created_ids[0], &evs[0], "room.");
-    } else {
-        for (int i = 0; i < total_created; i++) {
-            char rpfx[32];
-            msg_idx_pfx(rpfx, sizeof(rpfx), "rooms.", i);
-            build_room_summary_by_id_locked(created_ids[i], out, rpfx);
-            msg_init(&evs[i]);
-            msg_add_str(&evs[i], "", "eventType", "ROOM_CREATED");
-            build_room_summary_by_id_locked(created_ids[i], &evs[i], "room.");
-        }
+    for (int i = 0; i < total_created; i++) {
+        char rpfx[32];
+        if (room_count == 1 && total_created == 1) rpfx[0] = '\0';
+        else msg_idx_pfx(rpfx, sizeof(rpfx), "rooms.", i);
+        build_room_summary_by_id_locked(created_ids[i], out, rpfx);
+
+        MsgBuf ev;
+        msg_init(&ev);
+        msg_add_str(&ev, "", "eventType", "ROOM_CREATED");
+        build_room_summary_by_id_locked(created_ids[i], &ev, "room.");
+        session_queue_broadcast(cli, &ev);
+    }
+    if (!(room_count == 1 && total_created == 1)) {
         msg_add_arr_len(out, "rooms.", total_created);
         msg_add_int(out, "", "createdCount", total_created);
     }
-    pthread_mutex_unlock(&g_db_mutex);
-
-    for (int i = 0; i < total_created; i++) { push_broadcast_all(&evs[i]); msg_free_fields(&evs[i]); }
     return 1;
 }

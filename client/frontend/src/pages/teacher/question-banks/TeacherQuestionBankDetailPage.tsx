@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { FileUp, Plus } from 'lucide-react'
-import { Card, Badge, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/data-display'
-import { Button, ButtonLink, SubmitButton } from '@/components/ui/actions'
-import { Form, FormField, Input } from '@/components/ui/forms'
-import { Heading, Text } from '@/components/ui/typography'
-import { ConfirmDialog } from '@/components/ui/overlay'
+import { Badge } from '@/components/ui/Badge'
+import { Card } from '@/components/ui/Card'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
+import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { Form, FormField } from '@/components/ui/Form'
+import { Input } from '@/components/ui/Input'
+import { Heading, Text } from '@/components/ui/Typography'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { SearchFilterBar } from '@/components/shared/SearchFilterBar'
 import {
@@ -14,8 +17,8 @@ import {
   useQuestionsByBankQuery,
   useUpdateBankMutation,
   useUpdateSubjectMutation,
-} from '@/hooks/queries'
-import { toast } from '@/lib/toast'
+} from '@/api'
+import { toast } from '@/utils/toast'
 import { toEditorQuestionType } from './question-editor.utils'
 
 export default function TeacherQuestionBankDetailPage() {

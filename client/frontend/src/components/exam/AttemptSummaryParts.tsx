@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
-import { Card } from '@/components/ui/data-display'
-import { Heading, Text } from '@/components/ui/typography'
-import { useExamStore } from '@/stores/examStore'
+import { Card } from '@/components/ui/Card'
+import { Heading, Text } from '@/components/ui/Typography'
+import { useExamStore } from '@/store'
 import type { AttemptResultResponse } from '@/types'
 
 /** Xóa phiên làm bài đang lưu trong examStore khi đã xem trang kết quả đã nộp. */

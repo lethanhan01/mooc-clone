@@ -1,12 +1,11 @@
 import { useSearchParams, useParams } from 'react-router-dom'
 import { Bookmark } from 'lucide-react'
-import { Card } from '@/components/ui/data-display'
-import { Button, ButtonLink } from '@/components/ui/actions'
-import { Heading } from '@/components/ui/typography'
+import { Card } from '@/components/ui/Card'
+import { Button, ButtonLink } from '@/components/ui/Button'
+import { Heading } from '@/components/ui/Typography'
 import { AutoGradedScoreCard, InfoRow, useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
-import { useRoomDetailQuery, useAttemptResultQuery } from '@/hooks/queries'
-import { useExamStore } from '@/stores/examStore'
-import { useAuthStore } from '@/stores/authStore'
+import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
+import { useExamStore, useAuthStore } from '@/store'
 import { formatDateTime } from '@/utils/date'
 
 export default function StudentExamSummaryPage() {

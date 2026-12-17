@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
-import { Card } from '@/components/ui/data-display'
-import { Button } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
+import { Card } from '@/components/ui/Card'
+import { Button } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
 
 export interface InfoNoticeBannerProps {
   title: string

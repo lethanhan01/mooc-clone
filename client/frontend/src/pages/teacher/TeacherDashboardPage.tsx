@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Layers3 } from 'lucide-react'
-import { Card, Badge } from '@/components/ui/data-display'
-import { ButtonLink } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
-import { useAcademicCatalogQuery, useBanksListQuery, useRoomsListQuery } from '@/hooks/queries'
+import { Badge } from '@/components/ui/Badge'
+import { Card } from '@/components/ui/Card'
+import { ButtonLink } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
+import { useAcademicCatalogQuery, useBanksListQuery, useRoomsListQuery } from '@/api'
 
 export default function TeacherDashboardPage() {
   const { data: catalog, isLoading: isCatalogLoading } = useAcademicCatalogQuery()

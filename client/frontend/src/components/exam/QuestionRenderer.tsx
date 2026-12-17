@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight, Flag } from 'lucide-react'
-import { Card, Badge } from '@/components/ui/data-display'
-import { Button } from '@/components/ui/actions'
-import { Input } from '@/components/ui/forms'
-import { Heading, Text } from '@/components/ui/typography'
+import { Badge } from '@/components/ui/Badge'
+import { Card } from '@/components/ui/Card'
+import { Button } from '@/components/ui/Button'
+import { Input } from '@/components/ui/Input'
+import { Heading, Text } from '@/components/ui/Typography'
 import type { AttemptQuestionResponse } from '@/types'
 import { normalizeQuestionType } from './exam-session.utils'
 

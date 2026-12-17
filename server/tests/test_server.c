@@ -343,6 +343,7 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_attempt_start(&student_cli, &req, &out, err, sizeof(err)) == 1, "start MF100 attempt");
     long mf_aid = msg_long(&out, "attemptId", 0);
     ASSERT_TRUE(msg_arr_len(&out, "questions") == 2, "2 questions in MF100");
+    ASSERT_TRUE(msg_int(&out, "remainingSeconds", 0) > 0, "remainingSeconds computed by server");
     ASSERT_TRUE(!msg_has(&out, "questions.0.options.0.isCorrect"), "must NOT leak isCorrect IN_PROGRESS");
     msg_free_fields(&req);
     msg_free_fields(&out);
@@ -402,7 +403,16 @@ static void test_business_modules_and_timer(void) {
     msg_add_str(&req, "", "action", "results");
     msg_add_str(&req, "", "roomCode", "MF100");
     ASSERT_TRUE(handle_room_results(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "room results");
-    ASSERT_TRUE(msg_arr_len(&out, "") >= 1, "room results non-empty");
+    ASSERT_TRUE(msg_arr_len(&out, "rows") >= 1, "room results rows non-empty");
+    ASSERT_TRUE(msg_int(&out, "summary.submittedCount", 0) >= 1, "room results KPI submittedCount");
+    ASSERT_TRUE(msg_int(&out, "summary.passRate", 0) == 100, "room results KPI passRate");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    ASSERT_TRUE(handle_get_my_attempts(&student_cli, &req, &out, err, sizeof(err)) == 1, "my attempts summary");
+    ASSERT_TRUE(msg_arr_len(&out, "items") >= 1, "my attempts items non-empty");
+    ASSERT_TRUE(msg_int(&out, "summary.totalCount", 0) >= 1, "my attempts summary.totalCount");
+    ASSERT_TRUE(msg_arr_len(&out, "subjectAverages") >= 1, "my attempts subjectAverages non-empty");
     msg_free_fields(&req);
     msg_free_fields(&out);
 

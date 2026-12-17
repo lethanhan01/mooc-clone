@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Copy, Plus } from 'lucide-react'
-import { Card, Badge } from '@/components/ui/data-display'
-import { Button, ButtonLink } from '@/components/ui/actions'
-import { Form, FormField, Input, Textarea } from '@/components/ui/forms'
-import { Heading, Text } from '@/components/ui/typography'
-import { ConfirmDialog } from '@/components/ui/overlay'
+import { Badge } from '@/components/ui/Badge'
+import { Card } from '@/components/ui/Card'
+import { Button, ButtonLink } from '@/components/ui/Button'
+import { Form, FormField } from '@/components/ui/Form'
+import { Input } from '@/components/ui/Input'
+import { Textarea } from '@/components/ui/Textarea'
+import { Heading, Text } from '@/components/ui/Typography'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import {
   useAcademicCatalogQuery,
@@ -13,8 +16,8 @@ import {
   useCloneBankMutation,
   useCreateBankMutation,
   useDeleteBankMutation,
-} from '@/hooks/queries'
-import { toast } from '@/lib/toast'
+} from '@/api'
+import { toast } from '@/utils/toast'
 
 export default function TeacherQuestionBanksPage() {
   const [searchParams] = useSearchParams()

@@ -1,7 +1,7 @@
 import { Building2, CalendarDays, Settings } from 'lucide-react'
-import { Card } from '@/components/ui/data-display'
-import { Button, ButtonLink } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
+import { Card } from '@/components/ui/Card'
+import { Button, ButtonLink } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
 
 export interface CourseCardProps {
   title: string

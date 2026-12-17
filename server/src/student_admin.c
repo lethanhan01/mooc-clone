@@ -4,7 +4,6 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 static void write_students_array_locked(MsgBuf *out, const char *arr_pfx) {
     int cnt = 0;
@@ -69,29 +68,17 @@ static int import_student_row_locked(const MsgBuf *req, int idx, int *out_create
 int handle_student_admin(ClientSession *cli, const MsgBuf *req,
                          MsgBuf *out, char *err, size_t err_sz) {
     const char *action = msg_str(req, "action", "list");
-
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền quản lý danh sách sinh viên");
-        return 0;
-    }
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền quản lý danh sách sinh viên")) return 0;
+    const char *ip = cli ? cli->ip_address : "127.0.0.1";
 
-    if (strcasecmp(action, "list") == 0) {
+    if (strcmp(action, "list") == 0) {
         write_students_array_locked(out, "");
-        pthread_mutex_unlock(&g_db_mutex);
         return 1;
     }
 
-    if (strcasecmp(action, "import") == 0) {
-        if (!msg_has_ns(req, "students")) {
-            pthread_mutex_unlock(&g_db_mutex);
-            snprintf(err, err_sz, "Thiếu danh sách sinh viên");
-            return 0;
-        }
+    if (strcmp(action, "import") == 0) {
+        if (!msg_has_ns(req, "students")) { snprintf(err, err_sz, "Thiếu danh sách sinh viên"); return 0; }
         int total_rows = msg_arr_len(req, "students"), created_cnt = 0, skipped_cnt = 0;
         sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
         for (int i = 0; i < total_rows; i++) {
@@ -103,38 +90,32 @@ int handle_student_admin(ClientSession *cli, const MsgBuf *req,
 
         char meta[128];
         snprintf(meta, sizeof(meta), "created=%d skipped=%d", created_cnt, skipped_cnt);
-        log_activity_locked(uid, "IMPORT_STUDENTS", "USER", 0, cli ? cli->ip_address : "127.0.0.1", meta);
+        log_activity_locked(uid, "IMPORT_STUDENTS", "USER", 0, ip, meta);
 
         msg_add_int(out, "", "createdCount", created_cnt);
         msg_add_int(out, "", "skippedCount", skipped_cnt);
         write_students_array_locked(out, "students.");
-        pthread_mutex_unlock(&g_db_mutex);
         return 1;
     }
 
-    if (strcasecmp(action, "delete") == 0) {
+    if (strcmp(action, "delete") == 0) {
         long sid = msg_long(req, "studentId", 0);
-        if (sid <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Thiếu ID sinh viên"); return 0; }
+        if (sid <= 0) { snprintf(err, err_sz, "Thiếu ID sinh viên"); return 0; }
         db_exec("DELETE FROM users WHERE id=? AND system_role='STUDENT';", "l", sid);
-        log_activity_locked(uid, "DELETE_STUDENT", "USER", sid, cli ? cli->ip_address : "127.0.0.1", "");
-        pthread_mutex_unlock(&g_db_mutex);
+        log_activity_locked(uid, "DELETE_STUDENT", "USER", sid, ip, "");
         msg_add_bool(out, "", "deleted", 1);
         return 1;
     }
 
-    int is_assign = (strcasecmp(action, "assign") == 0);
-    int is_import_assign = (strcasecmp(action, "import-assign") == 0);
+    int is_assign = (strcmp(action, "assign") == 0);
+    int is_import_assign = (strcmp(action, "import-assign") == 0);
     if (is_assign || is_import_assign) {
         const char *room_code = msg_str(req, "roomCode", "");
         long room_id = msg_long(req, "roomId", 0);
         if (room_id <= 0 && room_code[0]) {
             room_id = db_scalar_long("SELECT id FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", room_code);
         }
-        if (room_id <= 0) {
-            pthread_mutex_unlock(&g_db_mutex);
-            snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
-            return 0;
-        }
+        if (room_id <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên"); return 0; }
 
         char now_iso[32];
         now_iso_utc(now_iso, sizeof(now_iso));
@@ -169,16 +150,14 @@ int handle_student_admin(ClientSession *cli, const MsgBuf *req,
 
         char meta[128];
         snprintf(meta, sizeof(meta), "assigned=%d created=%d", assigned_cnt, created_cnt);
-        log_activity_locked(uid, "ASSIGN_ROOM_STUDENTS", "EXAM_ROOM", room_id, cli ? cli->ip_address : "127.0.0.1", meta);
+        log_activity_locked(uid, "ASSIGN_ROOM_STUDENTS", "EXAM_ROOM", room_id, ip, meta);
 
         msg_add_arr_len(out, "assignedStudentIds.", assigned_cnt);
         msg_add_int(out, "", "assignedCount", assigned_cnt);
         msg_add_int(out, "", "createdCount", created_cnt);
-        pthread_mutex_unlock(&g_db_mutex);
         return 1;
     }
 
-    pthread_mutex_unlock(&g_db_mutex);
     snprintf(err, err_sz, "Hành động quản lý sinh viên không hợp lệ");
     return 0;
 }

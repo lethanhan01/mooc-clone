@@ -1,5 +1,6 @@
-import { Checkbox, Input } from '@/components/ui/forms'
-import { Text } from '@/components/ui/typography'
+import { Checkbox } from '@/components/ui/Checkbox'
+import { Input } from '@/components/ui/Input'
+import { Text } from '@/components/ui/Typography'
 import type { EditorQuestionType, QuestionOptionDraft } from './question-editor.utils'
 
 interface QuestionOptionsFieldsetProps {

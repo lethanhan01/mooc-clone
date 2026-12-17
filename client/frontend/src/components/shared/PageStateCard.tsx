@@ -1,6 +1,6 @@
-import { ButtonLink } from '@/components/ui/actions'
-import { Card } from '@/components/ui/data-display'
-import { Text } from '@/components/ui/typography'
+import { ButtonLink } from '@/components/ui/Button'
+import { Card } from '@/components/ui/Card'
+import { Text } from '@/components/ui/Typography'
 
 export interface PageStateCardProps {
   message: string

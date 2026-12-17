@@ -1,7 +1,7 @@
 import { Suspense } from 'react'
 import { Outlet } from 'react-router-dom'
-import { PageLoader } from '@/components/shared/spinner/Spinner'
-import { ErrorBoundary } from '@/components/shared/error-boundary/ErrorBoundary'
+import { PageLoader } from '@/components/shared/Spinner'
+import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 
 export default function ExamLayout() {
   return (

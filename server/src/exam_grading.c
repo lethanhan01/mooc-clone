@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
+#include <time.h>
 
 static void trim_ascii_copy(const char *src, char *dst, size_t dst_sz) {
     if (!dst || dst_sz == 0) return;
@@ -17,6 +17,11 @@ static void trim_ascii_copy(const char *src, char *dst, size_t dst_sz) {
     if (len >= dst_sz) len = dst_sz - 1;
     memcpy(dst, src, len);
     dst[len] = '\0';
+}
+
+static int eq_ci(const char *a, const char *b) {
+    while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; }
+    return *a == '\0' && *b == '\0';
 }
 
 static int parse_option_ids(const char *csv, long sel_opt_id, long *out_ids, int max_ids) {
@@ -36,8 +41,39 @@ static int parse_option_ids(const char *csv, long sel_opt_id, long *out_ids, int
     return cnt;
 }
 
-static int is_multi_type(const char *t) { return t && (strcasecmp(t, "MULTI") == 0 || strcasecmp(t, "MULTIPLE_CHOICE") == 0); }
-static int is_fill_type(const char *t) { return t && strcasecmp(t, "FILL") == 0; }
+static int is_multi_type(const char *t) { return t && (strcmp(t, "MULTI") == 0 || strcmp(t, "MULTIPLE_CHOICE") == 0); }
+static int is_fill_type(const char *t) { return t && strcmp(t, "FILL") == 0; }
+
+void topic_stat_record(TopicStat *stats, int *cnt, int max_cnt, const char *topic, int is_correct) {
+    int tidx = -1;
+    for (int i = 0; i < *cnt; i++) {
+        if (strcmp(stats[i].topic, topic) == 0) { tidx = i; break; }
+    }
+    if (tidx < 0 && *cnt < max_cnt) {
+        tidx = (*cnt)++;
+        snprintf(stats[tidx].topic, sizeof(stats[tidx].topic), "%s", topic);
+        stats[tidx].total = stats[tidx].correct = 0;
+    }
+    if (tidx >= 0) {
+        stats[tidx].total++;
+        if (is_correct) stats[tidx].correct++;
+    }
+}
+
+void topic_stats_write_msg(const TopicStat *stats, int cnt, MsgBuf *out, const char *pfx) {
+    char bds_pfx[64];
+    msg_sub_pfx(bds_pfx, sizeof(bds_pfx), pfx, "topicBreakdowns");
+    for (int i = 0; i < cnt; i++) {
+        char bdpfx[96];
+        msg_idx_pfx(bdpfx, sizeof(bdpfx), bds_pfx, i);
+        msg_add_str(out, bdpfx, "topic", stats[i].topic);
+        msg_add_int(out, bdpfx, "totalQuestions", stats[i].total);
+        msg_add_int(out, bdpfx, "correctCount", stats[i].correct);
+        msg_add_double(out, bdpfx, "score10", stats[i].total > 0 ? round2(stats[i].correct * 10.0 / stats[i].total) : 0.0);
+        msg_add_double(out, bdpfx, "correctPercent", stats[i].total > 0 ? round2(stats[i].correct * 100.0 / stats[i].total) : 0.0);
+    }
+    msg_add_arr_len(out, bds_pfx, cnt);
+}
 
 int grade_attempt_question_locked(long qid, const char *qtype, long sel_opt_id,
                                   const char *ans_text, int *out_answered, int *out_correct) {
@@ -72,7 +108,7 @@ int grade_attempt_question_locked(long qid, const char *qtype, long sel_opt_id,
                 while (sqlite3_step(st) == SQLITE_ROW) {
                     char expected[512];
                     trim_ascii_copy(stmt_str(st, 0), expected, sizeof(expected));
-                    if (expected[0] && strcasecmp(trimmed, expected) == 0) { correct = 1; break; }
+                    if (expected[0] && eq_ci(trimmed, expected)) { correct = 1; break; }
                 }
                 sqlite3_finalize(st);
             }
@@ -90,7 +126,33 @@ int grade_attempt_question_locked(long qid, const char *qtype, long sel_opt_id,
     return 1;
 }
 
-typedef struct { char topic[128]; int total, correct; } AttemptTopicStat;
+void grade_attempt_summary_locked(long attempt_id, int *out_total, int *out_answered, int *out_correct,
+                                  TopicStat *tstats, int *out_tcnt, int max_t) {
+    int total = 0, answered = 0, correct = 0, tcnt = 0;
+    sqlite3_stmt *st = db_query(
+        "SELECT aa.question_id, COALESCE(q.topic, 'Tổng hợp'), COALESCE(q.question_type, 'SINGLE_CHOICE'), "
+        "COALESCE(aa.selected_option_id, 0), COALESCE(aa.answer_text, '') "
+        "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id "
+        "WHERE aa.attempt_id=? ORDER BY aa.position ASC;", "l", attempt_id);
+    if (st) {
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *qt = stmt_str(st, 1);
+            int is_ans = 0, is_corr = 0;
+            grade_attempt_question_locked((long)sqlite3_column_int64(st, 0), stmt_str(st, 2),
+                                          (long)sqlite3_column_int64(st, 3), stmt_str(st, 4),
+                                          &is_ans, &is_corr);
+            total++;
+            if (is_ans) answered++;
+            if (is_corr) correct++;
+            if (tstats && max_t > 0) topic_stat_record(tstats, &tcnt, max_t, qt[0] ? qt : "Tổng hợp", is_corr);
+        }
+        sqlite3_finalize(st);
+    }
+    if (out_total) *out_total = total;
+    if (out_answered) *out_answered = answered;
+    if (out_correct) *out_correct = correct;
+    if (out_tcnt) *out_tcnt = tcnt;
+}
 
 static int write_question_for_attempt_locked(long qid, int pos, int reveal_answers, MsgBuf *out, const char *qpfx) {
     sqlite3_stmt *st = db_query(
@@ -136,14 +198,20 @@ int build_attempt_result_locked(long attempt_id, MsgBuf *out, const char *pfx) {
     char status[32] = {0};
     sqlite3_stmt *st = db_query(
         "SELECT ea.id, ea.user_id, u.username, u.display_name, ea.room_id, r.room_code, r.name, "
-        "ea.mode, ea.status, ea.started_at, ea.deadline_at, ea.submitted_at, COALESCE(r.duration_seconds, 1800) "
+        "ea.mode, ea.status, ea.started_at, ea.deadline_at, ea.submitted_at, "
+        "COALESCE(r.duration_seconds, 1800), COALESCE(ea.deadline_epoch, 0) "
         "FROM exam_attempts ea JOIN users u ON u.id = ea.user_id LEFT JOIN exam_rooms r ON r.id = ea.room_id "
         "WHERE ea.id=? LIMIT 1;", "l", attempt_id);
     if (st) {
         if (sqlite3_step(st) == SQLITE_ROW) {
             char server_now[32];
-            now_iso_utc(server_now, sizeof(server_now));
+            time_t now_t = time(NULL);
+            format_iso_utc(now_t, server_now, sizeof(server_now));
             snprintf(status, sizeof(status), "%s", stmt_str(st, 8));
+            int dur_sec = sqlite3_column_int(st, 12);
+            long dl_ep = (long)sqlite3_column_int64(st, 13);
+            int rem_sec = (strcmp(status, "IN_PROGRESS") == 0) ? (dl_ep > 0 ? (int)(dl_ep - (long)now_t) : dur_sec) : 0;
+            if (rem_sec < 0) rem_sec = 0;
 
             msg_add_long(out, pfx, "attemptId", (long)sqlite3_column_int64(st, 0));
             msg_add_long(out, pfx, "userId", (long)sqlite3_column_int64(st, 1));
@@ -162,7 +230,8 @@ int build_attempt_result_locked(long attempt_id, MsgBuf *out, const char *pfx) {
             msg_add_str(out, pfx, "serverNow", server_now);
             if (sqlite3_column_type(st, 11) == SQLITE_NULL) msg_add_null(out, pfx, "submittedAt");
             else msg_add_str(out, pfx, "submittedAt", stmt_str(st, 11));
-            msg_add_int(out, pfx, "durationSeconds", sqlite3_column_int(st, 12));
+            msg_add_int(out, pfx, "durationSeconds", dur_sec);
+            msg_add_int(out, pfx, "remainingSeconds", rem_sec);
             found = 1;
         }
         sqlite3_finalize(st);
@@ -174,7 +243,7 @@ int build_attempt_result_locked(long attempt_id, MsgBuf *out, const char *pfx) {
     char answers_pfx[64], questions_pfx[64];
     msg_sub_pfx(answers_pfx, sizeof(answers_pfx), pfx, "answers");
     msg_sub_pfx(questions_pfx, sizeof(questions_pfx), pfx, "questions");
-    AttemptTopicStat tstats[32];
+    TopicStat tstats[32];
 
     st = db_query(
         "SELECT aa.question_id, aa.position, COALESCE(aa.selected_option_id, 0), COALESCE(aa.answer_text, ''), "
@@ -193,15 +262,7 @@ int build_attempt_result_locked(long attempt_id, MsgBuf *out, const char *pfx) {
             total++;
             if (is_ans) answered++;
             if (is_corr) correct++;
-
-            int tidx = -1;
-            for (int i = 0; i < tcount; i++) if (strcmp(tstats[i].topic, qtopic) == 0) { tidx = i; break; }
-            if (tidx < 0 && tcount < 32) {
-                tidx = tcount++;
-                snprintf(tstats[tidx].topic, sizeof(tstats[tidx].topic), "%s", qtopic);
-                tstats[tidx].total = tstats[tidx].correct = 0;
-            }
-            if (tidx >= 0) { tstats[tidx].total++; if (is_corr) tstats[tidx].correct++; }
+            topic_stat_record(tstats, &tcount, 32, qtopic, is_corr);
 
             char apfx[96], sel_ids_pfx[128], qpfx[96];
             msg_idx_pfx(apfx, sizeof(apfx), answers_pfx, ans_cnt++);
@@ -240,21 +301,7 @@ int build_attempt_result_locked(long attempt_id, MsgBuf *out, const char *pfx) {
     msg_add_int(out, pfx, "unansweredCount", total - answered);
     msg_add_double(out, pfx, "score10", (reveal && total > 0) ? round2(correct * 10.0 / total) : 0.0);
     msg_add_double(out, pfx, "correctPercent", (reveal && total > 0) ? round2(correct * 100.0 / total) : 0.0);
-
-    if (reveal) {
-        char bds_pfx[64];
-        msg_sub_pfx(bds_pfx, sizeof(bds_pfx), pfx, "topicBreakdowns");
-        for (int i = 0; i < tcount; i++) {
-            char bdpfx[96];
-            msg_idx_pfx(bdpfx, sizeof(bdpfx), bds_pfx, i);
-            msg_add_str(out, bdpfx, "topic", tstats[i].topic);
-            msg_add_int(out, bdpfx, "totalQuestions", tstats[i].total);
-            msg_add_int(out, bdpfx, "correctCount", tstats[i].correct);
-            msg_add_double(out, bdpfx, "score10", tstats[i].total > 0 ? round2(tstats[i].correct * 10.0 / tstats[i].total) : 0.0);
-            msg_add_double(out, bdpfx, "correctPercent", tstats[i].total > 0 ? round2(tstats[i].correct * 100.0 / tstats[i].total) : 0.0);
-        }
-        msg_add_arr_len(out, bds_pfx, tcount);
-    }
+    if (reveal) topic_stats_write_msg(tstats, tcount, out, pfx);
     return 1;
 }
 
@@ -263,11 +310,10 @@ int handle_attempt_submit_exam(ClientSession *cli, const MsgBuf *req,
     long attempt_id = msg_long(req, "attemptId", 0);
     if (attempt_id <= 0) { snprintf(err, err_sz, "Thiếu attemptId"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0, owner_uid = 0;
     long room_id = 0;
     char status[32] = {0}, rcode[32] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, NULL, 0);
+    if (!require_uid(cli, req, &uid, err, err_sz, "Vui lòng đăng nhập")) return 0;
 
     sqlite3_stmt *st = db_query(
         "SELECT ea.user_id, COALESCE(ea.room_id, 0), ea.status, COALESCE(r.room_code, '') "
@@ -281,9 +327,8 @@ int handle_attempt_submit_exam(ClientSession *cli, const MsgBuf *req,
         }
         sqlite3_finalize(st);
     }
-    if (owner_uid <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %ld", attempt_id); return 0; }
+    if (owner_uid <= 0) { snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %ld", attempt_id); return 0; }
     if (cli && cli->user_id > 0 && owner_uid != uid) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Bạn không có quyền nộp bài thi của thí sinh khác");
         return 0;
     }
@@ -300,8 +345,6 @@ int handle_attempt_submit_exam(ClientSession *cli, const MsgBuf *req,
         just_submitted = 1;
     }
     int ok = build_attempt_result_locked(attempt_id, out, "");
-    pthread_mutex_unlock(&g_db_mutex);
-
     if (just_submitted && room_id > 0 && rcode[0] && ok) {
         MsgBuf ev;
         msg_init(&ev);
@@ -309,8 +352,7 @@ int handle_attempt_submit_exam(ClientSession *cli, const MsgBuf *req,
         msg_add_str(&ev, "", "roomCode", rcode);
         msg_add_int(&ev, "", "userId", owner_uid);
         msg_add_double(&ev, "", "score10", msg_double(out, "score10", 0.0));
-        push_broadcast_all(&ev);
-        msg_free_fields(&ev);
+        session_queue_broadcast(cli, &ev);
     }
     return ok;
 }
@@ -320,20 +362,15 @@ int handle_attempt_get_result(ClientSession *cli, const MsgBuf *req,
     long attempt_id = msg_long(req, "attemptId", 0);
     if (attempt_id <= 0) { snprintf(err, err_sz, "Thiếu attemptId"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
     char role[16] = {0};
     resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
 
     int owner_uid = (int)db_scalar_long("SELECT user_id FROM exam_attempts WHERE id=? LIMIT 1;", "l", attempt_id);
-    if (owner_uid <= 0) { pthread_mutex_unlock(&g_db_mutex); snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %ld", attempt_id); return 0; }
+    if (owner_uid <= 0) { snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %ld", attempt_id); return 0; }
     if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0 && owner_uid != uid) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Bạn không có quyền xem kết quả bài thi của thí sinh khác");
         return 0;
     }
-
-    int ok = build_attempt_result_locked(attempt_id, out, "");
-    pthread_mutex_unlock(&g_db_mutex);
-    return ok;
+    return build_attempt_result_locked(attempt_id, out, "");
 }

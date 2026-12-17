@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Play, Plus, Trash2 } from 'lucide-react'
-import { Card } from '@/components/ui/data-display'
-import { Form, FormField, Input, Select, Textarea } from '@/components/ui/forms'
-import { Button, ButtonLink, SubmitButton } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
-import { ConfirmDialog } from '@/components/ui/overlay'
+import { Card } from '@/components/ui/Card'
+import { Form, FormField } from '@/components/ui/Form'
+import { Input } from '@/components/ui/Input'
+import { Select } from '@/components/ui/Select'
+import { Textarea } from '@/components/ui/Textarea'
+import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { QuestionOptionsFieldset } from './question-banks/QuestionOptionsFieldset'
 import {
@@ -24,9 +27,9 @@ import {
   useQuestionsListQuery,
   useRoomDetailQuery,
   useStartRoomMutation,
-} from '@/hooks/queries'
+} from '@/api'
 import type { QuestionResponse } from '@/types'
-import { toast } from '@/lib/toast'
+import { toast } from '@/utils/toast'
 
 interface RoomQuestionDraft {
   id?: number

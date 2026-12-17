@@ -1,6 +1,6 @@
 import { Search } from 'lucide-react'
-import { Button } from '@/components/ui/actions'
-import { Input } from '@/components/ui/forms'
+import { Button } from '@/components/ui/Button'
+import { Input } from '@/components/ui/Input'
 
 export interface SearchFilterBarProps {
   id: string

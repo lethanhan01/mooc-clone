@@ -50,17 +50,22 @@ void session_remove(const char *token) {
     pthread_mutex_unlock(&g_clients_mutex);
 }
 
+static int fill_actor_from_vars(int uid, const char *un, const char *dn, const char *rl,
+                                int *out_uid, char *out_un, size_t usz,
+                                char *out_dn, size_t dsz, char *out_rl, size_t rsz) {
+    if (out_uid) *out_uid = uid;
+    if (out_un) snprintf(out_un, usz, "%s", un ? un : "");
+    if (out_dn) snprintf(out_dn, dsz, "%s", dn ? dn : "");
+    if (out_rl) snprintf(out_rl, rsz, "%s", rl ? rl : "");
+    return 1;
+}
+
 static int read_actor_stmt(sqlite3_stmt *st, int *uid, char *un, size_t usz,
                            char *dn, size_t dsz, char *rl, size_t rsz) {
     if (!st) return 0;
-    int ok = 0;
-    if (sqlite3_step(st) == SQLITE_ROW) {
-        if (uid) *uid = sqlite3_column_int(st, 0);
-        if (un) snprintf(un, usz, "%s", stmt_str(st, 1));
-        if (dn) snprintf(dn, dsz, "%s", stmt_str(st, 2));
-        if (rl) snprintf(rl, rsz, "%s", stmt_str(st, 3));
-        ok = 1;
-    }
+    int ok = (sqlite3_step(st) == SQLITE_ROW) && fill_actor_from_vars(
+        sqlite3_column_int(st, 0), stmt_str(st, 1), stmt_str(st, 2), stmt_str(st, 3),
+        uid, un, usz, dn, dsz, rl, rsz);
     sqlite3_finalize(st);
     return ok;
 }
@@ -76,24 +81,39 @@ int resolve_actor_user_locked(ClientSession *cli, const MsgBuf *req,
             out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz)) {
         return 1;
     }
-    if (cli && cli->user_id > 0 && read_actor_stmt(
-            db_query("SELECT id, username, display_name, system_role FROM users WHERE id=? LIMIT 1;",
-                     "i", cli->user_id),
-            out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz)) {
-        return 1;
+    if (cli && cli->user_id > 0) {
+        return fill_actor_from_vars(cli->user_id, cli->username, cli->display_name, cli->role,
+                                    out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz);
     }
-    const char *req_token = req ? msg_str(req, "token", "") : "";
     AuthSession sess;
+    const char *req_token = req ? msg_str(req, "token", "") : "";
     if (req_token[0] && session_lookup(req_token, &sess)) {
-        if (out_user_id) *out_user_id = sess.user_id;
-        if (out_username) snprintf(out_username, uname_sz, "%s", sess.username);
-        if (out_display) snprintf(out_display, disp_sz, "%s", sess.display_name);
-        if (out_role) snprintf(out_role, role_sz, "%s", sess.role);
-        return 1;
+        return fill_actor_from_vars(sess.user_id, sess.username, sess.display_name, sess.role,
+                                    out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz);
     }
     return read_actor_stmt(
         db_query("SELECT id, username, display_name, system_role FROM users ORDER BY id ASC LIMIT 1;", NULL),
         out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz);
+}
+
+int require_uid(ClientSession *cli, const MsgBuf *req, int *out_uid,
+                char *err, size_t err_sz, const char *msg) {
+    if (resolve_actor_user_locked(cli, req, out_uid, NULL, 0, NULL, 0, NULL, 0)) return 1;
+    if (err && err_sz) snprintf(err, err_sz, "%s", msg ? msg : "Tài khoản chưa đăng nhập");
+    return 0;
+}
+
+int require_teacher(ClientSession *cli, const MsgBuf *req, int *out_uid,
+                    char *err, size_t err_sz, const char *msg) {
+    int uid = 0;
+    char role[16] = {0};
+    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
+    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
+        if (err && err_sz) snprintf(err, err_sz, "%s", msg ? msg : "Chỉ giáo viên mới có quyền thực hiện");
+        return 0;
+    }
+    if (out_uid) *out_uid = uid;
+    return 1;
 }
 
 void push_broadcast_all(const MsgBuf *event_payload) {
@@ -110,6 +130,30 @@ void push_broadcast_all(const MsgBuf *event_payload) {
     free(msg);
 }
 
+void session_queue_broadcast(ClientSession *cli, MsgBuf *event_payload) {
+    if (!event_payload) return;
+    if (!cli || cli->fd < 0) {
+        push_broadcast_all(event_payload);
+        msg_free_fields(event_payload);
+        return;
+    }
+    if (cli->pending_ev_cnt < MAX_PENDING_BROADCASTS) {
+        cli->pending_ev[cli->pending_ev_cnt++] = *event_payload;
+        msg_init(event_payload);
+    } else {
+        msg_free_fields(event_payload);
+    }
+}
+
+void session_flush_broadcasts(ClientSession *cli) {
+    if (!cli) return;
+    for (int i = 0; i < cli->pending_ev_cnt; i++) {
+        push_broadcast_all(&cli->pending_ev[i]);
+        msg_free_fields(&cli->pending_ev[i]);
+    }
+    cli->pending_ev_cnt = 0;
+}
+
 int handle_server_stats(ClientSession *cli, const MsgBuf *req, MsgBuf *out) {
     (void)cli; (void)req;
     int online_sockets = 0, active_sessions = 0;
@@ -122,9 +166,7 @@ int handle_server_stats(ClientSession *cli, const MsgBuf *req, MsgBuf *out) {
     }
     pthread_mutex_unlock(&g_clients_mutex);
 
-    pthread_mutex_lock(&g_db_mutex);
     long total_logs = db_scalar_long("SELECT COUNT(*) FROM audit_logs;", NULL);
-    pthread_mutex_unlock(&g_db_mutex);
 
     msg_add_str(out, "", "status", "OK");
     msg_add_int(out, "", "onlineSockets", online_sockets);

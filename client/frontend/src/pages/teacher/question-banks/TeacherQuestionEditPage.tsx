@@ -5,7 +5,7 @@ import {
   useQuestionDetailQuery,
   useQuestionsListQuery,
   useUpdateQuestionMutation,
-} from '@/hooks/queries'
+} from '@/api'
 import { QuestionEditorForm } from './QuestionEditorForm'
 
 export default function TeacherQuestionEditPage() {

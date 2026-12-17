@@ -4,7 +4,6 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 static int write_user_by_id_locked(int uid, MsgBuf *out) {
     sqlite3_stmt *st = db_query(
@@ -49,30 +48,27 @@ int handle_auth_register(ClientSession *cli, const MsgBuf *req,
     if (!strchr(email, '@')) { snprintf(err, err_sz, "Địa chỉ email không hợp lệ"); return 0; }
     if (strlen(password) < 6) { snprintf(err, err_sz, "Mật khẩu phải có ít nhất 6 ký tự"); return 0; }
 
+    if (user_exists_locked(username, email, 0)) {
+        snprintf(err, err_sz, "Tên tài khoản hoặc email đã tồn tại: %s", username);
+        return 0;
+    }
+
     char salt[17], hash[65], created_at[32];
     auth_random_hex(salt, 8);
     auth_hash_password(salt, password, hash);
     now_iso_utc(created_at, sizeof(created_at));
 
-    pthread_mutex_lock(&g_db_mutex);
-    if (user_exists_locked(username, email, 0)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Tên tài khoản hoặc email đã tồn tại: %s", username);
-        return 0;
-    }
     int uid = (int)db_exec_insert(
         "INSERT INTO users (username, email, password_hash, salt, display_name, "
         "system_role, status, temp_password, created_at) "
         "VALUES (?, ?, ?, ?, ?, 'STUDENT', 'ACTIVE', '', ?);",
         "ssssss", username, email, hash, salt, display_name, created_at);
-    if (uid > 0) {
-        char meta[256];
-        snprintf(meta, sizeof(meta), "username=%s", username);
-        log_activity_locked(uid, "REGISTER", "USER", uid, cli ? cli->ip_address : "127.0.0.1", meta);
-    }
-    pthread_mutex_unlock(&g_db_mutex);
-
     if (uid <= 0) { snprintf(err, err_sz, "Không thể tạo tài khoản"); return 0; }
+
+    char meta[256];
+    snprintf(meta, sizeof(meta), "username=%s", username);
+    log_activity_locked(uid, "REGISTER", "USER", uid, cli ? cli->ip_address : "127.0.0.1", meta);
+
     bind_client_session(cli, uid, username, display_name, "STUDENT", NULL);
     build_user_profile_msg(uid, username, email, display_name, "STUDENT", "ACTIVE", created_at, out, "");
     return 1;
@@ -81,15 +77,8 @@ int handle_auth_register(ClientSession *cli, const MsgBuf *req,
 static int handle_get_me(ClientSession *cli, const MsgBuf *req,
                          MsgBuf *out, char *err, size_t err_sz) {
     int uid = 0;
-    pthread_mutex_lock(&g_db_mutex);
-    if (!resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, NULL, 0)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Tài khoản chưa đăng nhập");
-        return 0;
-    }
-    int found = write_user_by_id_locked(uid, out);
-    pthread_mutex_unlock(&g_db_mutex);
-    if (!found) { snprintf(err, err_sz, "Không tìm thấy thông tin tài khoản"); return 0; }
+    if (!require_uid(cli, req, &uid, err, err_sz, "Tài khoản chưa đăng nhập")) return 0;
+    if (!write_user_by_id_locked(uid, out)) { snprintf(err, err_sz, "Không tìm thấy thông tin tài khoản"); return 0; }
     return 1;
 }
 
@@ -100,13 +89,8 @@ static int handle_change_password(ClientSession *cli, const MsgBuf *req,
     if (!cur_pw[0]) { snprintf(err, err_sz, "Vui lòng nhập mật khẩu hiện tại"); return 0; }
     if (strlen(new_pw) < 6) { snprintf(err, err_sz, "Mật khẩu mới phải có ít nhất 6 ký tự"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    if (!resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, NULL, 0)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Tài khoản chưa đăng nhập");
-        return 0;
-    }
+    if (!require_uid(cli, req, &uid, err, err_sz, "Tài khoản chưa đăng nhập")) return 0;
 
     char cur_salt[32] = {0}, cur_hash[65] = {0};
     int found = 0;
@@ -120,7 +104,6 @@ static int handle_change_password(ClientSession *cli, const MsgBuf *req,
         sqlite3_finalize(st);
     }
     if (!found || !auth_verify_password(cur_salt, cur_pw, cur_hash)) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Mật khẩu hiện tại không chính xác");
         return 0;
     }
@@ -131,7 +114,6 @@ static int handle_change_password(ClientSession *cli, const MsgBuf *req,
     db_exec("UPDATE users SET salt=?, password_hash=?, temp_password='' WHERE id=?;",
             "ssi", next_salt, next_hash, uid);
     log_activity_locked(uid, "CHANGE_PASSWORD", "USER", uid, cli ? cli->ip_address : "127.0.0.1", "");
-    pthread_mutex_unlock(&g_db_mutex);
 
     msg_add_bool(out, "", "success", 1);
     msg_add_str(out, "", "message", "Đổi mật khẩu thành công");
@@ -145,21 +127,17 @@ static int handle_update_profile(ClientSession *cli, const MsgBuf *req,
     if (!display_name[0]) { snprintf(err, err_sz, "Họ và tên hiển thị không được trống"); return 0; }
     if (!email[0] || !strchr(email, '@')) { snprintf(err, err_sz, "Địa chỉ email không hợp lệ"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    if (!resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, NULL, 0)) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Tài khoản chưa đăng nhập");
-        return 0;
-    }
+    if (!require_uid(cli, req, &uid, err, err_sz, "Tài khoản chưa đăng nhập")) return 0;
     if (db_exec("UPDATE users SET display_name=?, email=? WHERE id=?;", "ssi", display_name, email, uid) < 0) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Email đã được sử dụng bởi tài khoản khác");
         return 0;
     }
+    if (cli && cli->user_id == uid) {
+        snprintf(cli->display_name, sizeof(cli->display_name), "%s", display_name);
+    }
     int found = write_user_by_id_locked(uid, out);
     log_activity_locked(uid, "UPDATE_PROFILE", "USER", uid, cli ? cli->ip_address : "127.0.0.1", "");
-    pthread_mutex_unlock(&g_db_mutex);
     return found;
 }
 
@@ -169,7 +147,6 @@ static int handle_auth_logout(ClientSession *cli, const MsgBuf *req, MsgBuf *out
     if (req_token[0]) snprintf(tok, sizeof(tok), "%s", req_token);
     else if (cli && cli->token[0]) snprintf(tok, sizeof(tok), "%s", cli->token);
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
     char uname[64] = {0};
     if (resolve_actor_user_locked(cli, req, &uid, uname, sizeof(uname), NULL, 0, NULL, 0) && uid > 0) {
@@ -177,7 +154,6 @@ static int handle_auth_logout(ClientSession *cli, const MsgBuf *req, MsgBuf *out
         snprintf(meta, sizeof(meta), "username=%s", uname);
         log_activity_locked(uid, "LOGOUT", "USER", uid, cli ? cli->ip_address : "127.0.0.1", meta);
     }
-    pthread_mutex_unlock(&g_db_mutex);
 
     if (tok[0]) session_remove(tok);
     bind_client_session(cli, 0, "", "", "", "");
@@ -188,10 +164,10 @@ static int handle_auth_logout(ClientSession *cli, const MsgBuf *req, MsgBuf *out
 int handle_auth_login(ClientSession *cli, const MsgBuf *req,
                       MsgBuf *out, char *err, size_t err_sz) {
     const char *action = msg_str(req, "action", "");
-    if (strcasecmp(action, "me") == 0) return handle_get_me(cli, req, out, err, err_sz);
-    if (strcasecmp(action, "change-password") == 0) return handle_change_password(cli, req, out, err, err_sz);
-    if (strcasecmp(action, "update-profile") == 0) return handle_update_profile(cli, req, out, err, err_sz);
-    if (strcasecmp(action, "logout") == 0) return handle_auth_logout(cli, req, out);
+    if (strcmp(action, "me") == 0) return handle_get_me(cli, req, out, err, err_sz);
+    if (strcmp(action, "change-password") == 0) return handle_change_password(cli, req, out, err, err_sz);
+    if (strcmp(action, "update-profile") == 0) return handle_update_profile(cli, req, out, err, err_sz);
+    if (strcmp(action, "logout") == 0) return handle_auth_logout(cli, req, out);
 
     const char *key = msg_str(req, "usernameOrEmail", "");
     const char *password = msg_str(req, "password", "");
@@ -204,7 +180,6 @@ int handle_auth_login(ClientSession *cli, const MsgBuf *req,
     char uname[64] = {0}, disp[128] = {0}, role[16] = {0}, status[16] = {0};
     char salt[32] = {0}, expected_hash[65] = {0};
 
-    pthread_mutex_lock(&g_db_mutex);
     sqlite3_stmt *st = db_query(
         "SELECT id, username, display_name, system_role, status, salt, password_hash "
         "FROM users WHERE lower(username)=lower(?) OR lower(email)=lower(?) LIMIT 1;", "ss", key, key);
@@ -222,12 +197,10 @@ int handle_auth_login(ClientSession *cli, const MsgBuf *req,
     }
 
     if (uid <= 0 || !auth_verify_password(salt, password, expected_hash)) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Tài khoản hoặc mật khẩu không chính xác");
         return 0;
     }
     if (strcmp(status, "ACTIVE") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Tài khoản hiện đang bị khóa");
         return 0;
     }
@@ -236,7 +209,6 @@ int handle_auth_login(ClientSession *cli, const MsgBuf *req,
     auth_random_hex(token, 32);
     snprintf(meta, sizeof(meta), "username=%s role=%s", uname, role);
     log_activity_locked(uid, "LOGIN", "USER", uid, cli ? cli->ip_address : "127.0.0.1", meta);
-    pthread_mutex_unlock(&g_db_mutex);
 
     session_save(uid, uname, disp, role, token);
     bind_client_session(cli, uid, uname, disp, role, token);

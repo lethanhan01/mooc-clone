@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card } from '@/components/ui/data-display'
-import { Form, FormField, Select, Input } from '@/components/ui/forms'
-import { ButtonLink, SubmitButton } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
-import { useQuestionsListQuery, useStartAttemptMutation } from '@/hooks/queries'
-import { useExamStore } from '@/stores/examStore'
+import { Card } from '@/components/ui/Card'
+import { Form, FormField } from '@/components/ui/Form'
+import { Select } from '@/components/ui/Select'
+import { Input } from '@/components/ui/Input'
+import { ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
+import { useQuestionsListQuery, useStartAttemptMutation } from '@/api'
+import { useExamStore } from '@/store'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { toast } from '@/lib/toast'
+import { toast } from '@/utils/toast'
 
 const DIFFS = [
   { value: 'MIXED', label: 'Hỗn hợp' },
@@ -62,6 +64,7 @@ export default function StudentPracticeTopicsPage() {
         attemptId: attempt.attemptId,
         roomCode: 'PRACTICE',
         durationSeconds: attempt.durationSeconds ?? count * 120,
+        remainingSeconds: attempt.remainingSeconds,
         endsAt: attempt.deadlineAt,
         serverNow: attempt.serverNow,
         ...hydrated,

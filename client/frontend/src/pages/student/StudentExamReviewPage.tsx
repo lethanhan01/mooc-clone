@@ -1,11 +1,12 @@
 import { useSearchParams, useParams } from 'react-router-dom'
-import { Card, Badge } from '@/components/ui/data-display'
-import { ButtonLink } from '@/components/ui/actions'
-import { Heading, Text } from '@/components/ui/typography'
+import { Badge } from '@/components/ui/Badge'
+import { Card } from '@/components/ui/Card'
+import { ButtonLink } from '@/components/ui/Button'
+import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { normalizeQuestionType } from '@/components/exam/exam-session.utils'
-import { useRoomDetailQuery, useAttemptResultQuery } from '@/hooks/queries'
-import { useExamStore } from '@/stores/examStore'
+import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
+import { useExamStore } from '@/store'
 
 export default function StudentExamReviewPage() {
   const { roomId = '' } = useParams()

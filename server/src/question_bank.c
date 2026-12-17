@@ -3,7 +3,6 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 static void write_question_msg_locked(long qid, long bank_id, const char *topic,
                                       const char *difficulty, const char *qtype,
@@ -149,20 +148,12 @@ static int upsert_question_locked(ClientSession *cli, int uid, const MsgBuf *req
 
 int handle_question_import(ClientSession *cli, const MsgBuf *req,
                            MsgBuf *out, char *err, size_t err_sz) {
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền import câu hỏi");
-        return 0;
-    }
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền import câu hỏi")) return 0;
 
     long bank_id = msg_long(req, "bankId", 0);
     int qcnt = msg_arr_len(req, "questions");
     if (!msg_has_ns(req, "questions") || qcnt == 0) {
-        pthread_mutex_unlock(&g_db_mutex);
         snprintf(err, err_sz, "Danh sách câu hỏi import trống");
         return 0;
     }
@@ -189,7 +180,6 @@ int handle_question_import(ClientSession *cli, const MsgBuf *req,
     char meta[128];
     snprintf(meta, sizeof(meta), "bankId=%ld imported=%d skipped=%d", bank_id, imported, skipped);
     log_activity_locked(uid, "IMPORT_QUESTIONS", "QUESTION_BANK", bank_id, cli ? cli->ip_address : "127.0.0.1", meta);
-    pthread_mutex_unlock(&g_db_mutex);
 
     msg_add_int(out, "", "importedCount", imported);
     msg_add_int(out, "", "skippedCount", skipped);
@@ -203,7 +193,6 @@ int handle_question_query(ClientSession *cli, const MsgBuf *req,
     const char *topic = msg_str(req, "topic", "");
     long bank_id = msg_long(req, "bankId", 0);
 
-    pthread_mutex_lock(&g_db_mutex);
     if (qid > 0) {
         sqlite3_stmt *st = db_query(
             "SELECT id, COALESCE(bank_id, 0), topic, difficulty, question_type, content, status, created_at "
@@ -219,7 +208,6 @@ int handle_question_query(ClientSession *cli, const MsgBuf *req,
             }
             sqlite3_finalize(st);
         }
-        pthread_mutex_unlock(&g_db_mutex);
         if (!found) { snprintf(err, err_sz, "Không tìm thấy câu hỏi với ID: %ld", qid); return 0; }
         return 1;
     }
@@ -237,24 +225,14 @@ int handle_question_query(ClientSession *cli, const MsgBuf *req,
                      "FROM questions WHERE status='ACTIVE' ORDER BY id ASC;", NULL),
             out, "");
     }
-    pthread_mutex_unlock(&g_db_mutex);
     return 1;
 }
 
 int handle_question_create(ClientSession *cli, const MsgBuf *req,
                            MsgBuf *out, char *err, size_t err_sz) {
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền tạo hoặc sửa câu hỏi");
-        return 0;
-    }
-    int ok = upsert_question_locked(cli, uid, req, out, err, err_sz);
-    pthread_mutex_unlock(&g_db_mutex);
-    return ok;
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền tạo hoặc sửa câu hỏi")) return 0;
+    return upsert_question_locked(cli, uid, req, out, err, err_sz);
 }
 
 int handle_question_delete(ClientSession *cli, const MsgBuf *req,
@@ -262,19 +240,11 @@ int handle_question_delete(ClientSession *cli, const MsgBuf *req,
     long qid = msg_long(req, "questionId", 0);
     if (qid <= 0) { snprintf(err, err_sz, "Thiếu mã câu hỏi cần xóa"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền xóa câu hỏi");
-        return 0;
-    }
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền xóa câu hỏi")) return 0;
 
     db_exec("UPDATE questions SET status='ARCHIVED' WHERE id=?;", "l", qid);
     log_activity_locked(uid, "DELETE_QUESTION", "QUESTION", qid, cli ? cli->ip_address : "127.0.0.1", "");
-    pthread_mutex_unlock(&g_db_mutex);
 
     msg_add_bool(out, "", "deleted", 1);
     return 1;

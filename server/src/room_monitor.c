@@ -43,15 +43,14 @@ int finish_room_by_code_locked(const char *room_code, int is_timeout) {
     return 1;
 }
 
-static void broadcast_room_ended_pair(const char *room_code) {
+static void broadcast_room_ended_pair(ClientSession *cli, const char *room_code) {
     const char *evs[2] = { "EXAM_ENDED", "FORCE_SUBMIT" };
     for (int i = 0; i < 2; i++) {
         MsgBuf ev;
         msg_init(&ev);
         msg_add_str(&ev, "", "eventType", evs[i]);
         msg_add_str(&ev, "", "roomCode", room_code);
-        push_broadcast_all(&ev);
-        msg_free_fields(&ev);
+        session_queue_broadcast(cli, &ev);
     }
 }
 
@@ -74,7 +73,7 @@ void auto_finish_expired_rooms(void) {
     for (int i = 0; i < n; i++) finish_room_by_code_locked(expired[i].room_code, 1);
     pthread_mutex_unlock(&g_db_mutex);
 
-    for (int i = 0; i < n; i++) broadcast_room_ended_pair(expired[i].room_code);
+    for (int i = 0; i < n; i++) broadcast_room_ended_pair(NULL, expired[i].room_code);
 }
 
 int handle_room_start(ClientSession *cli, const MsgBuf *req,
@@ -84,15 +83,8 @@ int handle_room_start(ClientSession *cli, const MsgBuf *req,
     char safe_code[16];
     snprintf(safe_code, sizeof(safe_code), "%.12s", raw_code);
 
-    pthread_mutex_lock(&g_db_mutex);
     int uid = 0;
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, &uid, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền bắt đầu phòng thi");
-        return 0;
-    }
+    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền bắt đầu phòng thi")) return 0;
 
     long rid = 0;
     char status[32] = {0};
@@ -107,11 +99,7 @@ int handle_room_start(ClientSession *cli, const MsgBuf *req,
         }
         sqlite3_finalize(st);
     }
-    if (rid <= 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", safe_code);
-        return 0;
-    }
+    if (rid <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", safe_code); return 0; }
 
     if (strcmp(status, "WAITING") == 0) {
         time_t now_t = time(NULL), end_t = now_t + dur_sec;
@@ -124,7 +112,6 @@ int handle_room_start(ClientSession *cli, const MsgBuf *req,
         snprintf(meta, sizeof(meta), "roomCode=%s", safe_code);
         log_activity_locked(uid, "START_ROOM", "EXAM_ROOM", rid, cli ? cli->ip_address : "127.0.0.1", meta);
     }
-    pthread_mutex_unlock(&g_db_mutex);
 
     msg_add_str(out, "", "status", "EXAM_STARTED");
     msg_add_str(out, "", "roomCode", safe_code);
@@ -133,8 +120,7 @@ int handle_room_start(ClientSession *cli, const MsgBuf *req,
     msg_init(&ev);
     msg_add_str(&ev, "", "eventType", "EXAM_STARTED");
     msg_add_str(&ev, "", "roomCode", safe_code);
-    push_broadcast_all(&ev);
-    msg_free_fields(&ev);
+    session_queue_broadcast(cli, &ev);
     return 1;
 }
 
@@ -146,18 +132,9 @@ int handle_room_finish(ClientSession *cli, const MsgBuf *req,
     char safe_code[16];
     snprintf(safe_code, sizeof(safe_code), "%.12s", raw_code);
 
-    pthread_mutex_lock(&g_db_mutex);
-    char role[16] = {0};
-    resolve_actor_user_locked(cli, req, NULL, NULL, 0, NULL, 0, role, sizeof(role));
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi");
-        return 0;
-    }
+    if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi")) return 0;
     finish_room_by_code_locked(safe_code, 0);
-    pthread_mutex_unlock(&g_db_mutex);
-
-    broadcast_room_ended_pair(safe_code);
+    broadcast_room_ended_pair(cli, safe_code);
     return 1;
 }
 
@@ -167,15 +144,11 @@ int handle_room_results(ClientSession *cli, const MsgBuf *req,
     const char *room_code = msg_str(req, "roomCode", "");
     if (!room_code[0]) { snprintf(err, err_sz, "Thiếu mã phòng thi"); return 0; }
 
-    pthread_mutex_lock(&g_db_mutex);
     long rid = db_scalar_long("SELECT id FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", room_code);
-    if (rid <= 0) {
-        pthread_mutex_unlock(&g_db_mutex);
-        snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", room_code);
-        return 0;
-    }
+    if (rid <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", room_code); return 0; }
 
-    int cnt = 0;
+    int cnt = 0, submitted_cnt = 0, passed_cnt = 0;
+    double sum_score = 0.0, max_score = 0.0;
     sqlite3_stmt *st = db_query(
         "SELECT u.id, u.username, u.display_name, COALESCE(u.email, ''), "
         "COALESCE(ea.id, 0), COALESCE(ea.status, 'NOT_STARTED'), ea.submitted_at "
@@ -186,44 +159,42 @@ int handle_room_results(ClientSession *cli, const MsgBuf *req,
     if (st) {
         while (sqlite3_step(st) == SQLITE_ROW) {
             long attempt_id = (long)sqlite3_column_int64(st, 4);
+            const char *astatus = stmt_str(st, 5);
             const char *sub_at = (sqlite3_column_type(st, 6) != SQLITE_NULL) ? stmt_str(st, 6) : NULL;
             int total = 0, answered = 0, correct = 0;
-            if (attempt_id > 0) {
-                sqlite3_stmt *ast = db_query(
-                    "SELECT aa.question_id, q.question_type, COALESCE(aa.selected_option_id, 0), COALESCE(aa.answer_text, '') "
-                    "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id WHERE aa.attempt_id=?;", "l", attempt_id);
-                if (ast) {
-                    while (sqlite3_step(ast) == SQLITE_ROW) {
-                        int is_ans = 0, is_corr = 0;
-                        grade_attempt_question_locked((long)sqlite3_column_int64(ast, 0), stmt_str(ast, 1),
-                                                      (long)sqlite3_column_int64(ast, 2), stmt_str(ast, 3),
-                                                      &is_ans, &is_corr);
-                        total++;
-                        if (is_ans) answered++;
-                        if (is_corr) correct++;
-                    }
-                    sqlite3_finalize(ast);
-                }
+            if (attempt_id > 0) grade_attempt_summary_locked(attempt_id, &total, &answered, &correct, NULL, NULL, 0);
+            double score10 = total > 0 ? round2(correct * 10.0 / total) : 0.0;
+
+            if (strcmp(astatus, "SUBMITTED") == 0 || strcmp(astatus, "AUTO_SUBMITTED") == 0) {
+                submitted_cnt++;
+                sum_score += score10;
+                if (score10 > max_score) max_score = score10;
+                if (score10 >= 5.0) passed_cnt++;
             }
+
             char rpfx[32];
-            msg_idx_pfx(rpfx, sizeof(rpfx), "", cnt++);
+            msg_idx_pfx(rpfx, sizeof(rpfx), "rows.", cnt++);
             msg_add_long(out, rpfx, "userId", (long)sqlite3_column_int64(st, 0));
             msg_add_str(out, rpfx, "username", stmt_str(st, 1));
             msg_add_str(out, rpfx, "displayName", stmt_str(st, 2));
             msg_add_str(out, rpfx, "email", stmt_str(st, 3));
             if (attempt_id > 0) msg_add_long(out, rpfx, "attemptId", attempt_id); else msg_add_null(out, rpfx, "attemptId");
-            msg_add_str(out, rpfx, "status", stmt_str(st, 5));
+            msg_add_str(out, rpfx, "status", astatus);
             msg_add_int(out, rpfx, "totalQuestions", total);
             msg_add_int(out, rpfx, "answeredCount", answered);
             msg_add_int(out, rpfx, "correctCount", correct);
             msg_add_int(out, rpfx, "wrongCount", answered - correct);
-            msg_add_double(out, rpfx, "score10", total > 0 ? round2(correct * 10.0 / total) : 0.0);
+            msg_add_double(out, rpfx, "score10", score10);
             msg_add_double(out, rpfx, "correctPercent", total > 0 ? round2(correct * 100.0 / total) : 0.0);
             if (sub_at) msg_add_str(out, rpfx, "submittedAt", sub_at); else msg_add_null(out, rpfx, "submittedAt");
         }
         sqlite3_finalize(st);
     }
-    msg_add_arr_len(out, "", cnt);
-    pthread_mutex_unlock(&g_db_mutex);
+    msg_add_arr_len(out, "rows.", cnt);
+    msg_add_int(out, "summary.", "submittedCount", submitted_cnt);
+    msg_add_int(out, "summary.", "totalStudents", cnt);
+    msg_add_double(out, "summary.", "averageScore10", submitted_cnt > 0 ? round2(sum_score / submitted_cnt) : 0.0);
+    msg_add_double(out, "summary.", "highestScore10", submitted_cnt > 0 ? round2(max_score) : 0.0);
+    msg_add_int(out, "summary.", "passRate", submitted_cnt > 0 ? (int)((passed_cnt * 100.0 / submitted_cnt) + 0.5) : 0);
     return 1;
 }
