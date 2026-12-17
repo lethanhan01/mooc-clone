@@ -15,10 +15,8 @@ export default function StudentDashboardPage() {
   const subjects = catalog?.subjects ?? []
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="mx-auto max-w-4xl space-y-6">
       <header className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
         <div>
           <Heading level={1} className="text-2xl font-bold text-fg-primary">
             Khóa học của tôi

@@ -18,6 +18,11 @@ const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | '
   WAITING: { label: 'Trong phòng chờ', tone: 'neutral' },
 }
 
+const MONITOR_EVENTS = new Set([
+  'PARTICIPANT_JOINED', 'STUDENT_LEFT', 'ANSWER_PROGRESS', 'STUDENT_SUBMITTED',
+  'TAB_SWITCH', 'ROOM_STARTED', 'EXAM_ENDED', 'FORCE_SUBMIT',
+])
+
 export default function TeacherRoomMonitorPage() {
   const { roomId = '' } = useParams()
   const { data: room, isLoading, refetch } = useRoomDetailQuery(roomId)
@@ -31,59 +36,28 @@ export default function TeacherRoomMonitorPage() {
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; roomCode?: string; displayName?: string; username?: string }
       if (ev.roomCode && ev.roomCode.toUpperCase() !== targetCode) return
-      if (
-        ev.eventType === 'PARTICIPANT_JOINED' ||
-        ev.eventType === 'STUDENT_LEFT' ||
-        ev.eventType === 'ANSWER_PROGRESS' ||
-        ev.eventType === 'STUDENT_SUBMITTED' ||
-        ev.eventType === 'TAB_SWITCH' ||
-        ev.eventType === 'ROOM_STARTED' ||
-        ev.eventType === 'EXAM_ENDED' ||
-        ev.eventType === 'FORCE_SUBMIT'
-      ) {
-        if (ev.eventType === 'TAB_SWITCH') {
-          toast.warning(`Cảnh báo chuyển tab: ${ev.displayName || ev.username || 'Thí sinh'}`)
-        }
-        refetch()
-      }
+      if (!ev.eventType || !MONITOR_EVENTS.has(ev.eventType)) return
+      if (ev.eventType === 'TAB_SWITCH') toast.warning(`Cảnh báo chuyển tab: ${ev.displayName || ev.username || 'Thí sinh'}`)
+      refetch()
     })
   }, [room?.roomCode, roomId, refetch])
 
-  if (isLoading) {
-    return <PageStateCard message="Đang tải dữ liệu giám sát phòng thi..." />
-  }
-
+  if (isLoading) return <PageStateCard message="Đang tải dữ liệu giám sát phòng thi..." />
   if (!room) {
-    return (
-      <PageStateCard
-        message={`Không tìm thấy phòng thi với mã ${roomId}`}
-        backTo="/teacher/rooms"
-        backLabel="Quay lại danh sách"
-      />
-    )
+    return <PageStateCard message={`Không tìm thấy phòng thi với mã ${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
   const participants = room.participantUsernames ?? []
-  const monitorRows =
-    room.monitorRows && room.monitorRows.length > 0
-      ? room.monitorRows
-      : participants.map((username, idx) => ({
-          userId: idx + 1,
-          username,
-          displayName: username,
-          attemptStatus: 'WAITING',
-          answeredCount: 0,
-          totalQuestions: room.easyCount + room.mediumCount + room.hardCount,
-          score10: 0,
-          tabSwitchCount: 0,
-        }))
+  const totalQ = room.easyCount + room.mediumCount + room.hardCount
+  const monitorRows = room.monitorRows?.length
+    ? room.monitorRows
+    : participants.map((username, idx) => ({
+        userId: idx + 1, username, displayName: username, attemptStatus: 'WAITING',
+        answeredCount: 0, totalQuestions: totalQ, score10: 0, tabSwitchCount: 0,
+      }))
   const isEnded = room.status?.toUpperCase() === 'ENDED' || room.status === 'finished'
   const serverNowMs = room.serverNow ? Date.parse(room.serverNow) : Date.now()
-  const remain = isEnded
-    ? 0
-    : room.endsAt != null
-      ? Math.max(0, Math.floor((new Date(room.endsAt).getTime() - serverNowMs) / 1000))
-      : room.durationSeconds
+  const remain = isEnded ? 0 : room.endsAt != null ? Math.max(0, Math.floor((Date.parse(room.endsAt) - serverNowMs) / 1000)) : room.durationSeconds
 
   async function handleCloseRoom() {
     if (!room) return
@@ -96,45 +70,20 @@ export default function TeacherRoomMonitorPage() {
     }
   }
 
-
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
         <div>
-          <Heading level={1} className="text-xl sm:text-2xl font-extrabold">
-            Giám sát phòng thi · {room.roomCode}
-          </Heading>
-          <Text size="sm" tone="muted">
-            {room.name} · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}
-          </Text>
+          <Heading level={1} className="text-xl sm:text-2xl font-extrabold">Giám sát phòng thi · {room.roomCode}</Heading>
+          <Text size="sm" tone="muted">{room.name} · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}</Text>
         </div>
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Header actions] */}
         <div className="flex flex-wrap gap-2 items-center">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            leftIcon={<RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} />}
-            onClick={() => refetch()}
-          >
+          <Button type="button" variant="outline" size="sm" leftIcon={<RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} />} onClick={() => refetch()}>
             Cập nhật
           </Button>
-          <Badge tone={roomStatusTone(room.status)} size="sm">
-            {roomStatusLabel(room.status)}
-          </Badge>
-          <ButtonLink to={`/teacher/rooms/${room.roomCode}/results`} variant="outline" size="sm">
-            Xem kết quả
-          </ButtonLink>
-          <Button
-            type="button"
-            variant="danger"
-            size="sm"
-            leftIcon={<Ban size={14} />}
-            disabled={isEnded}
-            onClick={() => setConfirmClose(true)}
-          >
+          <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status)}</Badge>
+          <ButtonLink to={`/teacher/rooms/${room.roomCode}/results`} variant="outline" size="sm">Xem kết quả</ButtonLink>
+          <Button type="button" variant="danger" size="sm" leftIcon={<Ban size={14} />} disabled={isEnded} onClick={() => setConfirmClose(true)}>
             Đóng phòng
           </Button>
         </div>
@@ -142,14 +91,12 @@ export default function TeacherRoomMonitorPage() {
 
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="KPI giám sát">
         <StatCard label="Thí sinh tham gia" value={String(participants.length)} icon={<Users size={20} />} />
-        <StatCard label="Tổng câu hỏi đề thi" value={String(room.easyCount + room.mediumCount + room.hardCount)} icon={<Activity size={20} />} />
+        <StatCard label="Tổng câu hỏi đề thi" value={String(totalQ)} icon={<Activity size={20} />} />
         <StatCard label="Thời gian còn lại" value={formatDuration(remain)} icon={<Clock size={20} />} />
       </section>
 
       <Card as="section" className="p-4 sm:p-6 bg-surface border-line-subtle shadow-card rounded-2xl overflow-x-auto">
-        <Heading level={2} className="text-lg font-bold mb-3">
-          Danh sách thí sinh trong phòng ({monitorRows.length})
-        </Heading>
+        <Heading level={2} className="text-lg font-bold mb-3">Danh sách thí sinh trong phòng ({monitorRows.length})</Heading>
         <Table>
           <TableHeader>
             <TableRow>
@@ -172,40 +119,24 @@ export default function TeacherRoomMonitorPage() {
                     <p className="font-medium">{row.displayName || row.username}</p>
                     <p className="font-mono text-xs text-fg-muted">{row.username}</p>
                   </TableCell>
-                  <TableCell className="text-center">
-                    <Badge tone={badge.tone} size="sm">
-                      {badge.label}
-                    </Badge>
-                  </TableCell>
+                  <TableCell className="text-center"><Badge tone={badge.tone} size="sm">{badge.label}</Badge></TableCell>
                   <TableCell className="text-right font-mono text-sm">
                     {row.totalQuestions > 0 ? `${row.answeredCount}/${row.totalQuestions}` : '—'}
                   </TableCell>
                   <TableCell className="text-center">
-                    {row.tabSwitchCount > 0 ? (
-                      <Badge tone="danger" size="sm">
-                        {row.tabSwitchCount} lần
-                      </Badge>
-                    ) : (
-                      <span className="text-xs text-fg-muted">0</span>
-                    )}
+                    {row.tabSwitchCount > 0 ? <Badge tone="danger" size="sm">{row.tabSwitchCount} lần</Badge> : <span className="text-xs text-fg-muted">0</span>}
                   </TableCell>
                   <TableCell className="text-right text-xs text-fg-muted">
-                    {isSubmitted ? (
-                      <span className="font-bold text-action-primary">{row.score10.toFixed(1)} điểm</span>
-                    ) : (
-                      'TCP Realtime'
-                    )}
+                    {isSubmitted ? <span className="font-bold text-action-primary">{row.score10.toFixed(1)} điểm</span> : 'TCP Realtime'}
                   </TableCell>
                 </TableRow>
               )
             })}
           </TableBody>
         </Table>
-        {monitorRows.length === 0 ? (
-          <Text size="sm" tone="muted" className="text-center py-6">
-            Chưa có thí sinh tham gia phòng thi này.
-          </Text>
-        ) : null}
+        {monitorRows.length === 0 && (
+          <Text size="sm" tone="muted" className="text-center py-6">Chưa có thí sinh tham gia phòng thi này.</Text>
+        )}
       </Card>
 
       <ConfirmDialog

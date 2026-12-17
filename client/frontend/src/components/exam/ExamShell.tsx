@@ -29,11 +29,9 @@ export function ExamShell({
   className,
 }: Readonly<ExamShellProps>) {
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Exam layout grid] */
     <div className={cn('grid min-h-[70vh] grid-cols-1 gap-4 lg:grid-cols-[1fr_240px]', className)}>
       <main className="space-y-4">
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-subtle bg-surface-card p-4">
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title stack] */}
           <div>
             <Heading level={1} className="text-base font-bold sm:text-lg">
               {title}
@@ -44,7 +42,6 @@ export function ExamShell({
               </Text>
             ) : null}
           </div>
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Header actions] */}
           <div className="flex flex-wrap items-center gap-3">
             <p
               className={cn(

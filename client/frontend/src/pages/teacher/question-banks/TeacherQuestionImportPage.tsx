@@ -105,7 +105,6 @@ export default function TeacherQuestionImportPage() {
   }
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="space-y-4">
       <header>
         <Heading level={1} className="text-lg font-bold">

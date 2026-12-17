@@ -1,10 +1,317 @@
-/* ==========================================================================
-   RoGym Design Tokens Root Shim
-   Điểm import tổng hợp các tầng Design Tokens theo kiến trúc Semantic Design Suite.
-   ========================================================================== */
+@layer base {
+  :root,
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --color-surface-base: #080e0b;
+    --color-surface-sunken: #030907;
+    --color-surface-sunken-alt: #040d08;
+    --color-surface-card: #0f1c16;
+    --color-surface-card-hover: #132218;
+    --color-surface-card-inset: #0b1610;
+    --color-surface-elevated: #1a2520;
+    --color-surface-elevated-accent: #1a1c3d;
+    --color-surface-inverse: #ffffff;
+    --color-surface-glass: #0c1611d1;
+    --color-surface-overlay: #00000099;
 
-@import "./tokens/primitive.css";
-@import "./tokens/semantic.css";
-@import "./tokens/non-color.css";
-@import "./tokens/compat.css";
-@import "./tokens/shadcn.css";
+    --color-fg-primary: #ffffff;
+    --color-fg-secondary: #bbcabf;
+    --color-fg-muted: #8ab89c;
+    --color-fg-subtle: #ffffff73;
+    --color-fg-disabled: #ffffff40;
+    --color-fg-on-inverse: #0a0f0e;
+    --color-fg-on-inverse-muted: #00000080;
+    --color-fg-on-solid: #ffffff;
+
+    --color-line-subtle: #ffffff12;
+    --color-line-divider: #ffffff0a;
+    --color-line-default: #ffffff1a;
+    --color-line-strong: #ffffff73;
+    --color-line-hover: #ffffff;
+    --color-line-accent-subtle: #42e09e1a;
+    --color-line-accent-hover: #42e09e66;
+    --color-line-focus: #42e09e;
+
+    --color-action-primary: #3f3dde;
+    --color-action-primary-hover: #5b61e8;
+    --color-action-primary-fg: #ffffff;
+    --color-action-primary-fg-strong: #ffffff;
+    --color-action-primary-soft: #3036d914;
+    --color-action-primary-soft-border: #3036d938;
+    --color-action-accent: #5b61e8;
+    --color-action-accent-soft: #3036d914;
+    --color-accent: #5b61e8;
+    --color-accent-soft: #3036d914;
+    --color-focus-ring: #5b61e8;
+
+    --color-status-success-solid: #06c384;
+    --color-status-success-on-solid: #00492f;
+    --color-status-success-fg: #b6f4d7;
+    --color-status-success-bg: #06c38421;
+    --color-status-success-border: #06c38445;
+    --color-status-success-surface: #173527;
+
+    --color-status-warning-solid: #f59e0b;
+    --color-status-warning-on-solid: #ffffff;
+    --color-status-warning-fg: #fcd34d;
+    --color-status-warning-bg: #f59e0b14;
+    --color-status-warning-border: #f59e0b38;
+    --color-status-warning-surface: #332412;
+
+    --color-status-danger-solid: #ef4444;
+    --color-status-danger-on-solid: #ffffff;
+    --color-status-danger-fg: #ff6b6b;
+    --color-status-danger-bg: #ef444421;
+    --color-status-danger-border: #ef444445;
+    --color-status-danger-surface: #321616;
+
+    --color-status-info-solid: #3b82f6;
+    --color-status-info-on-solid: #ffffff;
+    --color-status-info-fg: #93c5fd;
+    --color-status-info-bg: #3b82f621;
+    --color-status-info-border: #3b82f645;
+    --color-status-info-surface: #132238;
+
+    --color-status-neutral-solid: #6b7280;
+    --color-status-neutral-on-solid: #ffffff;
+    --color-status-neutral-fg: #9ca3af;
+    --color-status-neutral-bg: #6b728021;
+    --color-status-neutral-border: #6b728045;
+    --color-status-neutral-surface: #1f2937;
+
+    --color-status-accent-solid: #8b5cf6;
+    --color-status-accent-on-solid: #ffffff;
+    --color-status-accent-fg: #c4b5fd;
+    --color-status-accent-bg: #8b5cf621;
+    --color-status-accent-border: #8b5cf645;
+    --color-status-accent-surface: #2e1065;
+
+    --color-chart-1: #06c384;
+    --color-chart-2: #42e09e;
+    --color-chart-3: #3b82f6;
+    --color-chart-4: #f59e0b;
+    --color-chart-5: #8b5cf6;
+    --color-chart-6: #ef4444;
+    --color-chart-grid: #ffffff12;
+    --color-chart-axis: #8ab89c;
+    --color-chart-tooltip-bg: #1a2520;
+
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Anton', sans-serif;
+    --shadow-card: 0 1px 3px #00000012;
+    --shadow-glass: 0 1px 2px #00000010;
+    --radius: 0.5rem;
+    --z-base: 0;
+    --z-sticky: 10;
+    --z-dropdown: 20;
+    --z-modal: 50;
+    --z-toast: 100;
+    --border: var(--color-line-subtle);
+    --ring: var(--color-focus-ring);
+  }
+
+  [data-theme='light'] {
+    color-scheme: light;
+    --color-surface-base: #f7f8fc;
+    --color-surface-sunken: #eef0f6;
+    --color-surface-sunken-alt: #e2e8f0;
+    --color-surface-card: #ffffff;
+    --color-surface-card-hover: #f1f5f9;
+    --color-surface-card-inset: #f7f8fc;
+    --color-surface-elevated: #ffffff;
+    --color-surface-elevated-accent: #eef0fb;
+    --color-surface-inverse: #0f172a;
+    --color-surface-glass: #ffffffcc;
+    --color-surface-overlay: #ffffffeb;
+
+    --color-fg-primary: #0f172a;
+    --color-fg-secondary: #334155;
+    --color-fg-muted: #64748b;
+    --color-fg-subtle: #94a3b8;
+    --color-fg-disabled: #cbd5e1;
+    --color-fg-on-inverse: #ffffff;
+    --color-fg-on-inverse-muted: #e2e8f0;
+    --color-fg-on-solid: #ffffff;
+
+    --color-line-subtle: #e2e8f0;
+    --color-line-divider: #f1f5f9;
+    --color-line-default: #cbd5e1;
+    --color-line-strong: #94a3b8;
+    --color-line-hover: #64748b;
+    --color-line-accent-subtle: #99f6e4;
+    --color-line-accent-hover: #2dd4bf;
+    --color-line-focus: #0d9488;
+
+    --color-action-primary: #3036d9;
+    --color-action-primary-hover: #252ac0;
+    --color-action-primary-fg: #ffffff;
+    --color-action-primary-fg-strong: #ffffff;
+    --color-action-primary-soft: #eef0fb;
+    --color-action-primary-soft-border: #c5c8f5;
+    --color-action-accent: #3036d9;
+    --color-action-accent-soft: #e8eaf6;
+    --color-accent: #3036d9;
+    --color-accent-soft: #e8eaf6;
+    --color-focus-ring: #3036d9;
+
+    --color-status-success-solid: #059669;
+    --color-status-success-on-solid: #ffffff;
+    --color-status-success-fg: #065f46;
+    --color-status-success-bg: #ecfdf5;
+    --color-status-success-border: #a7f3d0;
+    --color-status-success-surface: #ecfdf5;
+
+    --color-status-warning-solid: #d97706;
+    --color-status-warning-on-solid: #ffffff;
+    --color-status-warning-fg: #92400e;
+    --color-status-warning-bg: #fffbeb;
+    --color-status-warning-border: #fde68a;
+    --color-status-warning-surface: #fffbeb;
+
+    --color-status-danger-solid: #dc2626;
+    --color-status-danger-on-solid: #ffffff;
+    --color-status-danger-fg: #991b1b;
+    --color-status-danger-bg: #fef2f2;
+    --color-status-danger-border: #fecaca;
+    --color-status-danger-surface: #fef2f2;
+
+    --color-status-info-solid: #2563eb;
+    --color-status-info-on-solid: #ffffff;
+    --color-status-info-fg: #1e40af;
+    --color-status-info-bg: #eff6ff;
+    --color-status-info-border: #bfdbfe;
+    --color-status-info-surface: #eff6ff;
+
+    --color-status-neutral-solid: #4b5563;
+    --color-status-neutral-on-solid: #ffffff;
+    --color-status-neutral-fg: #374151;
+    --color-status-neutral-bg: #f3f4f6;
+    --color-status-neutral-border: #e5e7eb;
+    --color-status-neutral-surface: #f3f4f6;
+
+    --color-status-accent-solid: #7c3aed;
+    --color-status-accent-on-solid: #ffffff;
+    --color-status-accent-fg: #5b21b6;
+    --color-status-accent-bg: #f5f3ff;
+    --color-status-accent-border: #ddd6fe;
+    --color-status-accent-surface: #f5f3ff;
+
+    --color-chart-1: #059669;
+    --color-chart-2: #0d9488;
+    --color-chart-3: #2563eb;
+    --color-chart-4: #d97706;
+    --color-chart-5: #7c3aed;
+    --color-chart-6: #dc2626;
+    --color-chart-grid: #e2e8f0;
+    --color-chart-axis: #64748b;
+    --color-chart-tooltip-bg: #ffffff;
+  }
+}
+
+@theme inline {
+  --color-surface-base: var(--color-surface-base);
+  --color-surface-sunken: var(--color-surface-sunken);
+  --color-surface-sunken-alt: var(--color-surface-sunken-alt);
+  --color-surface-card: var(--color-surface-card);
+  --color-surface-card-hover: var(--color-surface-card-hover);
+  --color-surface-card-inset: var(--color-surface-card-inset);
+  --color-surface-elevated: var(--color-surface-elevated);
+  --color-surface-elevated-accent: var(--color-surface-elevated-accent);
+  --color-surface-inverse: var(--color-surface-inverse);
+  --color-surface-glass: var(--color-surface-glass);
+  --color-surface-overlay: var(--color-surface-overlay);
+
+  --color-fg-primary: var(--color-fg-primary);
+  --color-fg-secondary: var(--color-fg-secondary);
+  --color-fg-muted: var(--color-fg-muted);
+  --color-fg-subtle: var(--color-fg-subtle);
+  --color-fg-dim: var(--color-fg-subtle);
+  --color-fg-disabled: var(--color-fg-disabled);
+  --color-fg-on-inverse: var(--color-fg-on-inverse);
+  --color-fg-on-inverse-muted: var(--color-fg-on-inverse-muted);
+  --color-fg-on-solid: var(--color-fg-on-solid);
+
+  --color-line-subtle: var(--color-line-subtle);
+  --color-line-divider: var(--color-line-divider);
+  --color-line-default: var(--color-line-default);
+  --color-line-strong: var(--color-line-strong);
+  --color-line-hover: var(--color-line-hover);
+  --color-line-accent-subtle: var(--color-line-accent-subtle);
+  --color-line-accent-hover: var(--color-line-accent-hover);
+  --color-line-focus: var(--color-line-focus);
+
+  --color-action-primary: var(--color-action-primary);
+  --color-action-primary-hover: var(--color-action-primary-hover);
+  --color-action-primary-fg: var(--color-action-primary-fg);
+  --color-action-primary-fg-strong: var(--color-action-primary-fg-strong);
+  --color-action-primary-soft: var(--color-action-primary-soft);
+  --color-action-primary-soft-border: var(--color-action-primary-soft-border);
+  --color-action-accent: var(--color-action-accent);
+  --color-action-accent-soft: var(--color-action-accent-soft);
+  --color-accent: var(--color-accent);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-focus-ring: var(--color-focus-ring);
+  --color-ring: var(--color-focus-ring);
+
+  --color-status-success-solid: var(--color-status-success-solid);
+  --color-status-success-on-solid: var(--color-status-success-on-solid);
+  --color-status-success-fg: var(--color-status-success-fg);
+  --color-status-success-bg: var(--color-status-success-bg);
+  --color-status-success-border: var(--color-status-success-border);
+  --color-status-success-surface: var(--color-status-success-surface);
+
+  --color-status-warning-solid: var(--color-status-warning-solid);
+  --color-status-warning-on-solid: var(--color-status-warning-on-solid);
+  --color-status-warning-fg: var(--color-status-warning-fg);
+  --color-status-warning-bg: var(--color-status-warning-bg);
+  --color-status-warning-border: var(--color-status-warning-border);
+  --color-status-warning-surface: var(--color-status-warning-surface);
+
+  --color-status-danger-solid: var(--color-status-danger-solid);
+  --color-status-danger-on-solid: var(--color-status-danger-on-solid);
+  --color-status-danger-fg: var(--color-status-danger-fg);
+  --color-status-danger-bg: var(--color-status-danger-bg);
+  --color-status-danger-border: var(--color-status-danger-border);
+  --color-status-danger-surface: var(--color-status-danger-surface);
+
+  --color-status-info-solid: var(--color-status-info-solid);
+  --color-status-info-on-solid: var(--color-status-info-on-solid);
+  --color-status-info-fg: var(--color-status-info-fg);
+  --color-status-info-bg: var(--color-status-info-bg);
+  --color-status-info-border: var(--color-status-info-border);
+  --color-status-info-surface: var(--color-status-info-surface);
+
+  --color-status-neutral-solid: var(--color-status-neutral-solid);
+  --color-status-neutral-on-solid: var(--color-status-neutral-on-solid);
+  --color-status-neutral-fg: var(--color-status-neutral-fg);
+  --color-status-neutral-bg: var(--color-status-neutral-bg);
+  --color-status-neutral-border: var(--color-status-neutral-border);
+  --color-status-neutral-surface: var(--color-status-neutral-surface);
+
+  --color-status-accent-solid: var(--color-status-accent-solid);
+  --color-status-accent-on-solid: var(--color-status-accent-on-solid);
+  --color-status-accent-fg: var(--color-status-accent-fg);
+  --color-status-accent-bg: var(--color-status-accent-bg);
+  --color-status-accent-border: var(--color-status-accent-border);
+  --color-status-accent-surface: var(--color-status-accent-surface);
+
+  --color-chart-1: var(--color-chart-1);
+  --color-chart-2: var(--color-chart-2);
+  --color-chart-3: var(--color-chart-3);
+  --color-chart-4: var(--color-chart-4);
+  --color-chart-5: var(--color-chart-5);
+  --color-chart-6: var(--color-chart-6);
+  --color-chart-grid: var(--color-chart-grid);
+  --color-chart-axis: var(--color-chart-axis);
+  --color-chart-tooltip-bg: var(--color-chart-tooltip-bg);
+
+  --font-body: var(--font-body);
+  --font-display: var(--font-display);
+  --z-index-base: var(--z-base);
+  --z-index-sticky: var(--z-sticky);
+  --z-index-dropdown: var(--z-dropdown);
+  --z-index-modal: var(--z-modal);
+  --z-index-toast: var(--z-toast);
+}
+
+@custom-variant dark (&:where(.dark, [data-theme="dark"], .dark *));

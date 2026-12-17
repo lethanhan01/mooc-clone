@@ -105,7 +105,6 @@ export default function RegisterPage() {
           />
         </FormField>
 
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Password fields two-column grid] */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <FormField id="reg-password" label="Mật khẩu:" error={errors.password} required>
             <Input

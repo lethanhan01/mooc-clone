@@ -33,7 +33,6 @@ export interface QuestionEditorFormProps {
   onSubmitPayload: (payload: CreateQuestionRequest) => Promise<unknown>
 }
 
-/** Form thêm/sửa câu hỏi dùng chung cho cả Create và Edit trong Ngân hàng đề. */
 export function QuestionEditorForm({
   mode,
   bank,
@@ -49,12 +48,8 @@ export function QuestionEditorForm({
   const [type, setType] = useState<EditorQuestionType>(initType)
   const [autoPromotedMulti, setAutoPromotedMulti] = useState(false)
   const [content, setContent] = useState(initialQuestion?.content ?? '')
-  const [difficulty, setDifficulty] = useState<EditorDifficulty>(() =>
-    toEditorDifficulty(initialQuestion?.difficulty)
-  )
-  const [topics, setTopics] = useState<string[]>(() =>
-    initialQuestion?.topic ? parseTopicList(initialQuestion.topic) : []
-  )
+  const [difficulty, setDifficulty] = useState<EditorDifficulty>(() => toEditorDifficulty(initialQuestion?.difficulty))
+  const [topics, setTopics] = useState<string[]>(() => (initialQuestion?.topic ? parseTopicList(initialQuestion.topic) : []))
   const [options, setOptions] = useState(() => createOptionDrafts(initialQuestion?.options, initType))
   const [errors, setErrors] = useState<QuestionFormErrors>({})
 
@@ -63,13 +58,7 @@ export function QuestionEditorForm({
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
-    const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({
-      type,
-      content,
-      difficulty,
-      topics,
-      options,
-    })
+    const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({ type, content, difficulty, topics, options })
     setErrors(nextErrors)
     if (!payload) return
 
@@ -80,11 +69,7 @@ export function QuestionEditorForm({
         difficulty: payload.difficulty,
         questionType: payload.type,
         content: payload.content,
-        options: payload.options.map((opt, idx) => ({
-          content: opt.content,
-          position: idx + 1,
-          isCorrect: opt.isCorrect,
-        })),
+        options: payload.options.map((opt, idx) => ({ content: opt.content, position: idx + 1, isCorrect: opt.isCorrect })),
       })
       toast.success(isEdit ? 'Đã cập nhật câu hỏi' : 'Đã thêm câu hỏi vào ngân hàng câu hỏi')
       navigate(`/teacher/question-banks/${bank.id}`)
@@ -104,7 +89,7 @@ export function QuestionEditorForm({
           setType(changed.type)
           setOptions(changed.options)
           setAutoPromotedMulti(changed.autoPromotedMulti)
-          setErrors((prev) => ({ ...prev, options: undefined }))
+          setErrors((p) => ({ ...p, options: undefined }))
         }}
       />
     </FormField>
@@ -116,10 +101,7 @@ export function QuestionEditorForm({
         id="q-content"
         value={content}
         rows={3}
-        onChange={(event) => {
-          setContent(event.target.value)
-          setErrors((prev) => ({ ...prev, content: undefined }))
-        }}
+        onChange={(e) => { setContent(e.target.value); setErrors((p) => ({ ...p, content: undefined })) }}
       />
     </FormField>
   )
@@ -127,19 +109,13 @@ export function QuestionEditorForm({
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center gap-2">
-        <Heading level={1} className="text-lg font-bold">
-          {isEdit ? 'Chi tiết câu hỏi' : 'Thêm câu hỏi'}
-        </Heading>
-        {isEdit ? (
+        <Heading level={1} className="text-lg font-bold">{isEdit ? 'Chi tiết câu hỏi' : 'Thêm câu hỏi'}</Heading>
+        {isEdit && (
           <>
-            <Badge tone="info" size="sm">
-              {type}
-            </Badge>
-            <Badge tone="neutral" size="sm">
-              {difficulty}
-            </Badge>
+            <Badge tone="info" size="sm">{type}</Badge>
+            <Badge tone="neutral" size="sm">{difficulty}</Badge>
           </>
-        ) : null}
+        )}
       </header>
       <Text size="sm" tone="muted">
         {isEdit ? `${bank.name} · sửa nội dung câu hỏi và đáp án rồi lưu.` : `Bộ ${bank.name}`}
@@ -151,12 +127,7 @@ export function QuestionEditorForm({
           {isEdit ? typeField : contentField}
 
           <FormField id="q-diff" label="Độ khó" required>
-            <Select
-              id="q-diff"
-              value={difficulty}
-              options={DIFFICULTY_OPTIONS}
-              onValueChange={(value) => setDifficulty(value as EditorDifficulty)}
-            />
+            <Select id="q-diff" value={difficulty} options={DIFFICULTY_OPTIONS} onValueChange={(v) => setDifficulty(v as EditorDifficulty)} />
           </FormField>
 
           <QuestionTopicFieldset
@@ -164,15 +135,13 @@ export function QuestionEditorForm({
             availableTopics={availableTopics}
             selectedTopics={topics}
             error={errors.topic}
-            onToggleTopic={(topicName, checked) => {
-              setTopics((prev) =>
-                checked ? (prev.includes(topicName) ? prev : [...prev, topicName]) : prev.filter((item) => item !== topicName)
-              )
-              setErrors((prev) => ({ ...prev, topic: undefined }))
+            onToggleTopic={(name, checked) => {
+              setTopics((prev) => (checked ? (prev.includes(name) ? prev : [...prev, name]) : prev.filter((t) => t !== name)))
+              setErrors((p) => ({ ...p, topic: undefined }))
             }}
             onAddTopic={(newTopic) => {
               setTopics((prev) => (prev.includes(newTopic) ? prev : [...prev, newTopic]))
-              setErrors((prev) => ({ ...prev, topic: undefined }))
+              setErrors((p) => ({ ...p, topic: undefined }))
             }}
           />
 
@@ -183,20 +152,14 @@ export function QuestionEditorForm({
             error={errors.options}
             onContentChange={(index, value) => {
               setOptions((prev) => prev.map((item, i) => (i === index ? { ...item, content: value } : item)))
-              setErrors((prev) => ({ ...prev, options: undefined }))
+              setErrors((p) => ({ ...p, options: undefined }))
             }}
             onToggleCorrect={(index, checked) => {
-              const toggled = toggleOptionCorrectState({
-                options,
-                index,
-                checked,
-                currentType: type,
-                autoPromotedMulti,
-              })
-              setOptions(toggled.options)
-              setType(toggled.nextType)
-              setAutoPromotedMulti(toggled.nextAutoPromotedMulti)
-              setErrors((prev) => ({ ...prev, options: undefined }))
+              const t = toggleOptionCorrectState({ options, index, checked, currentType: type, autoPromotedMulti })
+              setOptions(t.options)
+              setType(t.nextType)
+              setAutoPromotedMulti(t.nextAutoPromotedMulti)
+              setErrors((p) => ({ ...p, options: undefined }))
             }}
           />
 

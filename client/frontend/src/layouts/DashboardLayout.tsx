@@ -35,7 +35,6 @@ export default function DashboardLayout() {
 
   if (!isTeacher) {
     return (
-      /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Student taskbar shell column] */
       <div className="rogym-dashboard-layout flex min-h-screen flex-col bg-surface-base text-fg-primary">
         <StudentTaskbar />
         {mainContent}
@@ -44,7 +43,6 @@ export default function DashboardLayout() {
   }
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [App shell flex row] */
     <div className="rogym-dashboard-layout has-sidebar flex min-h-screen bg-surface-base text-fg-primary">
       <Sidebar
         isMobileOpen={isMobileOpen}
@@ -54,7 +52,6 @@ export default function DashboardLayout() {
       />
 
       {isMobileOpen ? (
-        /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Mobile sidebar backdrop] */
         <div
           className="rogym-sidebar-backdrop fixed inset-0 z-30 md:hidden"
           onClick={() => setIsMobileOpen(false)}
@@ -63,7 +60,6 @@ export default function DashboardLayout() {
       ) : null}
 
       {/* Main column — padding syncs with sidebar width so content slides */}
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Main column shell] */}
       <div
         className={cn(
           'flex min-w-0 flex-1 flex-col transition-[padding] duration-200 ease-out',
@@ -71,7 +67,6 @@ export default function DashboardLayout() {
         )}
       >
         {/* Mobile menu strip */}
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Mobile header strip] */}
         <div className="sticky top-0 z-30 flex h-12 items-center border-b border-line-subtle bg-surface-card px-3 md:hidden">
           <Button
             variant="ghost"

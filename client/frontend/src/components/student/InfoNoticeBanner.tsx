@@ -40,7 +40,6 @@ export function InfoNoticeBanner({
           <X size={16} />
         </Button>
       </header>
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Collapsible notice body] */}
       <div className={expanded ? '' : 'max-h-24 overflow-hidden'}>{children}</div>
       <footer className="mt-3 flex justify-end">
         <Button type="button" variant="primary" size="sm" onClick={() => setExpanded((v) => !v)}>

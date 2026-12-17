@@ -1,21 +1,24 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuthStore, getHomePathForRoles, type Role } from '@/stores/authStore'
 import { toast } from '@/lib/toast'
 
-import type { ProtectedRouteProps } from './protected-route.types'
+export interface ProtectedRouteProps {
+  allowedRoles?: Role[]
+  children?: ReactNode
+}
 
 export function ProtectedRoute({ allowedRoles, children }: Readonly<ProtectedRouteProps> = {}) {
-  const user = useAuthStore((state) => state.user)
-  const isAuthenticated = useAuthStore((state) => state.isAuthenticated)
-  const hasHydrated = useAuthStore((state) => state.hasHydrated)
+  const user = useAuthStore((s) => s.user)
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const hasHydrated = useAuthStore((s) => s.hasHydrated)
   const location = useLocation()
   const warnedRef = useRef(false)
 
   const isRoleForbidden =
     hasHydrated &&
     Boolean(user && isAuthenticated) &&
-    Boolean(allowedRoles && allowedRoles.length > 0 && !user?.roles.some((r) => allowedRoles.includes(r as Role)))
+    Boolean(allowedRoles?.length && !user?.roles.some((r) => allowedRoles.includes(r as Role)))
 
   useEffect(() => {
     if (isRoleForbidden && !warnedRef.current) {
@@ -24,19 +27,8 @@ export function ProtectedRoute({ allowedRoles, children }: Readonly<ProtectedRou
     }
   }, [isRoleForbidden])
 
-  if (!hasHydrated) {
-    return null
-  }
-
-  if (!user || !isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: location }} />
-  }
-
-  if (isRoleForbidden) {
-    return <Navigate to={getHomePathForRoles(user.roles)} replace />
-  }
-
+  if (!hasHydrated) return null
+  if (!user || !isAuthenticated) return <Navigate to="/login" replace state={{ from: location }} />
+  if (isRoleForbidden) return <Navigate to={getHomePathForRoles(user.roles)} replace />
   return children ? <>{children}</> : <Outlet />
 }
-
-export type { ProtectedRouteProps } from './protected-route.types'

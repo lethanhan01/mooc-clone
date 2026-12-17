@@ -104,11 +104,9 @@ export default function StudentWaitingRoomPage() {
   }
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Waiting layout] */
     <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[1fr_280px]">
       <section className="space-y-4">
         <header className="flex flex-wrap items-start justify-between gap-3">
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
           <div>
             <Heading level={1} className="text-xl font-bold sm:text-2xl">
               {room.name}

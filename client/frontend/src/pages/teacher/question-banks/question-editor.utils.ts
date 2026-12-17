@@ -26,15 +26,12 @@ export interface QuestionDraftPayload {
 export function toEditorQuestionType(raw?: QuestionType | string | null): EditorQuestionType {
   const upper = (raw ?? 'SINGLE').toUpperCase()
   if (upper === 'MULTI' || upper === 'MULTIPLE_CHOICE') return 'MULTI'
-  if (upper === 'FILL') return 'FILL'
-  return 'SINGLE'
+  return upper === 'FILL' ? 'FILL' : 'SINGLE'
 }
 
 export function toEditorDifficulty(raw?: DifficultyLevel | string | null): EditorDifficulty {
   const upper = (raw ?? 'EASY').toUpperCase()
-  if (upper === 'MEDIUM') return 'MEDIUM'
-  if (upper === 'HARD') return 'HARD'
-  return 'EASY'
+  return upper === 'MEDIUM' || upper === 'HARD' ? upper : 'EASY'
 }
 
 export const QUESTION_TYPE_OPTIONS: { value: EditorQuestionType; label: string }[] = [
@@ -49,80 +46,31 @@ export const DIFFICULTY_OPTIONS: { value: EditorDifficulty; label: string }[] = 
   { value: 'HARD', label: 'Khó' },
 ]
 
-export const DEFAULT_QUESTION_TOPICS = [
-  'Quy trình',
-  'Kiểm thử',
-  'Quản lý dự án',
-  'Agile',
-  'UX',
-  'A11y',
-]
+export const DEFAULT_QUESTION_TOPICS = ['Quy trình', 'Kiểm thử', 'Quản lý dự án', 'Agile', 'UX', 'A11y']
 
-function appendUniqueTopic(value: string, seen: Set<string>, out: string[]) {
-  const trimmed = value.trim()
-  if (trimmed && !seen.has(trimmed)) {
-    seen.add(trimmed)
-    out.push(trimmed)
-  }
-}
+const uniqueTrimmed = (values: string[]) => Array.from(new Set(values.map((v) => v.trim()).filter(Boolean)))
 
-export function parseTopicList(topicValue: string): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const part of topicValue.split(',')) appendUniqueTopic(part, seen, result)
-  return result
-}
+export const parseTopicList = (topicValue: string) => uniqueTrimmed(topicValue.split(','))
+export const formatTopicList = (topics: string[]) => uniqueTrimmed(topics).join(', ')
+export const getAvailableTopics = (questions: QuestionResponse[], selectedTopics: string[]) =>
+  uniqueTrimmed([...DEFAULT_QUESTION_TOPICS, ...questions.flatMap((q) => parseTopicList(q.topic)), ...selectedTopics])
 
-export function formatTopicList(topics: string[]): string {
-  const seen = new Set<string>()
-  const unique: string[] = []
-  for (const topic of topics) appendUniqueTopic(topic, seen, unique)
-  return unique.join(', ')
-}
-
-export function getAvailableTopics(questions: QuestionResponse[], selectedTopics: string[]): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const preset of DEFAULT_QUESTION_TOPICS) appendUniqueTopic(preset, seen, result)
-  for (const question of questions) {
-    for (const part of parseTopicList(question.topic)) appendUniqueTopic(part, seen, result)
-  }
-  for (const selected of selectedTopics) appendUniqueTopic(selected, seen, result)
-  return result
+export function ensureChoiceOptions(options: QuestionOptionDraft[]): QuestionOptionDraft[] {
+  if (options.length >= 4) return options
+  const next = [...options]
+  while (next.length < 4) next.push({ key: `option-row-${next.length}`, content: '', isCorrect: false })
+  return next
 }
 
 export function createOptionDrafts(
   initial?: { content: string; isCorrect?: boolean | null }[],
   type: EditorQuestionType = 'SINGLE'
 ): QuestionOptionDraft[] {
-  const source =
-    initial && initial.length > 0
-      ? initial.map((o) => ({ content: o.content, isCorrect: Boolean(o.isCorrect) }))
-      : [
-          { content: '', isCorrect: true },
-          { content: '', isCorrect: false },
-          { content: '', isCorrect: false },
-          { content: '', isCorrect: false },
-        ]
-  const base = source.map((option, index) => ({
-    key: `option-row-${index}`,
-    content: option.content,
-    isCorrect: option.isCorrect,
-  }))
+  const source = initial?.length
+    ? initial.map((o) => ({ content: o.content, isCorrect: Boolean(o.isCorrect) }))
+    : [{ content: '', isCorrect: true }, { content: '', isCorrect: false }, { content: '', isCorrect: false }, { content: '', isCorrect: false }]
+  const base = source.map((o, i) => ({ key: `option-row-${i}`, ...o }))
   return type === 'FILL' ? base : ensureChoiceOptions(base)
-}
-
-export function ensureChoiceOptions(options: QuestionOptionDraft[]): QuestionOptionDraft[] {
-  if (options.length >= 4) return options
-  const next = [...options]
-  while (next.length < 4) {
-    next.push({
-      key: `option-row-${next.length}`,
-      content: '',
-      isCorrect: false,
-    })
-  }
-  return next
 }
 
 export function toggleOptionCorrectState({
@@ -137,64 +85,22 @@ export function toggleOptionCorrectState({
   checked: boolean
   currentType: EditorQuestionType
   autoPromotedMulti: boolean
-}): {
-  options: QuestionOptionDraft[]
-  nextType: EditorQuestionType
-  nextAutoPromotedMulti: boolean
-} {
-  const nextOptions = options.map((item, itemIndex) =>
-    itemIndex === index ? { ...item, isCorrect: checked } : item
-  )
+}) {
+  const nextOptions = options.map((item, i) => (i === index ? { ...item, isCorrect: checked } : item))
   const correctCount = nextOptions.filter((item) => item.isCorrect).length
-
-  if (currentType === 'SINGLE' && correctCount > 1) {
-    return {
-      options: nextOptions,
-      nextType: 'MULTI',
-      nextAutoPromotedMulti: true,
-    }
-  }
-
-  if (currentType === 'MULTI' && autoPromotedMulti && correctCount <= 1) {
-    return {
-      options: nextOptions,
-      nextType: 'SINGLE',
-      nextAutoPromotedMulti: false,
-    }
-  }
-
-  return {
-    options: nextOptions,
-    nextType: currentType,
-    nextAutoPromotedMulti: currentType === 'MULTI' ? autoPromotedMulti : false,
-  }
+  if (currentType === 'SINGLE' && correctCount > 1) return { options: nextOptions, nextType: 'MULTI' as const, nextAutoPromotedMulti: true }
+  if (currentType === 'MULTI' && autoPromotedMulti && correctCount <= 1) return { options: nextOptions, nextType: 'SINGLE' as const, nextAutoPromotedMulti: false }
+  return { options: nextOptions, nextType: currentType, nextAutoPromotedMulti: currentType === 'MULTI' ? autoPromotedMulti : false }
 }
 
-export function changeQuestionTypeState({
-  nextType,
-  options,
-}: {
-  nextType: EditorQuestionType
-  options: QuestionOptionDraft[]
-}): {
-  type: EditorQuestionType
-  options: QuestionOptionDraft[]
-  autoPromotedMulti: boolean
-} {
-  if (nextType === 'FILL') {
-    return { type: 'FILL', options, autoPromotedMulti: false }
-  }
-
+export function changeQuestionTypeState({ nextType, options }: { nextType: EditorQuestionType; options: QuestionOptionDraft[] }) {
+  if (nextType === 'FILL') return { type: 'FILL' as const, options, autoPromotedMulti: false }
   const normalized = ensureChoiceOptions(options)
   if (nextType === 'SINGLE') {
-    const firstCorrectIndex = normalized.findIndex((item) => item.isCorrect)
-    const narrowed =
-      firstCorrectIndex >= 0
-        ? normalized.map((item, index) => ({ ...item, isCorrect: index === firstCorrectIndex }))
-        : normalized
-    return { type: 'SINGLE', options: narrowed, autoPromotedMulti: false }
+    const first = normalized.findIndex((item) => item.isCorrect)
+    const narrowed = first >= 0 ? normalized.map((item, i) => ({ ...item, isCorrect: i === first })) : normalized
+    return { type: 'SINGLE' as const, options: narrowed, autoPromotedMulti: false }
   }
-
   return { type: nextType, options: normalized, autoPromotedMulti: false }
 }
 
@@ -214,7 +120,6 @@ export function validateAndBuildQuestionPayload({
   const errors: QuestionFormErrors = {}
   const trimmedContent = content.trim()
   const formattedTopic = formatTopicList(topics)
-
   if (!trimmedContent) errors.content = 'Nhập nội dung câu hỏi'
   if (!formattedTopic) errors.topic = 'Chọn ít nhất một chủ đề'
 
@@ -222,41 +127,14 @@ export function validateAndBuildQuestionPayload({
     const fillAnswer = options[0]?.content.trim() ?? ''
     if (!fillAnswer) errors.options = 'Nhập đáp án đúng'
     if (Object.keys(errors).length > 0) return { errors, payload: null }
-    return {
-      errors,
-      payload: {
-        type: 'FILL',
-        content: trimmedContent,
-        difficulty,
-        topic: formattedTopic,
-        options: [{ content: fillAnswer, isCorrect: true }],
-      },
-    }
+    return { errors, payload: { type: 'FILL', content: trimmedContent, difficulty, topic: formattedTopic, options: [{ content: fillAnswer, isCorrect: true }] } }
   }
 
-  const filledOptions = options
-    .map((option) => ({ content: option.content.trim(), isCorrect: option.isCorrect }))
-    .filter((option) => option.content.length > 0)
-
-  if (filledOptions.length === 0) {
-    errors.options = 'Nhập ít nhất một đáp án'
-  } else if (!filledOptions.some((option) => option.isCorrect)) {
-    errors.options = 'Chọn ít nhất một đáp án đúng'
-  }
-
+  const filled = options.map((o) => ({ content: o.content.trim(), isCorrect: o.isCorrect })).filter((o) => o.content.length > 0)
+  if (filled.length === 0) errors.options = 'Nhập ít nhất một đáp án'
+  else if (!filled.some((o) => o.isCorrect)) errors.options = 'Chọn ít nhất một đáp án đúng'
   if (Object.keys(errors).length > 0) return { errors, payload: null }
 
-  const correctCount = filledOptions.filter((option) => option.isCorrect).length
-  const savedType: EditorQuestionType = correctCount > 1 ? 'MULTI' : type
-
-  return {
-    errors,
-    payload: {
-      type: savedType,
-      content: trimmedContent,
-      difficulty,
-      topic: formattedTopic,
-      options: filledOptions,
-    },
-  }
+  const savedType: EditorQuestionType = filled.filter((o) => o.isCorrect).length > 1 ? 'MULTI' : type
+  return { errors, payload: { type: savedType, content: trimmedContent, difficulty, topic: formattedTopic, options: filled } }
 }

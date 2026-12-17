@@ -29,47 +29,26 @@ export default function TeacherStudentsImportPage() {
 
   async function handleAddStudent(event: React.FormEvent) {
     event.preventDefault()
-    const nextUsername = username.trim()
-    const nextFullName = fullName.trim()
-    const nextEmail = email.trim()
-    const nextErrors: StudentFormErrors = {}
+    const u = username.trim()
+    const fn = fullName.trim()
+    const em = email.trim()
+    const next: StudentFormErrors = {}
 
-    if (!nextUsername) nextErrors.username = 'Nhập mã sinh viên hoặc tên đăng nhập'
-    if (!nextFullName) nextErrors.fullName = 'Nhập họ và tên sinh viên'
-    if (!nextEmail) {
-      nextErrors.email = 'Nhập địa chỉ email'
-    } else if (!nextEmail.includes('@')) {
-      nextErrors.email = 'Email chưa đúng định dạng'
-    }
+    if (!u) next.username = 'Nhập mã sinh viên hoặc tên đăng nhập'
+    else if (students.some((s) => s.username.toLowerCase() === u.toLowerCase())) next.username = 'Mã sinh viên / tên đăng nhập đã tồn tại'
+    if (!fn) next.fullName = 'Nhập họ và tên sinh viên'
+    if (!em) next.email = 'Nhập địa chỉ email'
+    else if (!em.includes('@')) next.email = 'Email chưa đúng định dạng'
+    else if (students.some((s) => s.email.toLowerCase() === em.toLowerCase())) next.email = 'Email đã tồn tại trong danh sách'
 
-    if (
-      nextUsername &&
-      students.some((stu) => stu.username.toLowerCase() === nextUsername.toLowerCase())
-    ) {
-      nextErrors.username = 'Mã sinh viên / tên đăng nhập đã tồn tại'
-    }
-    if (
-      nextEmail &&
-      students.some((stu) => stu.email.toLowerCase() === nextEmail.toLowerCase())
-    ) {
-      nextErrors.email = 'Email đã tồn tại trong danh sách'
-    }
-
-    setErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
+    setErrors(next)
+    if (Object.keys(next).length > 0) return
 
     try {
-      const res = await importStudentsMutation.mutateAsync([
-        { username: nextUsername, fullName: nextFullName, email: nextEmail },
-      ])
-      if (res.createdCount === 0) {
-        toast.error('Tài khoản hoặc email đã tồn tại trên máy chủ')
-        return
-      }
-      toast.success(`Đã thêm tài khoản ${nextFullName}`)
-      setUsername('')
-      setFullName('')
-      setEmail('')
+      const res = await importStudentsMutation.mutateAsync([{ username: u, fullName: fn, email: em }])
+      if (res.createdCount === 0) return void toast.error('Tài khoản hoặc email đã tồn tại trên máy chủ')
+      toast.success(`Đã thêm tài khoản ${fn}`)
+      setUsername(''); setFullName(''); setEmail('')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Không thể thêm sinh viên')
     }
@@ -77,45 +56,29 @@ export default function TeacherStudentsImportPage() {
 
   async function handleImport() {
     const rows = parseStudentCsvRows(raw)
-    if (rows.length === 0) {
-      toast.error('CSV không có dòng dữ liệu hợp lệ')
-      return
-    }
+    if (rows.length === 0) return void toast.error('CSV không có dòng dữ liệu hợp lệ')
     try {
       const res = await importStudentsMutation.mutateAsync(rows)
-      toast.success(
-        `Đã import ${res.createdCount} tài khoản mới${res.skippedCount > 0 ? ` (bỏ qua ${res.skippedCount} dòng trùng/lỗi)` : ''}`
-      )
+      toast.success(`Đã import ${res.createdCount} tài khoản mới${res.skippedCount > 0 ? ` (bỏ qua ${res.skippedCount} dòng trùng/lỗi)` : ''}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Không thể import danh sách sinh viên')
     }
   }
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="space-y-4">
       <header>
-        <Heading level={1} className="text-lg font-bold">
-          Đăng ký sinh viên
-        </Heading>
+        <Heading level={1} className="text-lg font-bold">Đăng ký sinh viên</Heading>
         <Text size="sm" tone="muted">
           Thêm từng sinh viên trực tiếp hoặc nhập hàng loạt bằng CSV — Server C11 + OpenSSL sinh mật khẩu tạm và lưu vào SQLite
         </Text>
       </header>
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
-        <Heading level={2} className="mb-3 text-sm font-bold">
-          Thêm sinh viên thủ công
-        </Heading>
+        <Heading level={2} className="mb-3 text-sm font-bold">Thêm sinh viên thủ công</Heading>
         <Form onSubmit={(e) => void handleAddStudent(e)} noValidate className="space-y-3">
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Three-column student fields] */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <FormField
-              id="stu-username"
-              label="Mã sinh viên / Tên đăng nhập"
-              error={errors.username}
-              required
-            >
+            <FormField id="stu-username" label="Mã sinh viên / Tên đăng nhập" error={errors.username} required>
               <Input
                 id="stu-username"
                 placeholder="20236001"
@@ -123,10 +86,7 @@ export default function TeacherStudentsImportPage() {
                 autoCapitalize="none"
                 spellCheck={false}
                 value={username}
-                onChange={(e) => {
-                  setUsername(e.target.value)
-                  setErrors((prev) => ({ ...prev, username: undefined }))
-                }}
+                onChange={(e) => { setUsername(e.target.value); setErrors((p) => ({ ...p, username: undefined })) }}
               />
             </FormField>
             <FormField id="stu-fullname" label="Họ và tên" error={errors.fullName} required>
@@ -134,10 +94,7 @@ export default function TeacherStudentsImportPage() {
                 id="stu-fullname"
                 placeholder="Lê Văn C"
                 value={fullName}
-                onChange={(e) => {
-                  setFullName(e.target.value)
-                  setErrors((prev) => ({ ...prev, fullName: undefined }))
-                }}
+                onChange={(e) => { setFullName(e.target.value); setErrors((p) => ({ ...p, fullName: undefined })) }}
               />
             </FormField>
             <FormField id="stu-email" label="Email" error={errors.email} required>
@@ -149,59 +106,33 @@ export default function TeacherStudentsImportPage() {
                 autoCapitalize="none"
                 spellCheck={false}
                 value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value)
-                  setErrors((prev) => ({ ...prev, email: undefined }))
-                }}
+                onChange={(e) => { setEmail(e.target.value); setErrors((p) => ({ ...p, email: undefined })) }}
               />
             </FormField>
           </div>
-          <SubmitButton variant="primary" size="sm" loading={importStudentsMutation.isPending}>
-            Thêm sinh viên
-          </SubmitButton>
+          <SubmitButton variant="primary" size="sm" loading={importStudentsMutation.isPending}>Thêm sinh viên</SubmitButton>
         </Form>
       </Card>
 
       <Card as="section" className="space-y-3 border border-line-subtle bg-surface-card p-4 shadow-none">
         <FormField id="stu-csv" label="Nhập hàng loạt bằng CSV (username,fullName,email)">
-          <Textarea
-            id="stu-csv"
-            rows={4}
-            className="font-mono text-sm"
-            value={raw}
-            onChange={(e) => setRaw(e.target.value)}
-          />
+          <Textarea id="stu-csv" rows={4} className="font-mono text-sm" value={raw} onChange={(e) => setRaw(e.target.value)} />
         </FormField>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={importStudentsMutation.isPending}
-          onClick={() => void handleImport()}
-        >
+        <Button type="button" variant="outline" size="sm" disabled={importStudentsMutation.isPending} onClick={() => void handleImport()}>
           Import tài khoản
         </Button>
       </Card>
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
-        <Heading level={2} className="mb-3 text-sm font-bold">
-          Tài khoản hiện có ({students.length})
-        </Heading>
+        <Heading level={2} className="mb-3 text-sm font-bold">Tài khoản hiện có ({students.length})</Heading>
         {isLoading ? (
-          <Text size="sm" tone="muted">
-            Đang tải danh sách sinh viên...
-          </Text>
+          <Text size="sm" tone="muted">Đang tải danh sách sinh viên...</Text>
         ) : (
           <ul className="m-0 list-none space-y-2 p-0">
             {students.map((stu) => (
               <li key={stu.id} className="rounded-lg border border-line-subtle px-3 py-2 text-sm">
                 {stu.fullName} · {stu.username} · {stu.email}
-                {stu.tempPassword ? (
-                  <>
-                    {' '}
-                    · mk tạm: <code>{stu.tempPassword}</code>
-                  </>
-                ) : null}
+                {stu.tempPassword && <> · mk tạm: <code>{stu.tempPassword}</code></>}
               </li>
             ))}
           </ul>

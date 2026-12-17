@@ -27,7 +27,6 @@ export function CourseCard({
       as="article"
       className="flex flex-col gap-4 border border-line-subtle bg-surface-card p-4 shadow-none sm:flex-row sm:items-stretch sm:gap-5 sm:p-5"
     >
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Course thumbnail placeholder] */}
       <div
         className="flex h-28 w-full shrink-0 items-center justify-center rounded-lg bg-action-primary-soft text-center sm:h-auto sm:w-44"
         aria-hidden
@@ -37,7 +36,6 @@ export function CourseCard({
         </Text>
       </div>
 
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Course body stack] */}
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <header className="flex items-start justify-between gap-2">
           <Heading level={2} className="text-base font-bold text-fg-primary sm:text-lg">

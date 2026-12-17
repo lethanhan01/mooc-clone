@@ -34,7 +34,6 @@ export function QuestionNavigator({ items, onSelect, className }: Readonly<Quest
       <Text size="xs" tone="muted" className="mb-3 block">
         Xanh đậm: đang xem · Xanh nhạt: đã trả lời · Viền: chưa làm
       </Text>
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Question palette grid] */}
       <div className="grid grid-cols-5 gap-2">
         {items.map((item, index) => (
           <Button

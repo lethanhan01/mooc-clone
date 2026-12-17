@@ -34,10 +34,8 @@ export default function TeacherRoomLogsPage() {
   }
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="space-y-4">
       <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title] */}
         <div>
           <Heading level={1} className="text-lg font-bold">
             Log phòng thi · {room.roomCode}
@@ -46,7 +44,6 @@ export default function TeacherRoomLogsPage() {
             {room.name} · Nhật ký thời gian thực từ bảng audit_logs SQLite
           </Text>
         </div>
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Actions] */}
         <div className="flex flex-wrap gap-2">
           <ButtonLink to={`/teacher/rooms/${room.roomCode}/assign`} variant="outline" size="sm">
             Phân SV

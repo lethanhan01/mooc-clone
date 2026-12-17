@@ -38,7 +38,6 @@ export function QuestionOptionsFieldset({
       {visibleOptions.map((option, index) => {
         const letter = String.fromCodePoint(65 + index)
         return (
-          /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Answer row] */
           <div key={option.key} className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input
               aria-label={isFill ? 'Đáp án đúng' : `Đáp án ${letter}`}

@@ -38,16 +38,14 @@ interface RoomQuestionDraft {
   options: QuestionOptionDraft[]
 }
 
-function emptyDraft(topic = 'Mạng máy tính'): RoomQuestionDraft {
-  return {
-    content: '',
-    topic,
-    difficulty: 'EASY',
-    type: 'SINGLE',
-    autoPromotedMulti: false,
-    options: createOptionDrafts(undefined, 'SINGLE'),
-  }
-}
+const emptyDraft = (topic = 'Mạng máy tính'): RoomQuestionDraft => ({
+  content: '',
+  topic,
+  difficulty: 'EASY',
+  type: 'SINGLE',
+  autoPromotedMulti: false,
+  options: createOptionDrafts(undefined, 'SINGLE'),
+})
 
 function toDraft(q: QuestionResponse): RoomQuestionDraft {
   const type = toEditorQuestionType(q.questionType)
@@ -65,7 +63,6 @@ function toDraft(q: QuestionResponse): RoomQuestionDraft {
 export default function TeacherRoomQuestionsPage() {
   const { roomId = '' } = useParams()
   const navigate = useNavigate()
-
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId)
   const { data: allQuestions = [], isLoading: isQuestionsLoading } = useQuestionsListQuery()
   const createQuestionMutation = useCreateQuestionMutation()
@@ -89,38 +86,19 @@ export default function TeacherRoomQuestionsPage() {
     return found ? toDraft(found) : null
   }, [draft, questions, selectedId])
 
-  if (isRoomLoading || isQuestionsLoading) {
-    return <PageStateCard message="Đang tải dữ liệu phòng thi từ máy chủ..." />
-  }
-
+  if (isRoomLoading || isQuestionsLoading) return <PageStateCard message="Đang tải dữ liệu phòng thi từ máy chủ..." />
   if (!room) {
-    return (
-      <PageStateCard
-        message={`Không tìm thấy phòng thi với mã ${roomId}`}
-        backTo="/teacher/rooms"
-        backLabel="Quay lại danh sách"
-      />
-    )
+    return <PageStateCard message={`Không tìm thấy phòng thi với mã ${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
-  function patchDraft(patch: Partial<RoomQuestionDraft>) {
-    setDraft((prev) => ({ ...(prev ?? selected ?? emptyDraft(room?.topic)), ...patch }))
-  }
+  const patchDraft = (patch: Partial<RoomQuestionDraft>) =>
+    setDraft((prev) => ({ ...(prev ?? selected ?? emptyDraft(room.topic)), ...patch }))
 
   async function handleSave() {
     if (!selected) return
-    if (!selected.content.trim()) {
-      toast.error('Vui lòng nhập nội dung câu hỏi')
-      return
-    }
-    if (!selected.options.some((o) => o.content.trim() !== '')) {
-      toast.error('Vui lòng nhập nội dung cho ít nhất một đáp án')
-      return
-    }
-    if (!selected.options.some((o) => o.isCorrect)) {
-      toast.error('Vui lòng chọn ít nhất một đáp án đúng')
-      return
-    }
+    if (!selected.content.trim()) return void toast.error('Vui lòng nhập nội dung câu hỏi')
+    if (!selected.options.some((o) => o.content.trim())) return void toast.error('Vui lòng nhập nội dung cho ít nhất một đáp án')
+    if (!selected.options.some((o) => o.isCorrect)) return void toast.error('Vui lòng chọn ít nhất một đáp án đúng')
 
     try {
       await createQuestionMutation.mutateAsync({
@@ -129,11 +107,7 @@ export default function TeacherRoomQuestionsPage() {
         difficulty: selected.difficulty,
         questionType: selected.type,
         content: selected.content.trim(),
-        options: selected.options.map((o, i) => ({
-          content: o.content.trim() || `Phương án ${i + 1}`,
-          position: i + 1,
-          isCorrect: o.isCorrect,
-        })),
+        options: selected.options.map((o, i) => ({ content: o.content.trim() || `Phương án ${i + 1}`, position: i + 1, isCorrect: o.isCorrect })),
       })
       toast.success('Đã lưu câu hỏi mới vào ngân hàng câu hỏi')
       setDraft(null)
@@ -157,27 +131,12 @@ export default function TeacherRoomQuestionsPage() {
     <div className="space-y-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <Heading level={1} className="text-xl font-extrabold">
-            Soạn đề & Quản lý câu hỏi · {room.roomCode}
-          </Heading>
-          <Text size="sm" tone="muted">
-            {room.name} · Ngân hàng hiện có {questions.length} câu phù hợp
-          </Text>
+          <Heading level={1} className="text-xl font-extrabold">Soạn đề & Quản lý câu hỏi · {room.roomCode}</Heading>
+          <Text size="sm" tone="muted">{room.name} · Ngân hàng hiện có {questions.length} câu phù hợp</Text>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
-            Quay lại
-          </ButtonLink>
-          <Button
-            type="button"
-            size="sm"
-            variant="primary"
-            leftIcon={<Plus size={14} />}
-            onClick={() => {
-              setDraft(emptyDraft(room.topic))
-              setSelectedId(null)
-            }}
-          >
+          <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>Quay lại</ButtonLink>
+          <Button type="button" size="sm" variant="primary" leftIcon={<Plus size={14} />} onClick={() => { setDraft(emptyDraft(room.topic)); setSelectedId(null) }}>
             Thêm câu mới
           </Button>
           <Button type="button" size="sm" variant="secondary" leftIcon={<Play size={14} />} onClick={handleStartRoom}>
@@ -194,20 +153,12 @@ export default function TeacherRoomQuestionsPage() {
               type="button"
               variant={selected?.id === q.id ? 'primary' : 'outline'}
               className="h-auto w-full justify-start whitespace-normal py-3 text-left"
-              onClick={() => {
-                setSelectedId(q.id)
-                setDraft(null)
-              }}
+              onClick={() => { setSelectedId(q.id); setDraft(null) }}
             >
-              {i + 1}. {q.content.slice(0, 56)}
-              {q.content.length > 56 ? '…' : ''}
+              {i + 1}. {q.content.slice(0, 56)}{q.content.length > 56 ? '…' : ''}
             </Button>
           ))}
-          {questions.length === 0 ? (
-            <Text size="sm" tone="muted">
-              Chưa có câu hỏi trong CSDL — hãy bấm Thêm câu mới.
-            </Text>
-          ) : null}
+          {questions.length === 0 && <Text size="sm" tone="muted">Chưa có câu hỏi trong CSDL — hãy bấm Thêm câu mới.</Text>}
         </aside>
 
         <Card as="section" className="rounded-2xl border-line-subtle bg-surface p-5 shadow-card sm:p-6">
@@ -218,51 +169,31 @@ export default function TeacherRoomQuestionsPage() {
               <FormField id="q-content" label="Nội dung câu hỏi trắc nghiệm" required>
                 <Textarea id="q-content" rows={3} value={selected.content} onChange={(e) => patchDraft({ content: e.target.value })} />
               </FormField>
-
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField id="q-topic" label="Chủ đề kiến thức">
                   <Input id="q-topic" value={selected.topic} onChange={(e) => patchDraft({ topic: e.target.value })} />
                 </FormField>
                 <FormField id="q-diff" label="Độ khó (EASY / MEDIUM / HARD)">
-                  <Select
-                    id="q-diff"
-                    value={selected.difficulty}
-                    options={DIFFICULTY_OPTIONS}
-                    onValueChange={(value) => patchDraft({ difficulty: value as EditorDifficulty })}
-                  />
+                  <Select id="q-diff" value={selected.difficulty} options={DIFFICULTY_OPTIONS} onValueChange={(v) => patchDraft({ difficulty: v as EditorDifficulty })} />
                 </FormField>
               </div>
-
               <QuestionOptionsFieldset
                 idPrefix="room-q"
                 type={selected.type}
                 options={selected.options}
-                onContentChange={(index, value) =>
-                  patchDraft({ options: selected.options.map((o, i) => (i === index ? { ...o, content: value } : o)) })
-                }
+                onContentChange={(index, value) => patchDraft({ options: selected.options.map((o, i) => (i === index ? { ...o, content: value } : o)) })}
                 onToggleCorrect={(index, checked) => {
-                  const toggled = toggleOptionCorrectState({
-                    options: selected.options,
-                    index,
-                    checked,
-                    currentType: selected.type,
-                    autoPromotedMulti: selected.autoPromotedMulti,
-                  })
-                  patchDraft({
-                    options: toggled.options,
-                    type: toggled.nextType,
-                    autoPromotedMulti: toggled.nextAutoPromotedMulti,
-                  })
+                  const t = toggleOptionCorrectState({ options: selected.options, index, checked, currentType: selected.type, autoPromotedMulti: selected.autoPromotedMulti })
+                  patchDraft({ options: t.options, type: t.nextType, autoPromotedMulti: t.nextAutoPromotedMulti })
                 }}
               />
-
               <footer className="flex flex-wrap gap-2 pt-2">
                 <SubmitButton loading={createQuestionMutation.isPending}>Lưu câu hỏi vào CSDL</SubmitButton>
-                {selected.id ? (
+                {selected.id && (
                   <Button type="button" variant="danger" size="md" leftIcon={<Trash2 size={14} />} onClick={() => setDeleteId(selected.id!)}>
                     Xóa câu hỏi
                   </Button>
-                ) : null}
+                )}
               </footer>
             </Form>
           )}
@@ -280,9 +211,7 @@ export default function TeacherRoomQuestionsPage() {
           try {
             await deleteQuestionMutation.mutateAsync(deleteId)
             toast.success('Đã xóa câu hỏi khỏi cơ sở dữ liệu')
-            setDeleteId(null)
-            setDraft(null)
-            setSelectedId(null)
+            setDeleteId(null); setDraft(null); setSelectedId(null)
           } catch {
             toast.error('Không thể xóa câu hỏi')
           }

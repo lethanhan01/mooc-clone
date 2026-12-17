@@ -19,9 +19,7 @@ void auth_random_hex(char *out_hex, size_t num_bytes) {
     if (num_bytes > sizeof(buf)) num_bytes = sizeof(buf);
     if (RAND_bytes(buf, (int)num_bytes) != 1) {
         unsigned long t = (unsigned long)time(NULL);
-        for (size_t i = 0; i < num_bytes; i++) {
-            buf[i] = (unsigned char)((t >> (i % 8)) ^ (i * 31));
-        }
+        for (size_t i = 0; i < num_bytes; i++) buf[i] = (unsigned char)((t >> (i % 8)) ^ (i * 31));
     }
     bytes_to_hex(buf, num_bytes, out_hex);
 }
@@ -58,16 +56,7 @@ void build_user_profile_msg(int id, const char *username, const char *email,
 }
 
 int user_exists_locked(const char *username, const char *email, int exclude_id) {
-    sqlite3_stmt *st = NULL;
-    int found = 0;
-    if (sqlite3_prepare_v2(g_db,
-            "SELECT id FROM users WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) "
-            "AND id != ? LIMIT 1;", -1, &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, username ? username : "", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, email ? email : "", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(st, 3, exclude_id);
-        if (sqlite3_step(st) == SQLITE_ROW) found = 1;
-        sqlite3_finalize(st);
-    }
-    return found;
+    return db_scalar_long(
+        "SELECT id FROM users WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) "
+        "AND id != ? LIMIT 1;", "ssi", username ? username : "", email ? email : "", exclude_id) > 0;
 }

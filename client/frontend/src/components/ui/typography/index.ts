@@ -1,11 +1,4 @@
-/**
- * Category Barrel: typography
- */
-
-export * from './heading-utils'
-export * from './Heading'
-export * from './Icon'
-export * from './LineIcon'
-export * from './SanitizedHTML'
-export * from './text-utils'
-export * from './Text'
+export { Heading } from './Heading'
+export type { HeadingProps, HeadingLevel, HeadingSize } from './Heading'
+export { Text } from './Text'
+export type { TextProps } from './Text'

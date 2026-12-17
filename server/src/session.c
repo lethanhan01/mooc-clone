@@ -50,48 +50,38 @@ void session_remove(const char *token) {
     pthread_mutex_unlock(&g_clients_mutex);
 }
 
+static int read_actor_stmt(sqlite3_stmt *st, int *uid, char *un, size_t usz,
+                           char *dn, size_t dsz, char *rl, size_t rsz) {
+    if (!st) return 0;
+    int ok = 0;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        if (uid) *uid = sqlite3_column_int(st, 0);
+        if (un) snprintf(un, usz, "%s", stmt_str(st, 1));
+        if (dn) snprintf(dn, dsz, "%s", stmt_str(st, 2));
+        if (rl) snprintf(rl, rsz, "%s", stmt_str(st, 3));
+        ok = 1;
+    }
+    sqlite3_finalize(st);
+    return ok;
+}
+
 int resolve_actor_user_locked(ClientSession *cli, const MsgBuf *req,
                               int *out_user_id, char *out_username, size_t uname_sz,
                               char *out_display, size_t disp_sz,
                               char *out_role, size_t role_sz) {
     const char *req_username = req ? msg_str(req, "username", "") : "";
-    sqlite3_stmt *st = NULL;
-    int ok = 0;
-
-    if (req_username[0]) {
-        if (sqlite3_prepare_v2(g_db,
-                "SELECT id, username, display_name, system_role FROM users "
-                "WHERE lower(username)=lower(?) LIMIT 1;", -1, &st, NULL) == SQLITE_OK) {
-            sqlite3_bind_text(st, 1, req_username, -1, SQLITE_TRANSIENT);
-            if (sqlite3_step(st) == SQLITE_ROW) {
-                if (out_user_id) *out_user_id = sqlite3_column_int(st, 0);
-                if (out_username) snprintf(out_username, uname_sz, "%s", stmt_str(st, 1));
-                if (out_display) snprintf(out_display, disp_sz, "%s", stmt_str(st, 2));
-                if (out_role) snprintf(out_role, role_sz, "%s", stmt_str(st, 3));
-                ok = 1;
-            }
-            sqlite3_finalize(st);
-        }
-        if (ok) return 1;
+    if (req_username[0] && read_actor_stmt(
+            db_query("SELECT id, username, display_name, system_role FROM users "
+                     "WHERE lower(username)=lower(?) LIMIT 1;", "s", req_username),
+            out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz)) {
+        return 1;
     }
-
-    if (cli && cli->user_id > 0) {
-        if (sqlite3_prepare_v2(g_db,
-                "SELECT id, username, display_name, system_role FROM users WHERE id=? LIMIT 1;",
-                -1, &st, NULL) == SQLITE_OK) {
-            sqlite3_bind_int(st, 1, cli->user_id);
-            if (sqlite3_step(st) == SQLITE_ROW) {
-                if (out_user_id) *out_user_id = sqlite3_column_int(st, 0);
-                if (out_username) snprintf(out_username, uname_sz, "%s", stmt_str(st, 1));
-                if (out_display) snprintf(out_display, disp_sz, "%s", stmt_str(st, 2));
-                if (out_role) snprintf(out_role, role_sz, "%s", stmt_str(st, 3));
-                ok = 1;
-            }
-            sqlite3_finalize(st);
-        }
-        if (ok) return 1;
+    if (cli && cli->user_id > 0 && read_actor_stmt(
+            db_query("SELECT id, username, display_name, system_role FROM users WHERE id=? LIMIT 1;",
+                     "i", cli->user_id),
+            out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz)) {
+        return 1;
     }
-
     const char *req_token = req ? msg_str(req, "token", "") : "";
     AuthSession sess;
     if (req_token[0] && session_lookup(req_token, &sess)) {
@@ -101,27 +91,15 @@ int resolve_actor_user_locked(ClientSession *cli, const MsgBuf *req,
         if (out_role) snprintf(out_role, role_sz, "%s", sess.role);
         return 1;
     }
-
-    if (sqlite3_prepare_v2(g_db,
-            "SELECT id, username, display_name, system_role FROM users ORDER BY id ASC LIMIT 1;",
-            -1, &st, NULL) == SQLITE_OK) {
-        if (sqlite3_step(st) == SQLITE_ROW) {
-            if (out_user_id) *out_user_id = sqlite3_column_int(st, 0);
-            if (out_username) snprintf(out_username, uname_sz, "%s", stmt_str(st, 1));
-            if (out_display) snprintf(out_display, disp_sz, "%s", stmt_str(st, 2));
-            if (out_role) snprintf(out_role, role_sz, "%s", stmt_str(st, 3));
-            ok = 1;
-        }
-        sqlite3_finalize(st);
-    }
-    return ok;
+    return read_actor_stmt(
+        db_query("SELECT id, username, display_name, system_role FROM users ORDER BY id ASC LIMIT 1;", NULL),
+        out_user_id, out_username, uname_sz, out_display, disp_sz, out_role, role_sz);
 }
 
 void push_broadcast_all(const MsgBuf *event_payload) {
     char *msg = msg_serialize(event_payload, OP_SERVER_BROADCAST, 0);
     if (!msg) return;
     size_t len = strlen(msg);
-
     pthread_mutex_lock(&g_clients_mutex);
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (g_clients[i].active && g_clients[i].fd >= 0) {
@@ -133,11 +111,8 @@ void push_broadcast_all(const MsgBuf *event_payload) {
 }
 
 int handle_server_stats(ClientSession *cli, const MsgBuf *req, MsgBuf *out) {
-    (void)cli;
-    (void)req;
-    int online_sockets = 0;
-    int active_sessions = 0;
-
+    (void)cli; (void)req;
+    int online_sockets = 0, active_sessions = 0;
     pthread_mutex_lock(&g_clients_mutex);
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (g_clients[i].active && g_clients[i].fd >= 0) online_sockets++;
@@ -147,13 +122,8 @@ int handle_server_stats(ClientSession *cli, const MsgBuf *req, MsgBuf *out) {
     }
     pthread_mutex_unlock(&g_clients_mutex);
 
-    long total_logs = 0;
     pthread_mutex_lock(&g_db_mutex);
-    sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(g_db, "SELECT COUNT(*) FROM audit_logs;", -1, &st, NULL) == SQLITE_OK) {
-        if (sqlite3_step(st) == SQLITE_ROW) total_logs = (long)sqlite3_column_int64(st, 0);
-        sqlite3_finalize(st);
-    }
+    long total_logs = db_scalar_long("SELECT COUNT(*) FROM audit_logs;", NULL);
     pthread_mutex_unlock(&g_db_mutex);
 
     msg_add_str(out, "", "status", "OK");

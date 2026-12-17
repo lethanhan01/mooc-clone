@@ -1,237 +1,83 @@
-import {
-  type ButtonHTMLAttributes, type AnchorHTMLAttributes, type HTMLAttributes,
-  type ReactNode, forwardRef, Children, isValidElement,
-} from 'react'
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link, type LinkProps } from 'react-router-dom'
+import { Loader2 } from 'lucide-react'
 import { cn } from '@/utils'
-import {
-  type BaseButtonProps, type ButtonSize, getSpinnerClass,
-  useButtonRuntimeProps, ButtonContext, useButtonContext,
-} from './button-utils'
+import type { Tone, Size } from '@/lib/variants'
 
-export type {
-  ButtonVariant, ButtonSize, ModernButtonVariant, ModernButtonSize,
-  BaseButtonProps, ButtonVariantsProps, ButtonWidth, ButtonContextValue,
-} from './button-utils'
+export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'outline-white' | 'ghost' | 'danger' | 'link' | 'plain'
+export type ButtonSize = Size | 'icon'
 
-export interface ButtonIconProps extends HTMLAttributes<HTMLSpanElement> {
-  position?: 'left' | 'right'
-  children?: ReactNode
-}
-
-export function ButtonIcon({ position = 'left', className, children, ...props }: Readonly<ButtonIconProps>) {
-  const context = useButtonContext()
-  if (context?.loading && position === 'left') return null
-  return (
-    <span className={cn('inline-flex shrink-0 items-center justify-center', className)} aria-hidden="true" {...props}>
-      {children}
-    </span>
-  )
-}
-ButtonIcon.displayName = 'Button.Icon'
-
-export interface ButtonSpinnerProps extends HTMLAttributes<HTMLSpanElement> {
+export interface BaseButtonProps {
+  variant?: ButtonVariant
+  tone?: Tone
   size?: ButtonSize
+  leftIcon?: ReactNode
+  rightIcon?: ReactNode
+  loading?: boolean
+  loadingText?: string
+  fullWidth?: boolean
 }
 
-export function ButtonSpinner({ size, className, ...props }: Readonly<ButtonSpinnerProps>) {
-  const context = useButtonContext()
-  const effectiveSize = size ?? context?.size ?? 'md'
-  return (
-    <span
-      className={cn('inline-block animate-spin rounded-full border-current border-t-transparent shrink-0', getSpinnerClass(effectiveSize), className)}
-      aria-hidden="true"
-      {...props}
-    />
-  )
-}
-ButtonSpinner.displayName = 'Button.Spinner'
-
-export interface ButtonTextProps extends HTMLAttributes<HTMLSpanElement> {
-  truncate?: boolean
-  responsiveHideOnMobile?: boolean
-  children?: ReactNode
+const VARIANT_CLS: Record<ButtonVariant, string> = {
+  primary: 'bg-action-primary text-action-primary-fg hover:bg-action-primary-hover border border-transparent shadow-xs rogym-sweep',
+  secondary: 'bg-surface-elevated text-fg-primary hover:bg-surface-card-hover border border-line-subtle shadow-xs rogym-sweep',
+  outline: 'bg-transparent text-fg-primary border border-line-subtle hover:bg-surface-card-hover hover:border-line-strong rogym-sweep',
+  'outline-white': 'bg-transparent text-fg-primary border border-line-subtle hover:bg-surface-card-hover hover:border-line-strong rogym-sweep',
+  ghost: 'bg-transparent text-fg-secondary hover:bg-surface-card-hover hover:text-fg-primary border-0',
+  danger: 'bg-status-danger-solid text-status-danger-on-solid hover:opacity-90 border border-transparent shadow-xs rogym-sweep',
+  link: 'bg-transparent text-action-primary underline-offset-4 hover:underline border-0 p-0 h-auto',
+  plain: 'bg-transparent p-0 border-0',
 }
 
-export function ButtonText({ truncate, responsiveHideOnMobile, className, children, ...props }: Readonly<ButtonTextProps>) {
-  return (
-    <span
-      className={cn('inline-flex items-center justify-center gap-1.5 min-w-0 max-w-full text-center', truncate && 'truncate', responsiveHideOnMobile && 'hidden sm:inline-flex', className)}
-      {...props}
-    >
-      {children}
-    </span>
-  )
-}
-ButtonText.displayName = 'Button.Text'
-
-export interface ButtonContentProps extends BaseButtonProps {
-  children?: ReactNode
+const SIZE_CLS: Record<ButtonSize, string> = {
+  xs: 'h-7 px-2.5 text-xs gap-1.5 rounded-lg',
+  sm: 'h-8 px-3 text-xs gap-2 rounded-lg',
+  md: 'h-10 px-4 text-sm gap-2 rounded-xl',
+  lg: 'h-12 px-5 text-base gap-2.5 rounded-xl',
+  xl: 'h-14 px-6 text-lg gap-3 rounded-2xl',
+  icon: 'h-10 w-10 p-0 rounded-xl',
 }
 
-export function ButtonContent({
-  size = 'md',
-  leftIcon,
-  rightIcon,
-  loading,
-  loadingText,
-  responsiveIconOnly,
-  truncate,
-  children,
-}: Readonly<ButtonContentProps>) {
-  const effectiveContent = loading && loadingText ? loadingText : children
-  if (loading) {
-    return (
-      <>
-        <ButtonSpinner size={size} />
-        {effectiveContent !== undefined && effectiveContent !== null && (
-          <ButtonText truncate={truncate} responsiveHideOnMobile={responsiveIconOnly && Boolean(leftIcon)}>
-            {effectiveContent}
-          </ButtonText>
-        )}
-      </>
-    )
-  }
-  return (
-    <>
-      {leftIcon && <ButtonIcon position="left">{leftIcon}</ButtonIcon>}
-      {effectiveContent !== undefined && effectiveContent !== null && (
-        <ButtonText truncate={truncate} responsiveHideOnMobile={responsiveIconOnly && Boolean(leftIcon)}>
-          {effectiveContent}
-        </ButtonText>
-      )}
-      {rightIcon && <ButtonIcon position="right" className={responsiveIconOnly ? 'hidden sm:inline-flex' : undefined}>{rightIcon}</ButtonIcon>}
-    </>
-  )
+const TONE_CLS: Partial<Record<Tone, string>> = {
+  accent: 'text-action-accent border-line-accent-subtle hover:bg-action-accent-soft',
+  danger: 'text-status-danger-fg border-status-danger-border hover:bg-status-danger-surface',
+  success: 'text-status-success-fg border-status-success-border hover:bg-status-success-surface',
+  warning: 'text-status-warning-fg border-status-warning-border hover:bg-status-warning-surface',
 }
 
-function ButtonInner({
-  size = 'md',
-  leftIcon,
-  rightIcon,
-  loading,
-  loadingText,
-  responsiveIconOnly,
-  truncate,
-  children,
-}: Readonly<ButtonContentProps>) {
-  if (leftIcon || rightIcon || loadingText || responsiveIconOnly || truncate) {
-    return (
-      <ButtonContent size={size} leftIcon={leftIcon} rightIcon={rightIcon} loading={loading} loadingText={loadingText} responsiveIconOnly={responsiveIconOnly} truncate={truncate}>
-        {children}
-      </ButtonContent>
-    )
-  }
-  const hasSpinner = Children.toArray(children).some(
-    (c) => isValidElement(c) && (c.type === ButtonSpinner || (c.type as { displayName?: string })?.displayName === 'Button.Spinner')
-  )
-  return (
-    <>
-      {loading && !hasSpinner && <ButtonSpinner size={size} />}
-      {children}
-    </>
+function btnClass({ variant = 'primary', tone, size = 'md', fullWidth }: BaseButtonProps, className?: string) {
+  return cn(
+    'relative inline-flex items-center justify-center font-medium select-none shrink-0 transition-all duration-150 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50',
+    VARIANT_CLS[variant],
+    SIZE_CLS[size],
+    tone && (variant === 'outline' || variant === 'ghost' || variant === 'link') && TONE_CLS[tone],
+    fullWidth && 'w-full',
+    className
   )
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, BaseButtonProps {}
 
-const ButtonRoot = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ leftIcon, rightIcon, loading = false, loadingText, responsiveIconOnly, truncate, children, disabled = false, type = 'button', 'data-no-sweep': dataNoSweepProp, className, ...props }, ref) => {
-    const runtime = useButtonRuntimeProps({ loading, disabled, truncate, className, ...props })
-    const dataNoSweep = runtime.isPlainOrLink ? '' : dataNoSweepProp
-
-    return (
-      <ButtonContext.Provider value={runtime.contextValue}>
-        <button
-          ref={ref}
-          type={type}
-          disabled={runtime.isActuallyDisabled}
-          aria-busy={loading ? 'true' : undefined}
-          aria-disabled={runtime.isActuallyDisabled ? 'true' : undefined}
-          data-no-sweep={dataNoSweep}
-          className={runtime.buttonClasses}
-          {...runtime.domProps}
-        >
-          <ButtonInner size={props.size} leftIcon={leftIcon} rightIcon={rightIcon} loading={loading} loadingText={loadingText} responsiveIconOnly={responsiveIconOnly} truncate={truncate}>
-            {children}
-          </ButtonInner>
-        </button>
-      </ButtonContext.Provider>
-    )
-  }
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ variant = 'primary', tone, size = 'md', leftIcon, rightIcon, loading, loadingText, fullWidth, disabled, className, children, type = 'button', ...props }, ref) => (
+    <button ref={ref} type={type} disabled={disabled || loading} className={btnClass({ variant, tone, size, fullWidth }, className)} {...props}>
+      {loading ? <Loader2 size={16} className="animate-spin shrink-0" /> : leftIcon}
+      {loading && loadingText ? loadingText : children}
+      {!loading && rightIcon}
+    </button>
+  )
 )
-ButtonRoot.displayName = 'Button'
+Button.displayName = 'Button'
 
-export interface ButtonLinkProps extends LinkProps, BaseButtonProps {
-  disabled?: boolean
-}
+export interface ButtonLinkProps extends Omit<LinkProps, 'color'>, BaseButtonProps {}
 
 export const ButtonLink = forwardRef<HTMLAnchorElement, ButtonLinkProps>(
-  ({ leftIcon, rightIcon, loading = false, loadingText, responsiveIconOnly, truncate, children, disabled = false, to, tabIndex, onClick, className, ...props }, ref) => {
-    const runtime = useButtonRuntimeProps({ loading, disabled, truncate, className, ...props })
-
-    return (
-      <ButtonContext.Provider value={runtime.contextValue}>
-        <Link
-          ref={ref}
-          to={runtime.isActuallyDisabled ? '#' : to}
-          tabIndex={runtime.isActuallyDisabled ? -1 : tabIndex}
-          aria-busy={loading ? 'true' : undefined}
-          aria-disabled={runtime.isActuallyDisabled ? 'true' : undefined}
-          onClick={(e) => {
-            if (runtime.isActuallyDisabled) { e.preventDefault(); e.stopPropagation(); return }
-            onClick?.(e)
-          }}
-          className={cn(runtime.buttonClasses, runtime.isActuallyDisabled && 'pointer-events-none opacity-50 cursor-not-allowed')}
-          {...runtime.domProps}
-        >
-          <ButtonInner size={props.size} leftIcon={leftIcon} rightIcon={rightIcon} loading={loading} loadingText={loadingText} responsiveIconOnly={responsiveIconOnly} truncate={truncate}>
-            {children}
-          </ButtonInner>
-        </Link>
-      </ButtonContext.Provider>
-    )
-  }
+  ({ variant = 'primary', tone, size = 'md', leftIcon, rightIcon, fullWidth, className, children, ...props }, ref) => (
+    <Link ref={ref} className={btnClass({ variant, tone, size, fullWidth }, className)} {...props}>
+      {leftIcon}
+      {children}
+      {rightIcon}
+    </Link>
+  )
 )
 ButtonLink.displayName = 'ButtonLink'
-
-export interface ButtonAnchorProps extends AnchorHTMLAttributes<HTMLAnchorElement>, BaseButtonProps {
-  disabled?: boolean
-}
-
-export const ButtonAnchor = forwardRef<HTMLAnchorElement, ButtonAnchorProps>(
-  ({ leftIcon, rightIcon, loading = false, loadingText, responsiveIconOnly, truncate, children, disabled = false, href, tabIndex, onClick, className, ...props }, ref) => {
-    const runtime = useButtonRuntimeProps({ loading, disabled, truncate, className, ...props })
-
-    return (
-      <ButtonContext.Provider value={runtime.contextValue}>
-        <a
-          ref={ref}
-          href={runtime.isActuallyDisabled ? '#' : href}
-          tabIndex={runtime.isActuallyDisabled ? -1 : tabIndex}
-          aria-busy={loading ? 'true' : undefined}
-          aria-disabled={runtime.isActuallyDisabled ? 'true' : undefined}
-          onClick={(e) => {
-            if (runtime.isActuallyDisabled) { e.preventDefault(); e.stopPropagation(); return }
-            onClick?.(e)
-          }}
-          className={cn(runtime.buttonClasses, runtime.isActuallyDisabled && 'pointer-events-none opacity-50 cursor-not-allowed')}
-          {...runtime.domProps}
-        >
-          <ButtonInner size={props.size} leftIcon={leftIcon} rightIcon={rightIcon} loading={loading} loadingText={loadingText} responsiveIconOnly={responsiveIconOnly} truncate={truncate}>
-            {children}
-          </ButtonInner>
-        </a>
-      </ButtonContext.Provider>
-    )
-  }
-)
-ButtonAnchor.displayName = 'ButtonAnchor'
-
-export const Button = Object.assign(ButtonRoot, {
-  Icon: ButtonIcon,
-  Spinner: ButtonSpinner,
-  Text: ButtonText,
-  Link: ButtonLink,
-  Anchor: ButtonAnchor,
-})

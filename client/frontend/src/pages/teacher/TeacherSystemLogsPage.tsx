@@ -31,10 +31,8 @@ export default function TeacherSystemLogsPage() {
   })
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="space-y-6">
       <header className="space-y-3">
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Header bar] */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <Heading level={1} className="text-2xl font-extrabold">

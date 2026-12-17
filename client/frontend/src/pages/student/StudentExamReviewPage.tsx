@@ -34,7 +34,6 @@ export default function StudentExamReviewPage() {
   const questions = result.questions ?? []
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page stack] */
     <div className="mx-auto max-w-3xl space-y-6">
       <header className="space-y-1">
         <Heading level={1} className="text-2xl font-extrabold">

@@ -1,30 +1,13 @@
-import { type ReactNode } from 'react'
+import { forwardRef } from 'react'
 import { Button, type ButtonProps } from './Button'
 
-export interface SubmitButtonProps extends Omit<ButtonProps, 'type'> {
-  children?: ReactNode
-}
+export interface SubmitButtonProps extends Omit<ButtonProps, 'type'> {}
 
-export function SubmitButton({
-  children = 'Lưu thay đổi',
-  loading = false,
-  disabled = false,
-  variant = 'primary',
-  size = 'md',
-  form,
-  ...props
-}: Readonly<SubmitButtonProps>) {
-  return (
-    <Button
-      type="submit"
-      variant={variant}
-      size={size}
-      loading={loading}
-      disabled={disabled}
-      form={form}
-      {...props}
-    >
+export const SubmitButton = forwardRef<HTMLButtonElement, SubmitButtonProps>(
+  ({ loading = false, loadingText, disabled, children, ...props }, ref) => (
+    <Button ref={ref} type="submit" loading={loading} loadingText={loadingText} disabled={disabled || loading} {...props}>
       {children}
     </Button>
   )
-}
+)
+SubmitButton.displayName = 'SubmitButton'

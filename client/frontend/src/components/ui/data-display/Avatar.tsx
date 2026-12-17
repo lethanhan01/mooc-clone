@@ -1,206 +1,45 @@
-import {
-  Children,
-  cloneElement,
-  forwardRef,
-  isValidElement,
-  useMemo,
-  useState,
-  type HTMLAttributes,
-  type ReactNode,
-} from 'react'
-import { User } from 'lucide-react'
+import { forwardRef, useState, type HTMLAttributes } from 'react'
 import { cn } from '@/utils'
-import {
-  avatarVariants,
-  getInitials,
-  resolveAvatarToneClasses,
-  SIZE_CLASSES,
-  STATUS_COLORS,
-  type AvatarShape,
-  type AvatarSize,
-  type AvatarStatus,
-  type AvatarTone,
-} from './avatar-utils'
+import type { Tone, Size } from '@/lib/variants'
 
-export type { AvatarShape, AvatarSize, AvatarStatus, AvatarTone }
+const SIZE_CLS: Record<Size, string> = {
+  xs: 'h-6 w-6 text-[10px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm', lg: 'h-12 w-12 text-base', xl: 'h-16 w-16 text-lg',
+}
+const TONE_CLS: Record<Tone, string> = {
+  accent: 'bg-action-primary-soft text-action-primary border-action-primary-soft-border',
+  success: 'bg-status-success-bg text-status-success-fg border-status-success-border',
+  warning: 'bg-status-warning-bg text-status-warning-fg border-status-warning-border',
+  danger: 'bg-status-danger-bg text-status-danger-fg border-status-danger-border',
+  info: 'bg-status-info-bg text-status-info-fg border-status-info-border',
+  neutral: 'bg-surface-elevated text-fg-secondary border-line-subtle',
+}
 
-export interface AvatarProps extends HTMLAttributes<HTMLDivElement> {
+export interface AvatarProps extends HTMLAttributes<HTMLSpanElement> {
   src?: string | null
   alt?: string
   name?: string
-  fallback?: ReactNode
-  size?: AvatarSize
-  shape?: AvatarShape
-  status?: AvatarStatus
-  tone?: AvatarTone
-  border?: boolean
-  className?: string
-  imageClassName?: string
+  fallback?: string
+  size?: Size
+  tone?: Tone
 }
 
-interface RenderAvatarContentOptions {
-  hasImage: boolean
-  src?: string | null
-  alt?: string
-  name?: string
-  roundedClass: string
-  imageClassName?: string
-  setImageError: (err: boolean) => void
-  fallback?: ReactNode
-  initials: string
-  sizeCfg: (typeof SIZE_CLASSES)[AvatarSize]
-}
-
-function renderAvatarContent({
-  hasImage,
-  src,
-  alt,
-  name,
-  roundedClass,
-  imageClassName,
-  setImageError,
-  fallback,
-  initials,
-  sizeCfg,
-}: Readonly<RenderAvatarContentOptions>): ReactNode {
-  if (hasImage && src) {
+export const Avatar = forwardRef<HTMLSpanElement, AvatarProps>(
+  ({ src, alt, name, fallback, size = 'md', tone = 'accent', className, ...props }, ref) => {
+    const [imgErr, setImgErr] = useState(false)
+    const initials = fallback ?? (name ? name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() : '?')
     return (
-      <img
-        src={src}
-        alt={alt || name || 'Avatar'}
-        onError={() => setImageError(true)}
-        className={cn('h-full w-full object-cover', roundedClass, imageClassName)}
-      />
-    )
-  }
-
-  if (fallback && typeof fallback !== 'string') {
-    return fallback
-  }
-
-  if (initials) {
-    return <span className={cn('tracking-wider', sizeCfg.text)}>{initials}</span>
-  }
-
-  return <User size={sizeCfg.iconSize} className="opacity-70" />
-}
-
-export const Avatar = forwardRef<HTMLDivElement, AvatarProps>(
-  (
-    {
-      src,
-      alt,
-      name,
-      fallback,
-      size = 'md',
-      shape = 'circle',
-      status,
-      tone = 'auto',
-      border = true,
-      className,
-      imageClassName,
-      ...props
-    },
-    ref
-  ) => {
-    const [imageError, setImageError] = useState(false)
-    const hasImage = Boolean(src && !imageError)
-
-    const initials = useMemo(() => {
-      if (fallback && typeof fallback === 'string') return fallback
-      return getInitials(name)
-    }, [fallback, name])
-
-    const toneClass = useMemo(() => {
-      return resolveAvatarToneClasses(tone, name, alt)
-    }, [tone, name, alt])
-
-    const sizeCfg = SIZE_CLASSES[size]
-    const roundedClass = shape === 'circle' ? 'rounded-full' : 'rounded-2xl'
-
-    return (
-      <div
+      <span
         ref={ref}
-        className={cn(
-          avatarVariants({ size, shape, border }),
-          toneClass,
-          className
-        )}
+        className={cn('relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border font-semibold select-none', SIZE_CLS[size], TONE_CLS[tone], className)}
         {...props}
       >
-        {renderAvatarContent({
-          hasImage,
-          src,
-          alt,
-          name,
-          roundedClass,
-          imageClassName,
-          setImageError,
-          fallback,
-          initials,
-          sizeCfg,
-        })}
-
-        {status && (
-          <span
-            className={cn(
-              'absolute bottom-0 right-0 rounded-full ring-3 ring-surface-base',
-              sizeCfg.statusSize,
-              STATUS_COLORS[status]
-            )}
-            aria-label={`Status: ${status}`}
-          />
+        {src && !imgErr ? (
+          <img src={src} alt={alt ?? name ?? 'Avatar'} onError={() => setImgErr(true)} className="h-full w-full object-cover" />
+        ) : (
+          <span>{initials}</span>
         )}
-      </div>
+      </span>
     )
   }
 )
 Avatar.displayName = 'Avatar'
-
-export interface AvatarGroupProps extends HTMLAttributes<HTMLDivElement> {
-  max?: number
-  size?: AvatarSize
-  className?: string
-  children?: ReactNode
-}
-
-export const AvatarGroup = forwardRef<HTMLDivElement, AvatarGroupProps>(
-  ({ max = 4, size = 'md', className, children, ...props }, ref) => {
-    const validChildren = Children.toArray(children).filter(isValidElement)
-    const visibleAvatars = validChildren.slice(0, max)
-    const remainingCount = validChildren.length - max
-
-    const sizeCfg = SIZE_CLASSES[size]
-
-    return (
-      <div
-        ref={ref}
-        className={cn('inline-flex items-center -space-x-2.5', className)}
-        {...props}
-      >
-        {visibleAvatars.map((child, index) => {
-          const childProps = (child as React.ReactElement<AvatarProps>).props
-          const childKey = child.key ?? childProps?.name ?? childProps?.src ?? childProps?.alt ?? `avatar-${index}`
-          return cloneElement(child as React.ReactElement<AvatarProps>, {
-            key: childKey,
-            size,
-            className: cn('ring-2 ring-surface-base', childProps?.className),
-          })
-        })}
-
-        {remainingCount > 0 && (
-          <div
-            className={cn(
-              'relative inline-flex shrink-0 items-center justify-center rounded-full bg-surface-elevated border border-line-subtle text-fg-primary font-bold ring-2 ring-surface-base',
-              sizeCfg.container,
-              sizeCfg.text
-            )}
-          >
-            +{remainingCount}
-          </div>
-        )}
-      </div>
-    )
-  }
-)
-AvatarGroup.displayName = 'AvatarGroup'

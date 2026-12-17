@@ -52,7 +52,6 @@ export function TopbarAvatarDropdown() {
             tone="accent"
             className={cn(open && 'ring-2 ring-line-focus')}
           />
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Topbar name + role stack] */}
           <span className="hidden md:flex flex-col items-start pr-1">
             <span className="text-xs font-semibold text-fg-primary leading-tight max-w-36 truncate">
               {user?.fullName ?? 'Người dùng'}
@@ -67,7 +66,6 @@ export function TopbarAvatarDropdown() {
         sideOffset={8}
         className="z-50 w-72 rounded-xl border border-line-subtle bg-surface-card p-0 text-fg-primary shadow-card backdrop-blur-none"
       >
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Dropdown identity header] */}
         <div className="px-3.5 py-3 border-b border-line-subtle">
           <p className="text-sm font-semibold truncate text-fg-primary">
             {user?.fullName || 'Sinh viên HUST'}
@@ -79,7 +77,6 @@ export function TopbarAvatarDropdown() {
           </p>
         </div>
 
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Menu actions group] */}
         <div className="p-1.5">
           <DropdownMenuItem
             onClick={goProfile}
@@ -92,7 +89,6 @@ export function TopbarAvatarDropdown() {
 
         <DropdownMenuSeparator className="my-0 bg-line-subtle" />
 
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Logout footer] */}
         <div className="p-1.5">
           <DropdownMenuItem
             onClick={handleLogout}

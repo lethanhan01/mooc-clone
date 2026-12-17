@@ -26,10 +26,8 @@ export default function TeacherDashboardPage() {
   const visibleSubjects = subjects.filter((sub) => !activeSemesterId || sub.semesterId === activeSemesterId)
 
   return (
-    /* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Page vertical stack] */
     <div className="space-y-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Title stack] */}
         <div>
           <Heading level={1} className="text-lg font-bold text-fg-primary">
             Tổng quan giáo viên
@@ -101,7 +99,6 @@ export default function TeacherDashboardPage() {
                     as="article"
                     className="flex flex-col gap-3 border border-line-subtle bg-surface-card p-4 shadow-none sm:flex-row sm:items-center sm:justify-between"
                   >
-                    {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Subject meta] */}
                     <div className="min-w-0 space-y-1">
                       <Heading level={3} className="text-base font-bold">
                         {subject.code} — {subject.name}
@@ -113,7 +110,6 @@ export default function TeacherDashboardPage() {
                         {semesters.find((s) => s.id === activeSemesterId)?.label}
                       </Badge>
                     </div>
-                    {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Subject actions] */}
                     <div className="flex flex-wrap gap-2">
                       <ButtonLink
                         to={`/teacher/question-banks?subjectId=${subject.id}`}

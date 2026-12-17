@@ -13,7 +13,14 @@ import {
 import { Card } from '@/components/ui/data-display'
 import { Grid, VStack } from '@/components/ui/layout'
 import { Heading, Text } from '@/components/ui/typography'
-import { SEMANTIC_TOKEN_COLORS } from '@/styles/token-values'
+const CHART_COLORS = {
+  actionAccent: 'var(--color-action-accent)',
+  chartGrid: 'var(--color-chart-grid)',
+  chartAxis: 'var(--color-chart-axis)',
+  surfaceCard: 'var(--color-surface-card)',
+  chart1: 'var(--color-chart-1)',
+  chart2: 'var(--color-chart-2)',
+} as const
 import { ScoreTimelineTooltip, SubjectAverageTooltip } from './StudentHistoryChartTooltips'
 import {
   ALL_SUBJECTS_VALUE,
@@ -65,28 +72,27 @@ export function StudentHistoryCharts({
           </Text>
         </VStack>
 
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Recharts ResponsiveContainer requires a sized div wrapper] */}
         <div className="mt-4 h-72 w-full" data-testid="score-timeline-chart">
           {chronologicalData.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chronologicalData} margin={{ top: 10, right: 16, left: -12, bottom: 4 }}>
                 <defs>
                   <linearGradient id="studentScoreAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={SEMANTIC_TOKEN_COLORS.actionAccent} stopOpacity={0.32} />
-                    <stop offset="95%" stopColor={SEMANTIC_TOKEN_COLORS.actionAccent} stopOpacity={0.03} />
+                    <stop offset="5%" stopColor={CHART_COLORS.actionAccent} stopOpacity={0.32} />
+                    <stop offset="95%" stopColor={CHART_COLORS.actionAccent} stopOpacity={0.03} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={SEMANTIC_TOKEN_COLORS.chartGrid} vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.chartGrid} vertical={false} />
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: SEMANTIC_TOKEN_COLORS.chartAxis, fontSize: 12 }}
-                  axisLine={{ stroke: SEMANTIC_TOKEN_COLORS.chartGrid }}
+                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }}
+                  axisLine={{ stroke: CHART_COLORS.chartGrid }}
                   tickLine={false}
                 />
                 <YAxis
                   domain={[0, 10]}
                   ticks={[0, 2, 4, 6, 8, 10]}
-                  tick={{ fill: SEMANTIC_TOKEN_COLORS.chartAxis, fontSize: 12 }}
+                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
                 />
@@ -95,19 +101,19 @@ export function StudentHistoryCharts({
                   type="monotone"
                   dataKey="score10"
                   name="Điểm (thang 10)"
-                  stroke={SEMANTIC_TOKEN_COLORS.actionAccent}
+                  stroke={CHART_COLORS.actionAccent}
                   strokeWidth={2.5}
                   fill="url(#studentScoreAreaGrad)"
                   dot={{
                     r: 4,
-                    fill: SEMANTIC_TOKEN_COLORS.actionAccent,
-                    stroke: SEMANTIC_TOKEN_COLORS.surfaceCard,
+                    fill: CHART_COLORS.actionAccent,
+                    stroke: CHART_COLORS.surfaceCard,
                     strokeWidth: 2,
                   }}
                   activeDot={{
                     r: 6,
-                    fill: SEMANTIC_TOKEN_COLORS.chart1,
-                    stroke: SEMANTIC_TOKEN_COLORS.surfaceCard,
+                    fill: CHART_COLORS.chart1,
+                    stroke: CHART_COLORS.surfaceCard,
                     strokeWidth: 2,
                   }}
                 />
@@ -133,29 +139,28 @@ export function StudentHistoryCharts({
           </Text>
         </VStack>
 
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Recharts ResponsiveContainer requires a sized div wrapper] */}
         <div className="mt-4 h-72 w-full" data-testid="subject-average-chart">
           {subjectAverages.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={subjectAverages} margin={{ top: 10, right: 16, left: -12, bottom: 12 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={SEMANTIC_TOKEN_COLORS.chartGrid} vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.chartGrid} vertical={false} />
                 <XAxis
                   dataKey="shortSubject"
-                  tick={{ fill: SEMANTIC_TOKEN_COLORS.chartAxis, fontSize: 11 }}
-                  axisLine={{ stroke: SEMANTIC_TOKEN_COLORS.chartGrid }}
+                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 11 }}
+                  axisLine={{ stroke: CHART_COLORS.chartGrid }}
                   tickLine={false}
                   interval={0}
                 />
                 <YAxis
                   domain={[0, 10]}
                   ticks={[0, 2, 4, 6, 8, 10]}
-                  tick={{ fill: SEMANTIC_TOKEN_COLORS.chartAxis, fontSize: 12 }}
+                  tick={{ fill: CHART_COLORS.chartAxis, fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <Tooltip
                   content={<SubjectAverageTooltip />}
-                  cursor={{ fill: SEMANTIC_TOKEN_COLORS.chartGrid, opacity: 0.25 }}
+                  cursor={{ fill: CHART_COLORS.chartGrid, opacity: 0.25 }}
                 />
                 <Bar
                   dataKey="averageScore10"
@@ -168,10 +173,10 @@ export function StudentHistoryCharts({
                   {subjectAverages.map((item) => {
                     const fillColor =
                       selectedSubject === item.subject
-                        ? SEMANTIC_TOKEN_COLORS.actionAccent
+                        ? CHART_COLORS.actionAccent
                         : isAllSubjects
-                          ? SEMANTIC_TOKEN_COLORS.chart2
-                          : SEMANTIC_TOKEN_COLORS.chartGrid
+                          ? CHART_COLORS.chart2
+                          : CHART_COLORS.chartGrid
                     return <Cell key={item.subject} fill={fillColor} />
                   })}
                 </Bar>

@@ -39,7 +39,6 @@ export function QuestionTopicFieldset({
           {error}
         </Text>
       ) : null}
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Topic checkbox grid] */}
       <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 md:grid-cols-3">
         {availableTopics.map((topicName, index) => (
           <Checkbox
@@ -51,7 +50,6 @@ export function QuestionTopicFieldset({
           />
         ))}
       </div>
-      {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Custom topic add row] */}
       <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
         <Input
           id={`${idPrefix}-custom-topic`}

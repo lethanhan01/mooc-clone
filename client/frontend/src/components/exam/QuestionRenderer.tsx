@@ -47,7 +47,6 @@ export function QuestionRenderer({
         <Heading level={2} className="text-base font-semibold leading-relaxed">
           {question.content}
         </Heading>
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Badges] */}
         <div className="flex shrink-0 items-center gap-1.5">
           <Badge tone="info" size="sm">
             {kind === 'MULTI' ? 'Nhiều đáp án' : kind === 'FILL' ? 'Điền đáp án' : 'Một đáp án'}
@@ -64,7 +63,6 @@ export function QuestionRenderer({
           <Text size="xs" tone="muted">
             Nhập câu trả lời ngắn gọn rồi bấm Lưu đáp án (hoặc chuyển câu để tự động lưu).
           </Text>
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Fill row] */}
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               aria-label="Nhập câu trả lời"
@@ -105,7 +103,6 @@ export function QuestionRenderer({
       )}
 
       <footer className="flex flex-wrap items-center justify-between gap-2 pt-2">
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Nav buttons] */}
         <div className="flex gap-2">
           <Button
             type="button"

@@ -19,11 +19,13 @@ import type { RoomMode, RoomSummaryDto, BatchCreateRoomsResponse } from '@/types
 
 function toDatetimeLocal(iso?: string | null) {
   if (!iso) return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
+
+const SELECT_CLS = 'min-h-11 w-full rounded-lg border border-line-subtle bg-surface-card px-3'
 
 export default function TeacherRoomCreatePage() {
   const navigate = useNavigate()
@@ -32,10 +34,7 @@ export default function TeacherRoomCreatePage() {
 
   const { data: catalog } = useAcademicCatalogQuery()
   const { data: banks = [] } = useBanksListQuery()
-  const { data: existing, isLoading: isExistingLoading } = useRoomDetailQuery(roomId, {
-    polling: false,
-  })
-
+  const { data: existing, isLoading: isExistingLoading } = useRoomDetailQuery(roomId, { polling: false })
   const createRoomMutation = useCreateRoomMutation()
   const updateRoomMutation = useUpdateRoomMutation()
   const deleteRoomMutation = useDeleteRoomMutation()
@@ -46,19 +45,15 @@ export default function TeacherRoomCreatePage() {
 
   const [name, setName] = useState('Phòng thi trực tuyến mới')
   const [roomCode, setRoomCode] = useState(`RM${String(Date.now()).slice(-4)}`)
-  const [subjectId, setSubjectId] = useState<string>('')
-  const [questionBankId, setQuestionBankId] = useState<string>('')
+  const [subjectId, setSubjectId] = useState('')
+  const [questionBankId, setQuestionBankId] = useState('')
   const [mode, setMode] = useState<RoomMode>('EXAM')
   const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>('PUBLIC')
   const [capacity, setCapacity] = useState(100)
   const [durationMinutes, setDurationMinutes] = useState(45)
   const [roomCount, setRoomCount] = useState(1)
   const [openAt, setOpenAt] = useState(() => new Date().toISOString().slice(0, 16))
-  const [closeAt, setCloseAt] = useState(() => {
-    const d = new Date()
-    d.setHours(d.getHours() + 3)
-    return d.toISOString().slice(0, 16)
-  })
+  const [closeAt, setCloseAt] = useState(() => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 16))
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
 
   useEffect(() => {
@@ -69,19 +64,18 @@ export default function TeacherRoomCreatePage() {
   }, [isEdit, subjects, banks, subjectId, questionBankId])
 
   useEffect(() => {
-    if (isEdit && existing && !initialized) {
-      setName(existing.name)
-      setRoomCode(existing.roomCode)
-      if (existing.subjectId) setSubjectId(String(existing.subjectId))
-      if (existing.bankId) setQuestionBankId(String(existing.bankId))
-      setMode(existing.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM')
-      setVisibility(existing.visibility?.toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC')
-      setCapacity(existing.maxParticipants ?? 100)
-      setDurationMinutes(Math.max(1, Math.round(existing.durationSeconds / 60)))
-      if (existing.openAt) setOpenAt(toDatetimeLocal(existing.openAt))
-      if (existing.closeAt) setCloseAt(toDatetimeLocal(existing.closeAt))
-      setInitialized(true)
-    }
+    if (!isEdit || !existing || initialized) return
+    setName(existing.name)
+    setRoomCode(existing.roomCode)
+    if (existing.subjectId) setSubjectId(String(existing.subjectId))
+    if (existing.bankId) setQuestionBankId(String(existing.bankId))
+    setMode(existing.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM')
+    setVisibility(existing.visibility?.toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC')
+    setCapacity(existing.maxParticipants ?? 100)
+    setDurationMinutes(Math.max(1, Math.round(existing.durationSeconds / 60)))
+    if (existing.openAt) setOpenAt(toDatetimeLocal(existing.openAt))
+    if (existing.closeAt) setCloseAt(toDatetimeLocal(existing.closeAt))
+    setInitialized(true)
   }, [isEdit, existing, initialized])
 
   async function handleSubmit(e: React.FormEvent) {
@@ -101,50 +95,31 @@ export default function TeacherRoomCreatePage() {
 
     const selectedSubject = subjects.find((s) => String(s.id) === subjectId)
     const selectedBank = banks.find((b) => String(b.id) === questionBankId)
-    const durationSeconds = durationMinutes * 60
+    const sharedPayload = {
+      name: name.trim(),
+      subjectId: Number(subjectId),
+      bankId: Number(questionBankId),
+      topic: selectedSubject?.name ?? selectedBank?.subjectName ?? existing?.topic ?? 'Tổng hợp',
+      mode,
+      visibility,
+      maxParticipants: capacity,
+      durationSeconds: durationMinutes * 60,
+      openAt: openAt ? new Date(openAt).toISOString() : undefined,
+      closeAt: closeAt ? new Date(closeAt).toISOString() : undefined,
+    }
 
     try {
       if (isEdit && existing) {
-        await updateRoomMutation.mutateAsync({
-          id: existing.id,
-          payload: {
-            name: name.trim(),
-            subjectId: Number(subjectId),
-            bankId: Number(questionBankId),
-            topic: selectedSubject?.name ?? selectedBank?.subjectName ?? existing.topic ?? 'Tổng hợp',
-            mode,
-            visibility,
-            maxParticipants: capacity,
-            durationSeconds,
-            openAt: openAt ? new Date(openAt).toISOString() : undefined,
-            closeAt: closeAt ? new Date(closeAt).toISOString() : undefined,
-          },
-        })
+        await updateRoomMutation.mutateAsync({ id: existing.id, payload: sharedPayload })
         toast.success('Đã cập nhật thông tin phòng thi')
         navigate('/teacher/rooms')
         return
       }
-
-      const res = await createRoomMutation.mutateAsync({
-        roomCode: trimmedCode,
-        name: name.trim(),
-        subjectId: Number(subjectId),
-        bankId: Number(questionBankId),
-        topic: selectedSubject?.name ?? selectedBank?.subjectName ?? 'Tổng hợp',
-        mode,
-        visibility,
-        maxParticipants: capacity,
-        durationSeconds,
-        roomCount,
-        openAt: openAt ? new Date(openAt).toISOString() : undefined,
-        closeAt: closeAt ? new Date(closeAt).toISOString() : undefined,
-      })
-
+      const res = await createRoomMutation.mutateAsync({ ...sharedPayload, roomCode: trimmedCode, roomCount })
       const firstCode =
         'rooms' in (res as BatchCreateRoomsResponse)
           ? (res as BatchCreateRoomsResponse).rooms[0]?.roomCode
           : (res as RoomSummaryDto).roomCode
-
       toast.success(roomCount > 1 ? `Đã tạo ${roomCount} phòng thi trên máy chủ` : 'Đã tạo phòng thi mới')
       navigate(firstCode ? `/teacher/rooms/${firstCode}/assign` : '/teacher/rooms')
     } catch (err) {
@@ -152,18 +127,9 @@ export default function TeacherRoomCreatePage() {
     }
   }
 
-  if (isEdit && isExistingLoading) {
-    return <PageStateCard message="Đang tải cấu hình phòng thi..." />
-  }
-
+  if (isEdit && isExistingLoading) return <PageStateCard message="Đang tải cấu hình phòng thi..." />
   if (isEdit && !existing) {
-    return (
-      <PageStateCard
-        message="Không tìm thấy phòng thi để chỉnh sửa."
-        backTo="/teacher/rooms"
-        backLabel="Quay lại danh sách"
-      />
-    )
+    return <PageStateCard message="Không tìm thấy phòng thi để chỉnh sửa." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
   return (
@@ -182,29 +148,14 @@ export default function TeacherRoomCreatePage() {
           <Input id="room-name" value={name} onChange={(e) => setName(e.target.value)} />
         </FormField>
 
-        {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Create-room meta grid] */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <FormField id="room-code" label="Mã phòng (tối đa 12 ký tự)" error={errors.roomCode} required>
-            <Input
-              id="room-code"
-              value={roomCode}
-              disabled={isEdit}
-              onChange={(e) => setRoomCode(e.target.value)}
-            />
+            <Input id="room-code" value={roomCode} disabled={isEdit} onChange={(e) => setRoomCode(e.target.value)} />
           </FormField>
           <FormField id="room-subject" label="Môn thi" error={errors.subjectId} required>
-            <select
-              id="room-subject"
-              className="min-h-11 w-full rounded-lg border border-line-subtle bg-surface-card px-3"
-              value={subjectId}
-              onChange={(e) => setSubjectId(e.target.value)}
-            >
+            <select id="room-subject" className={SELECT_CLS} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
               <option value="">— Chọn môn thi —</option>
-              {subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.code} — {s.name}
-                </option>
-              ))}
+              {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
             </select>
           </FormField>
           <FormField
@@ -216,83 +167,42 @@ export default function TeacherRoomCreatePage() {
           >
             <select
               id="room-bank"
-              className="min-h-11 w-full rounded-lg border border-line-subtle bg-surface-card px-3"
+              className={SELECT_CLS}
               value={questionBankId}
-              onChange={(e) => {
-                setQuestionBankId(e.target.value)
-                setErrors((prev) => ({ ...prev, bank: undefined }))
-              }}
+              onChange={(e) => { setQuestionBankId(e.target.value); setErrors((prev) => ({ ...prev, bank: undefined })) }}
             >
               <option value="">— Chọn ngân hàng —</option>
-              {banks.map((bank) => (
-                <option key={bank.id} value={bank.id}>
-                  {bank.name} · {bank.questionCount} câu
-                </option>
-              ))}
+              {banks.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.questionCount} câu</option>)}
             </select>
           </FormField>
           <FormField id="room-mode" label="Chế độ phòng" required>
-            {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Mode toggle] */}
             <div className="flex flex-wrap gap-2">
               {(['EXAM', 'PRACTICE'] as const).map((m) => (
-                <Button
-                  key={m}
-                  type="button"
-                  size="sm"
-                  variant={mode === m ? 'primary' : 'outline'}
-                  onClick={() => setMode(m)}
-                >
+                <Button key={m} type="button" size="sm" variant={mode === m ? 'primary' : 'outline'} onClick={() => setMode(m)}>
                   {m === 'EXAM' ? 'Thi chính thức' : 'Luyện tập'}
                 </Button>
               ))}
             </div>
           </FormField>
           <FormField id="room-visibility" label="Quyền truy cập phòng">
-            {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Visibility toggle] */}
             <div className="flex flex-wrap gap-2">
               {(['PUBLIC', 'PRIVATE'] as const).map((v) => (
-                <Button
-                  key={v}
-                  type="button"
-                  size="sm"
-                  variant={visibility === v ? 'primary' : 'outline'}
-                  onClick={() => setVisibility(v)}
-                >
+                <Button key={v} type="button" size="sm" variant={visibility === v ? 'primary' : 'outline'} onClick={() => setVisibility(v)}>
                   {v === 'PUBLIC' ? 'Công khai' : 'Riêng tư (chỉ SV được gán)'}
                 </Button>
               ))}
             </div>
           </FormField>
           <FormField id="room-capacity" label="Sức chứa (số thí sinh)" error={errors.capacity} required>
-            <Input
-              id="room-capacity"
-              type="number"
-              min={1}
-              value={capacity}
-              onChange={(e) => setCapacity(Number(e.target.value))}
-            />
+            <Input id="room-capacity" type="number" min={1} value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} />
           </FormField>
-          {isEdit ? null : (
+          {!isEdit && (
             <FormField id="room-count" label="Số lượng phòng tạo lần này" error={errors.roomCount} required>
-              <Input
-                id="room-count"
-                type="number"
-                min={1}
-                max={20}
-                value={roomCount}
-                onChange={(e) => setRoomCount(Number(e.target.value))}
-              />
+              <Input id="room-count" type="number" min={1} max={20} value={roomCount} onChange={(e) => setRoomCount(Number(e.target.value))} />
             </FormField>
           )}
           <FormField id="room-duration" label="Thời lượng làm bài (phút)" error={errors.duration} required>
-            <Input
-              id="room-duration"
-              type="number"
-              min={1}
-              max={120}
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(Number(e.target.value))}
-            />
+            <Input id="room-duration" type="number" min={1} max={120} value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} />
           </FormField>
           <FormField id="room-open" label="Mở phòng từ">
             <Input id="room-open" type="datetime-local" value={openAt} onChange={(e) => setOpenAt(e.target.value)} />
@@ -303,21 +213,10 @@ export default function TeacherRoomCreatePage() {
         </div>
 
         <footer className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
-          <ButtonLink to="/teacher/rooms" variant="outline" size="md">
-            Hủy
-          </ButtonLink>
-          {/* rogym-convention-exempt: NO_NONSEMANTIC_TAGS [Save and delete actions] */}
+          <ButtonLink to="/teacher/rooms" variant="outline" size="md">Hủy</ButtonLink>
           <div className="flex flex-wrap gap-2">
-            {isEdit ? (
-              <Button type="button" variant="danger" size="md" onClick={() => setConfirmDelete(true)}>
-                Xóa
-              </Button>
-            ) : null}
-            <SubmitButton
-              variant="primary"
-              size="md"
-              loading={createRoomMutation.isPending || updateRoomMutation.isPending}
-            >
+            {isEdit && <Button type="button" variant="danger" size="md" onClick={() => setConfirmDelete(true)}>Xóa</Button>}
+            <SubmitButton variant="primary" size="md" loading={createRoomMutation.isPending || updateRoomMutation.isPending}>
               {isEdit ? 'Lưu chỉnh sửa' : 'Lưu phòng thi »'}
             </SubmitButton>
           </div>

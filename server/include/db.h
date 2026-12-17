@@ -7,19 +7,19 @@
 
 extern sqlite3 *g_db;
 
-/** Mở SQLite3 (WAL + busy_timeout=5000) và khởi tạo schema/dữ liệu mẫu nếu CSDL trống. */
 int db_init(const char *db_path, const char *schema_path);
-
-/** Đóng kết nối SQLite3 an toàn. */
 void db_close(void);
 
-/** Đọc cột text từ sqlite3_stmt (trả về "" nếu NULL). */
+/* Helper SQLite prepared statements (100% chống SQL Injection):
+ * fmt: 's'=text not-null, 'n'=nullable text (NULL/rỗng), 'z'=nullable text (chỉ NULL),
+ *      'i'=int, 'I'=nullable int (<=0), 'l'=int64/long, 'L'=nullable int64 (<=0) */
+sqlite3_stmt *db_query(const char *sql, const char *fmt, ...);
+int db_exec(const char *sql, const char *fmt, ...);
+long db_exec_insert(const char *sql, const char *fmt, ...);
+long db_scalar_long(const char *sql, const char *fmt, ...);
+
 const char *stmt_str(sqlite3_stmt *stmt, int col);
-
-/** Chuyển mốc Unix epoch sang chuỗi ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ). */
 void format_iso_utc(time_t t, char *buf, size_t sz);
-
-/** Lấy thời điểm hiện tại dạng ISO-8601 UTC. */
 void now_iso_utc(char *buf, size_t sz);
 
 #endif
