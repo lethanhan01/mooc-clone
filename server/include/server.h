@@ -3,7 +3,7 @@
 
 #include <pthread.h>
 #include <signal.h>
-#include "cJSON.h"
+#include "msg_buf.h"
 
 #define MAX_CLIENTS 256
 #define MAX_SESSIONS 512
@@ -45,6 +45,6 @@ int session_lookup(const char *token, AuthSession *out);
 void session_remove(const char *token);
 
 /** Phát sự kiện Push Broadcast (msgType=0x80) tới toàn bộ client đang kết nối. */
-void push_broadcast_all(cJSON *event_payload);
+void push_broadcast_all(const MsgBuf *event_payload);
 
 #endif

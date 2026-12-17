@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS attempt_answers (
     position           INTEGER NOT NULL,
     selected_option_id INTEGER REFERENCES question_options(id) ON DELETE SET NULL,
     answer_text        TEXT NOT NULL DEFAULT '',
+    is_flagged         INTEGER NOT NULL DEFAULT 0,
     answered_at        TEXT,
     PRIMARY KEY (attempt_id, question_id)
 );

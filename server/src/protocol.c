@@ -6,11 +6,15 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 int send_all(int fd, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t sent = 0;
     while (sent < len) {
-        ssize_t n = send(fd, p + sent, len - sent, 0);
+        ssize_t n = send(fd, p + sent, len - sent, MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR) continue;
             return -1;
@@ -30,31 +34,27 @@ int recv_all(int fd, void *buf, size_t len) {
             if (errno == EINTR) continue;
             return -1;
         }
-        if (n == 0) {
-            return (got == 0) ? 0 : -1;
-        }
+        if (n == 0) return (got == 0) ? 0 : -1;
         got += (size_t)n;
     }
     return 1;
 }
 
-int send_json(int fd, pthread_mutex_t *send_lock, const char *json_str) {
-    if (fd < 0 || !json_str) return -1;
-    size_t slen = strlen(json_str);
-    if (slen == 0 || slen > MAX_FRAME_SIZE) return -1;
+int send_buf(int fd, pthread_mutex_t *send_lock, const char *buf, size_t len) {
+    if (fd < 0 || !buf || len == 0 || len > MAX_FRAME_SIZE) return -1;
 
-    uint32_t net_len = htonl((uint32_t)slen);
+    uint32_t net_len = htonl((uint32_t)len);
     int rc = 1;
     if (send_lock) pthread_mutex_lock(send_lock);
     if (send_all(fd, &net_len, sizeof(net_len)) < 0 ||
-        send_all(fd, json_str, slen) < 0) {
+        send_all(fd, buf, len) < 0) {
         rc = -1;
     }
     if (send_lock) pthread_mutex_unlock(send_lock);
     return rc;
 }
 
-char *recv_json(int fd) {
+char *recv_buf(int fd, size_t *out_len) {
     uint32_t net_len = 0;
     int st = recv_all(fd, &net_len, sizeof(net_len));
     if (st <= 0) return NULL;
@@ -70,5 +70,25 @@ char *recv_json(int fd) {
         return NULL;
     }
     buf[len] = '\0';
+    if (out_len) *out_len = (size_t)len;
     return buf;
+}
+
+int parse_and_validate_port(const char *str, int *port) {
+    if (!str || !*str) return 0;
+    char *end = NULL;
+    errno = 0;
+    long val = strtol(str, &end, 10);
+    if (errno != 0 || *end != '\0' || val < 1 || val > 65535) return 0;
+    if (port) *port = (int)val;
+    return 1;
+}
+
+void trim_newline(char *str) {
+    if (!str) return;
+    size_t len = strlen(str);
+    while (len > 0 && (str[len - 1] == '\r' || str[len - 1] == '\n' ||
+                       str[len - 1] == ' '  || str[len - 1] == '\t')) {
+        str[--len] = '\0';
+    }
 }

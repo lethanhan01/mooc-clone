@@ -1,5 +1,5 @@
 CC      = gcc
-CFLAGS  = -Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude -Ithird_party -pthread -g
+CFLAGS  = -Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude -pthread -g
 LDFLAGS = -lsqlite3 -lcrypto -lm -pthread
 
 TARGET     = exam_server
@@ -7,14 +7,21 @@ TEST_BIN   = unit_tests
 
 CORE_SRCS = \
 	src/protocol.c \
+	src/msg_buf.c \
 	src/db.c \
+	src/session.c \
 	src/router.c \
-	src/mod_auth_user.c \
-	src/mod_log_history.c \
-	src/mod_bank.c \
-	src/mod_room_monitor.c \
-	src/mod_exam_practice.c \
-	third_party/cJSON.c
+	src/auth_crypto.c \
+	src/auth_account.c \
+	src/student_admin.c \
+	src/log_history.c \
+	src/bank_manager.c \
+	src/question_bank.c \
+	src/room_manager.c \
+	src/room_monitor.c \
+	src/exam_waiting.c \
+	src/exam_session.c \
+	src/exam_grading.c
 
 SERVER_SRCS = src/main.c $(CORE_SRCS)
 TEST_SRCS   = tests/test_server.c $(CORE_SRCS)

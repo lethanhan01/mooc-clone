@@ -33,32 +33,56 @@ static void test_protocol_framing_and_sticky_stream(void) {
     int sv[2];
     ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
 
-    const char *msg1 = "{\"cmd\":\"PING\",\"n\":1}";
-    const char *msg2 = "{\"cmd\":\"LOGIN\",\"n\":2}";
+    const char *msg1 = "@msg=254\n@seq=1\n";
+    const char *msg2 = "@msg=1\n@seq=2\nusernameOrEmail=s:admin\n";
 
-    ASSERT_TRUE(send_json(sv[0], NULL, msg1) == 1, "send_json msg1");
-    ASSERT_TRUE(send_json(sv[0], NULL, msg2) == 1, "send_json msg2");
+    ASSERT_TRUE(send_buf(sv[0], NULL, msg1, strlen(msg1)) == 1, "send_buf msg1");
+    ASSERT_TRUE(send_buf(sv[0], NULL, msg2, strlen(msg2)) == 1, "send_buf msg2");
 
     /* Fragmented send: write 2 bytes + remaining bytes */
-    const char *msg3 = "{\"cmd\":\"SPLIT\"}";
-    uint32_t len3 = htonl((uint32_t)strlen(msg3));
+    const char *msg3 = "@msg=16\n@seq=3\nroomCode=s:ABC\n";
+    size_t len3_raw = strlen(msg3);
+    uint32_t len3 = htonl((uint32_t)len3_raw);
     ASSERT_TRUE(send_all(sv[0], &len3, 2) == 1, "partial len header");
     ASSERT_TRUE(send_all(sv[0], ((const char *)&len3) + 2, 2) == 1, "rest len header");
     ASSERT_TRUE(send_all(sv[0], msg3, 5) == 1, "partial payload");
-    ASSERT_TRUE(send_all(sv[0], msg3 + 5, strlen(msg3) - 5) == 1, "rest payload");
+    ASSERT_TRUE(send_all(sv[0], msg3 + 5, len3_raw - 5) == 1, "rest payload");
 
-    char *r1 = recv_json(sv[1]);
-    char *r2 = recv_json(sv[1]);
-    char *r3 = recv_json(sv[1]);
-    ASSERT_TRUE(r1 && strcmp(r1, msg1) == 0, "recv_json msg1");
-    ASSERT_TRUE(r2 && strcmp(r2, msg2) == 0, "recv_json msg2");
-    ASSERT_TRUE(r3 && strcmp(r3, msg3) == 0, "recv_json fragmented msg3");
+    size_t l1 = 0, l2 = 0, l3 = 0;
+    char *r1 = recv_buf(sv[1], &l1);
+    char *r2 = recv_buf(sv[1], &l2);
+    char *r3 = recv_buf(sv[1], &l3);
+    ASSERT_TRUE(r1 && strcmp(r1, msg1) == 0, "recv_buf msg1");
+    ASSERT_TRUE(r2 && strcmp(r2, msg2) == 0, "recv_buf msg2");
+    ASSERT_TRUE(r3 && strcmp(r3, msg3) == 0, "recv_buf fragmented msg3");
 
     free(r1);
     free(r2);
     free(r3);
     close(sv[0]);
     close(sv[1]);
+
+    /* MsgBuf serialize & parse roundtrip with special characters and Vietnamese UTF-8 */
+    MsgBuf m, parsed;
+    msg_init(&m);
+    msg_init(&parsed);
+    msg_add_str(&m, "", "note", "Dòng 1\\thư\nDòng 2=có dấu Tiếng Việt");
+    msg_add_double(&m, "", "score10", 8.75);
+    msg_add_bool(&m, "", "passed", 1);
+    msg_add_arr_str(&m, "tags.", 0, "Mạng máy tính");
+    msg_add_arr_len(&m, "tags.", 1);
+    char *raw = msg_serialize(&m, OP_ROOM_LIST_RESP, 42);
+    ASSERT_TRUE(raw != NULL && msg_parse(&parsed, raw) == 1, "msg_parse serialized buffer");
+    ASSERT_TRUE(parsed.msg_type == OP_ROOM_LIST_RESP && parsed.seq_id == 42, "msg_type & seq_id roundtrip");
+    ASSERT_TRUE(strcmp(msg_str(&parsed, "note", ""), "Dòng 1\\thư\nDòng 2=có dấu Tiếng Việt") == 0, "escaped multiline UTF-8");
+    ASSERT_TRUE(msg_double(&parsed, "score10", 0.0) == 8.75, "double roundtrip");
+    ASSERT_TRUE(msg_bool(&parsed, "passed", 0) == 1, "bool roundtrip");
+    ASSERT_TRUE(msg_arr_len(&parsed, "tags") == 1, "array len roundtrip");
+    ASSERT_TRUE(strcmp(msg_arr_val(&parsed, "tags", 0, ""), "Mạng máy tính") == 0, "array element roundtrip");
+    free(raw);
+    msg_free_fields(&m);
+    msg_free_fields(&parsed);
+
     g_pass++;
     printf("[PASS] test_protocol_framing_and_sticky_stream\n");
 }
@@ -95,142 +119,130 @@ static void test_business_modules_and_timer(void) {
     init_client(&teacher_cli);
     init_client(&student_cli);
     char err[256] = {0};
-    cJSON *out = NULL;
+    MsgBuf req, out;
+    msg_init(&req);
+    msg_init(&out);
 
     /* 1. Login validation */
-    cJSON *bad_login = cJSON_CreateObject();
-    cJSON_AddStringToObject(bad_login, "usernameOrEmail", "admin");
-    cJSON_AddStringToObject(bad_login, "password", "wrongpass");
-    ASSERT_TRUE(handle_auth_login(&teacher_cli, bad_login, &out, err, sizeof(err)) == 0, "reject bad pw");
-    cJSON_Delete(bad_login);
-    if (out) { cJSON_Delete(out); out = NULL; }
+    msg_add_str(&req, "", "usernameOrEmail", "admin");
+    msg_add_str(&req, "", "password", "wrongpass");
+    ASSERT_TRUE(handle_auth_login(&teacher_cli, &req, &out, err, sizeof(err)) == 0, "reject bad pw");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *good_login = cJSON_CreateObject();
-    cJSON_AddStringToObject(good_login, "usernameOrEmail", "admin");
-    cJSON_AddStringToObject(good_login, "password", "password123");
-    ASSERT_TRUE(handle_auth_login(&teacher_cli, good_login, &out, err, sizeof(err)) == 1, "teacher login");
-    ASSERT_TRUE(strcmp(json_str(out, "role", ""), "TEACHER") == 0, "teacher role");
-    cJSON_Delete(good_login);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "usernameOrEmail", "admin");
+    msg_add_str(&req, "", "password", "password123");
+    ASSERT_TRUE(handle_auth_login(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "teacher login");
+    ASSERT_TRUE(strcmp(msg_str(&out, "role", ""), "TEACHER") == 0, "teacher role");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *stu_login = cJSON_CreateObject();
-    cJSON_AddStringToObject(stu_login, "usernameOrEmail", "student_alice");
-    cJSON_AddStringToObject(stu_login, "password", "password123");
-    ASSERT_TRUE(handle_auth_login(&student_cli, stu_login, &out, err, sizeof(err)) == 1, "student login");
-    ASSERT_TRUE(strcmp(json_str(out, "role", ""), "STUDENT") == 0, "student role");
-    cJSON_Delete(stu_login);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "usernameOrEmail", "student_alice");
+    msg_add_str(&req, "", "password", "password123");
+    ASSERT_TRUE(handle_auth_login(&student_cli, &req, &out, err, sizeof(err)) == 1, "student login");
+    ASSERT_TRUE(strcmp(msg_str(&out, "role", ""), "STUDENT") == 0, "student role");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* 2. Question list & RBAC check */
-    cJSON *qreq = cJSON_CreateObject();
-    cJSON_AddStringToObject(qreq, "type", "questions");
-    ASSERT_TRUE(handle_question_query(&teacher_cli, qreq, &out, err, sizeof(err)) == 1, "list questions");
-    ASSERT_TRUE(cJSON_IsArray(out) && cJSON_GetArraySize(out) >= 20, "20+ seeded questions");
-    cJSON_Delete(qreq);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "type", "questions");
+    ASSERT_TRUE(handle_question_query(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "list questions");
+    ASSERT_TRUE(msg_arr_len(&out, "") >= 20, "20+ seeded questions");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* 3. Create room, join, start room, start attempt, save answer, F5 resume, submit */
-    cJSON *cr = cJSON_CreateObject();
-    cJSON_AddStringToObject(cr, "roomCode", "TST99");
-    cJSON_AddStringToObject(cr, "name", "Phòng Test C11");
-    cJSON_AddStringToObject(cr, "topic", "Mạng máy tính");
-    cJSON_AddNumberToObject(cr, "easyCount", 2);
-    cJSON_AddNumberToObject(cr, "mediumCount", 1);
-    cJSON_AddNumberToObject(cr, "hardCount", 0);
-    cJSON_AddStringToObject(cr, "visibility", "PUBLIC");
-    cJSON_AddNumberToObject(cr, "durationSeconds", 600);
-    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, cr, &out, err, sizeof(err)) == 1, "create room");
-    cJSON_Delete(cr);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "TST99");
+    msg_add_str(&req, "", "name", "Phòng Test C11");
+    msg_add_str(&req, "", "topic", "Mạng máy tính");
+    msg_add_int(&req, "", "easyCount", 2);
+    msg_add_int(&req, "", "mediumCount", 1);
+    msg_add_int(&req, "", "hardCount", 0);
+    msg_add_str(&req, "", "visibility", "PUBLIC");
+    msg_add_int(&req, "", "durationSeconds", 600);
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create room");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *jr = cJSON_CreateObject();
-    cJSON_AddStringToObject(jr, "roomCode", "TST99");
-    ASSERT_TRUE(handle_room_join_or_leave(&student_cli, jr, &out, err, sizeof(err)) == 1, "join room");
-    cJSON_Delete(jr);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "TST99");
+    ASSERT_TRUE(handle_room_join_or_leave(&student_cli, &req, &out, err, sizeof(err)) == 1, "join room");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sr = cJSON_CreateObject();
-    cJSON_AddStringToObject(sr, "roomCode", "TST99");
-    ASSERT_TRUE(handle_room_start(&teacher_cli, sr, &out, err, sizeof(err)) == 1, "start room");
-    cJSON_Delete(sr);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "TST99");
+    ASSERT_TRUE(handle_room_start(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "start room");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sa = cJSON_CreateObject();
-    cJSON_AddStringToObject(sa, "mode", "EXAM");
-    cJSON_AddStringToObject(sa, "roomCode", "TST99");
-    ASSERT_TRUE(handle_attempt_start(&student_cli, sa, &out, err, sizeof(err)) == 1, "start attempt");
-    long attempt_id = json_long(out, "attemptId", 0);
-    const cJSON *answers = cJSON_GetObjectItemCaseSensitive(out, "answers");
-    ASSERT_TRUE(attempt_id > 0 && cJSON_GetArraySize(answers) == 3, "3 questions assigned");
-    long q1_id = json_long(cJSON_GetArrayItem(answers, 0), "questionId", 0);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "mode", "EXAM");
+    msg_add_str(&req, "", "roomCode", "TST99");
+    ASSERT_TRUE(handle_attempt_start(&student_cli, &req, &out, err, sizeof(err)) == 1, "start attempt");
+    long attempt_id = msg_long(&out, "attemptId", 0);
+    ASSERT_TRUE(attempt_id > 0 && msg_arr_len(&out, "answers") == 3, "3 questions assigned");
+    long q1_id = msg_arr_long(&out, "answers", 0, "questionId", 0);
+    msg_free_fields(&out);
 
-    /* Save answer for question 1 (option 2 is correct for question 1) */
-    cJSON *ans = cJSON_CreateObject();
-    cJSON_AddNumberToObject(ans, "attemptId", (double)attempt_id);
-    cJSON_AddNumberToObject(ans, "questionId", (double)q1_id);
-    cJSON_AddNumberToObject(ans, "selectedOptionId", 2);
-    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, ans, &out, err, sizeof(err)) == 1, "submit answer");
-    cJSON_Delete(ans);
-    cJSON_Delete(out);
-    out = NULL;
+    /* Save answer for randomized question 1 using its true correct option */
+    long q1_correct_opt = 0;
+    pthread_mutex_lock(&g_db_mutex);
+    sqlite3_stmt *qopt_st = NULL;
+    ASSERT_TRUE(sqlite3_prepare_v2(g_db,
+            "SELECT id FROM question_options WHERE question_id=? AND is_correct=1 LIMIT 1;",
+            -1, &qopt_st, NULL) == SQLITE_OK, "lookup q1 correct option");
+    sqlite3_bind_int64(qopt_st, 1, q1_id);
+    if (sqlite3_step(qopt_st) == SQLITE_ROW) q1_correct_opt = (long)sqlite3_column_int64(qopt_st, 0);
+    sqlite3_finalize(qopt_st);
+    pthread_mutex_unlock(&g_db_mutex);
+    ASSERT_TRUE(q1_correct_opt > 0, "q1 has correct option");
+
+    MsgBuf ans_req;
+    msg_init(&ans_req);
+    msg_add_long(&ans_req, "", "attemptId", attempt_id);
+    msg_add_long(&ans_req, "", "questionId", q1_id);
+    msg_add_long(&ans_req, "", "selectedOptionId", q1_correct_opt);
+    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, &ans_req, &out, err, sizeof(err)) == 1, "submit answer");
+    msg_free_fields(&ans_req);
+    msg_free_fields(&out);
 
     /* F5 resume: calling handle_attempt_start again must return same attempt_id & saved answer */
-    ASSERT_TRUE(handle_attempt_start(&student_cli, sa, &out, err, sizeof(err)) == 1, "F5 resume");
-    ASSERT_TRUE(json_long(out, "attemptId", 0) == attempt_id, "same attemptId on F5");
-    const cJSON *resumed_answers = cJSON_GetObjectItemCaseSensitive(out, "answers");
-    ASSERT_TRUE(json_long(cJSON_GetArrayItem(resumed_answers, 0), "selectedOptionId", 0) == 2,
+    ASSERT_TRUE(handle_attempt_start(&student_cli, &req, &out, err, sizeof(err)) == 1, "F5 resume");
+    ASSERT_TRUE(msg_long(&out, "attemptId", 0) == attempt_id, "same attemptId on F5");
+    ASSERT_TRUE(msg_arr_long(&out, "answers", 0, "selectedOptionId", 0) == q1_correct_opt,
                 "saved answer preserved on F5");
-    cJSON_Delete(sa);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sub = cJSON_CreateObject();
-    cJSON_AddNumberToObject(sub, "attemptId", (double)attempt_id);
-    ASSERT_TRUE(handle_attempt_submit_exam(&student_cli, sub, &out, err, sizeof(err)) == 1, "submit exam");
-    ASSERT_TRUE(strcmp(json_str(out, "status", ""), "SUBMITTED") == 0, "status SUBMITTED");
-    ASSERT_TRUE(json_int(out, "correctCount", 0) >= 1, "at least 1 correct");
-    cJSON_Delete(sub);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", attempt_id);
+    ASSERT_TRUE(handle_attempt_submit_exam(&student_cli, &req, &out, err, sizeof(err)) == 1, "submit exam");
+    ASSERT_TRUE(strcmp(msg_str(&out, "status", ""), "SUBMITTED") == 0, "status SUBMITTED");
+    ASSERT_TRUE(msg_int(&out, "correctCount", 0) >= 1, "at least 1 correct");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* 4. Timer expiration auto_finish_expired_rooms */
-    cJSON *cr2 = cJSON_CreateObject();
-    cJSON_AddStringToObject(cr2, "roomCode", "EXP99");
-    cJSON_AddStringToObject(cr2, "name", "Phòng Hết Giờ");
-    cJSON_AddStringToObject(cr2, "topic", "Cơ sở dữ liệu");
-    cJSON_AddNumberToObject(cr2, "easyCount", 1);
-    cJSON_AddNumberToObject(cr2, "mediumCount", 0);
-    cJSON_AddNumberToObject(cr2, "hardCount", 0);
-    cJSON_AddStringToObject(cr2, "visibility", "PUBLIC");
-    cJSON_AddNumberToObject(cr2, "durationSeconds", 60);
-    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, cr2, &out, err, sizeof(err)) == 1, "create EXP99");
-    cJSON_Delete(cr2);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "EXP99");
+    msg_add_str(&req, "", "name", "Phòng Hết Giờ");
+    msg_add_str(&req, "", "topic", "Cơ sở dữ liệu");
+    msg_add_int(&req, "", "easyCount", 1);
+    msg_add_int(&req, "", "mediumCount", 0);
+    msg_add_int(&req, "", "hardCount", 0);
+    msg_add_str(&req, "", "visibility", "PUBLIC");
+    msg_add_int(&req, "", "durationSeconds", 60);
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create EXP99");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sr2 = cJSON_CreateObject();
-    cJSON_AddStringToObject(sr2, "roomCode", "EXP99");
-    ASSERT_TRUE(handle_room_start(&teacher_cli, sr2, &out, err, sizeof(err)) == 1, "start EXP99");
-    cJSON_Delete(sr2);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "EXP99");
+    ASSERT_TRUE(handle_room_start(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "start EXP99");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sa2 = cJSON_CreateObject();
-    cJSON_AddStringToObject(sa2, "mode", "EXAM");
-    cJSON_AddStringToObject(sa2, "roomCode", "EXP99");
-    ASSERT_TRUE(handle_attempt_start(&student_cli, sa2, &out, err, sizeof(err)) == 1, "attempt EXP99");
-    long exp_attempt_id = json_long(out, "attemptId", 0);
-    cJSON_Delete(sa2);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "mode", "EXAM");
+    msg_add_str(&req, "", "roomCode", "EXP99");
+    ASSERT_TRUE(handle_attempt_start(&student_cli, &req, &out, err, sizeof(err)) == 1, "attempt EXP99");
+    long exp_attempt_id = msg_long(&out, "attemptId", 0);
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* Force EXP99 ends_epoch into the past, then run auto_finish_expired_rooms() */
     pthread_mutex_lock(&g_db_mutex);
@@ -245,167 +257,227 @@ static void test_business_modules_and_timer(void) {
 
     auto_finish_expired_rooms();
 
-    cJSON *gr = cJSON_CreateObject();
-    cJSON_AddNumberToObject(gr, "attemptId", (double)exp_attempt_id);
-    ASSERT_TRUE(handle_attempt_get_result(&student_cli, gr, &out, err, sizeof(err)) == 1, "get auto result");
-    ASSERT_TRUE(strcmp(json_str(out, "status", ""), "SUBMITTED") == 0, "auto submitted on timeout");
-    cJSON_Delete(gr);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", exp_attempt_id);
+    ASSERT_TRUE(handle_attempt_get_result(&student_cli, &req, &out, err, sizeof(err)) == 1, "get auto result");
+    ASSERT_TRUE(strcmp(msg_str(&out, "status", ""), "SUBMITTED") == 0, "auto submitted on timeout");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* 5. Semesters/subjects, bank CRUD/clone, student CSV import, MULTI/FILL grading, room results & logs */
-    cJSON *sub_req = cJSON_CreateObject();
-    cJSON_AddStringToObject(sub_req, "type", "semesters-subjects");
-    ASSERT_TRUE(handle_bank_list(&teacher_cli, sub_req, &out, err, sizeof(err)) == 1, "semesters-subjects");
-    ASSERT_TRUE(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(out, "semesters")) >= 3, "3+ semesters");
-    ASSERT_TRUE(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(out, "subjects")) >= 5, "5+ subjects");
-    cJSON_Delete(sub_req);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "type", "semesters-subjects");
+    ASSERT_TRUE(handle_bank_list(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "semesters-subjects");
+    ASSERT_TRUE(msg_arr_len(&out, "semesters") >= 3, "3+ semesters");
+    ASSERT_TRUE(msg_arr_len(&out, "subjects") >= 5, "5+ subjects");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *imp_stu = cJSON_CreateObject();
-    cJSON_AddStringToObject(imp_stu, "action", "import");
-    cJSON *s_arr = cJSON_CreateArray();
-    cJSON *s1 = cJSON_CreateObject();
-    cJSON_AddStringToObject(s1, "username", "sv_csv_01");
-    cJSON_AddStringToObject(s1, "fullName", "Lê Thị CSV");
-    cJSON_AddStringToObject(s1, "email", "svcsv01@mooc.local");
-    cJSON_AddItemToArray(s_arr, s1);
-    cJSON_AddItemToObject(imp_stu, "students", s_arr);
-    ASSERT_TRUE(handle_student_admin(&teacher_cli, imp_stu, &out, err, sizeof(err)) == 1, "import students");
-    ASSERT_TRUE(json_int(out, "createdCount", 0) == 1, "1 student created");
-    cJSON_Delete(imp_stu);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "action", "import");
+    msg_add_str(&req, "students.0.", "username", "sv_csv_01");
+    msg_add_str(&req, "students.0.", "fullName", "Lê Thị CSV");
+    msg_add_str(&req, "students.0.", "email", "svcsv01@mooc.local");
+    msg_add_arr_len(&req, "students.", 1);
+    ASSERT_TRUE(handle_student_admin(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "import students");
+    ASSERT_TRUE(msg_int(&out, "createdCount", 0) == 1, "1 student created");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *cb = cJSON_CreateObject();
-    cJSON_AddStringToObject(cb, "action", "create");
-    cJSON_AddStringToObject(cb, "name", "Bank Test MULTI/FILL");
-    cJSON_AddNumberToObject(cb, "subjectId", 1);
-    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, cb, &out, err, sizeof(err)) == 1, "create bank");
-    long new_bid = json_long(out, "id", 0);
+    msg_add_str(&req, "", "action", "create");
+    msg_add_str(&req, "", "name", "Bank Test MULTI/FILL");
+    msg_add_long(&req, "", "subjectId", 1);
+    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create bank");
+    long new_bid = msg_long(&out, "id", 0);
     ASSERT_TRUE(new_bid > 0, "new bank id");
-    cJSON_Delete(cb);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* Create 1 MULTI question + 1 FILL question in new_bid */
-    cJSON *qm = cJSON_CreateObject();
-    cJSON_AddNumberToObject(qm, "bankId", (double)new_bid);
-    cJSON_AddStringToObject(qm, "topic", "Mạng đa chọn");
-    cJSON_AddStringToObject(qm, "difficulty", "EASY");
-    cJSON_AddStringToObject(qm, "questionType", "MULTI");
-    cJSON_AddStringToObject(qm, "content", "Chọn 2 giao thức tầng Transport?");
-    cJSON *qm_opts = cJSON_CreateArray();
-    cJSON *mo1 = cJSON_CreateObject(); cJSON_AddStringToObject(mo1, "content", "TCP"); cJSON_AddBoolToObject(mo1, "isCorrect", 1);
-    cJSON *mo2 = cJSON_CreateObject(); cJSON_AddStringToObject(mo2, "content", "UDP"); cJSON_AddBoolToObject(mo2, "isCorrect", 1);
-    cJSON *mo3 = cJSON_CreateObject(); cJSON_AddStringToObject(mo3, "content", "IP");  cJSON_AddBoolToObject(mo3, "isCorrect", 0);
-    cJSON_AddItemToArray(qm_opts, mo1); cJSON_AddItemToArray(qm_opts, mo2); cJSON_AddItemToArray(qm_opts, mo3);
-    cJSON_AddItemToObject(qm, "options", qm_opts);
-    ASSERT_TRUE(handle_question_create(&teacher_cli, qm, &out, err, sizeof(err)) == 1, "create MULTI question");
-    long mqid = json_long(out, "id", 0);
-    const cJSON *m_ret_opts = cJSON_GetObjectItemCaseSensitive(out, "options");
-    long mopt1 = json_long(cJSON_GetArrayItem(m_ret_opts, 0), "id", 0);
-    long mopt2 = json_long(cJSON_GetArrayItem(m_ret_opts, 1), "id", 0);
-    cJSON_Delete(qm);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "bankId", new_bid);
+    msg_add_str(&req, "", "topic", "Mạng đa chọn");
+    msg_add_str(&req, "", "difficulty", "EASY");
+    msg_add_str(&req, "", "questionType", "MULTI");
+    msg_add_str(&req, "", "content", "Chọn 2 giao thức tầng Transport?");
+    msg_add_str(&req, "options.0.", "content", "TCP");
+    msg_add_bool(&req, "options.0.", "isCorrect", 1);
+    msg_add_str(&req, "options.1.", "content", "UDP");
+    msg_add_bool(&req, "options.1.", "isCorrect", 1);
+    msg_add_str(&req, "options.2.", "content", "IP");
+    msg_add_bool(&req, "options.2.", "isCorrect", 0);
+    msg_add_arr_len(&req, "options.", 3);
+    ASSERT_TRUE(handle_question_create(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create MULTI question");
+    long mqid = msg_long(&out, "id", 0);
+    long mopt1 = msg_arr_long(&out, "options", 0, "id", 0);
+    long mopt2 = msg_arr_long(&out, "options", 1, "id", 0);
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *qf = cJSON_CreateObject();
-    cJSON_AddNumberToObject(qf, "bankId", (double)new_bid);
-    cJSON_AddStringToObject(qf, "topic", "Mạng điền từ");
-    cJSON_AddStringToObject(qf, "difficulty", "MEDIUM");
-    cJSON_AddStringToObject(qf, "questionType", "FILL");
-    cJSON_AddStringToObject(qf, "content", "Cổng mặc định HTTP là số mấy?");
-    cJSON *qf_opts = cJSON_CreateArray();
-    cJSON *fo1 = cJSON_CreateObject(); cJSON_AddStringToObject(fo1, "content", "80"); cJSON_AddBoolToObject(fo1, "isCorrect", 1);
-    cJSON_AddItemToArray(qf_opts, fo1);
-    cJSON_AddItemToObject(qf, "options", qf_opts);
-    ASSERT_TRUE(handle_question_create(&teacher_cli, qf, &out, err, sizeof(err)) == 1, "create FILL question");
-    long fqid = json_long(out, "id", 0);
-    cJSON_Delete(qf);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "bankId", new_bid);
+    msg_add_str(&req, "", "topic", "Mạng điền từ");
+    msg_add_str(&req, "", "difficulty", "MEDIUM");
+    msg_add_str(&req, "", "questionType", "FILL");
+    msg_add_str(&req, "", "content", "Cổng mặc định HTTP là số mấy?");
+    msg_add_str(&req, "options.0.", "content", "80");
+    msg_add_bool(&req, "options.0.", "isCorrect", 1);
+    msg_add_arr_len(&req, "options.", 1);
+    ASSERT_TRUE(handle_question_create(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create FILL question");
+    long fqid = msg_long(&out, "id", 0);
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     /* Create room referencing new_bid, start room, take exam, check isCorrect hidden while IN_PROGRESS */
-    cJSON *cr_mf = cJSON_CreateObject();
-    cJSON_AddStringToObject(cr_mf, "roomCode", "MF100");
-    cJSON_AddStringToObject(cr_mf, "name", "Phòng Multi Fill");
-    cJSON_AddNumberToObject(cr_mf, "bankId", (double)new_bid);
-    cJSON_AddNumberToObject(cr_mf, "durationSeconds", 600);
-    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, cr_mf, &out, err, sizeof(err)) == 1, "create bank room");
-    ASSERT_TRUE(json_int(out, "totalQuestions", 0) == 2, "bank room derives 2 questions");
-    cJSON_Delete(cr_mf);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "MF100");
+    msg_add_str(&req, "", "name", "Phòng Multi Fill");
+    msg_add_long(&req, "", "bankId", new_bid);
+    msg_add_int(&req, "", "durationSeconds", 600);
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create bank room");
+    ASSERT_TRUE(msg_int(&out, "totalQuestions", 0) == 2, "bank room derives 2 questions");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sr_mf = cJSON_CreateObject();
-    cJSON_AddStringToObject(sr_mf, "roomCode", "MF100");
-    ASSERT_TRUE(handle_room_start(&teacher_cli, sr_mf, &out, err, sizeof(err)) == 1, "start MF100");
-    cJSON_Delete(sr_mf);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "roomCode", "MF100");
+    ASSERT_TRUE(handle_room_start(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "start MF100");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sa_mf = cJSON_CreateObject();
-    cJSON_AddStringToObject(sa_mf, "mode", "EXAM");
-    cJSON_AddStringToObject(sa_mf, "roomCode", "MF100");
-    ASSERT_TRUE(handle_attempt_start(&student_cli, sa_mf, &out, err, sizeof(err)) == 1, "start MF100 attempt");
-    long mf_aid = json_long(out, "attemptId", 0);
-    const cJSON *inprog_qs = cJSON_GetObjectItemCaseSensitive(out, "questions");
-    ASSERT_TRUE(cJSON_GetArraySize(inprog_qs) == 2, "2 questions in MF100");
-    const cJSON *first_opt = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(inprog_qs, 0), "options"), 0);
-    ASSERT_TRUE(cJSON_GetObjectItemCaseSensitive(first_opt, "isCorrect") == NULL, "must NOT leak isCorrect IN_PROGRESS");
-    cJSON_Delete(sa_mf);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_str(&req, "", "mode", "EXAM");
+    msg_add_str(&req, "", "roomCode", "MF100");
+    ASSERT_TRUE(handle_attempt_start(&student_cli, &req, &out, err, sizeof(err)) == 1, "start MF100 attempt");
+    long mf_aid = msg_long(&out, "attemptId", 0);
+    ASSERT_TRUE(msg_arr_len(&out, "questions") == 2, "2 questions in MF100");
+    ASSERT_TRUE(!msg_has(&out, "questions.0.options.0.isCorrect"), "must NOT leak isCorrect IN_PROGRESS");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *ans_m = cJSON_CreateObject();
-    cJSON_AddNumberToObject(ans_m, "attemptId", (double)mf_aid);
-    cJSON_AddNumberToObject(ans_m, "questionId", (double)mqid);
-    cJSON *s_ids = cJSON_CreateArray();
-    cJSON_AddItemToArray(s_ids, cJSON_CreateNumber((double)mopt1));
-    cJSON_AddItemToArray(s_ids, cJSON_CreateNumber((double)mopt2));
-    cJSON_AddItemToObject(ans_m, "selectedOptionIds", s_ids);
-    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, ans_m, &out, err, sizeof(err)) == 1, "save MULTI");
-    cJSON_Delete(ans_m);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", mf_aid);
+    msg_add_long(&req, "", "questionId", mqid);
+    msg_add_arr_long(&req, "selectedOptionIds.", 0, mopt1);
+    msg_add_arr_long(&req, "selectedOptionIds.", 1, mopt2);
+    msg_add_arr_len(&req, "selectedOptionIds.", 2);
+    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, &req, &out, err, sizeof(err)) == 1, "save MULTI");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *ans_f = cJSON_CreateObject();
-    cJSON_AddNumberToObject(ans_f, "attemptId", (double)mf_aid);
-    cJSON_AddNumberToObject(ans_f, "questionId", (double)fqid);
-    cJSON_AddStringToObject(ans_f, "answerText", "  80 ");
-    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, ans_f, &out, err, sizeof(err)) == 1, "save FILL");
-    cJSON_Delete(ans_f);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", mf_aid);
+    msg_add_long(&req, "", "questionId", fqid);
+    msg_add_str(&req, "", "answerText", "  80 ");
+    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, &req, &out, err, sizeof(err)) == 1, "save FILL");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *sub_mf = cJSON_CreateObject();
-    cJSON_AddNumberToObject(sub_mf, "attemptId", (double)mf_aid);
-    ASSERT_TRUE(handle_attempt_submit_exam(&student_cli, sub_mf, &out, err, sizeof(err)) == 1, "submit MF100");
-    ASSERT_TRUE(json_int(out, "correctCount", 0) == 2, "both MULTI & FILL graded correct");
-    ASSERT_TRUE(json_int(out, "score10", 0) == 10, "score10 == 10");
-    cJSON_Delete(sub_mf);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", mf_aid);
+    msg_add_long(&req, "", "questionId", fqid);
+    msg_add_bool(&req, "", "isFlagged", 1);
+    ASSERT_TRUE(handle_attempt_toggle_flag(&student_cli, &req, &out, err, sizeof(err)) == 1, "toggle flag");
+    ASSERT_TRUE(msg_bool(&out, "isFlagged", 0) == 1, "flag returned true");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *res_req = cJSON_CreateObject();
-    cJSON_AddStringToObject(res_req, "action", "results");
-    cJSON_AddStringToObject(res_req, "roomCode", "MF100");
-    ASSERT_TRUE(handle_room_admin(&teacher_cli, res_req, &out, err, sizeof(err)) == 1, "room results");
-    ASSERT_TRUE(cJSON_IsArray(out) && cJSON_GetArraySize(out) >= 1, "room results non-empty");
-    cJSON_Delete(res_req);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", mf_aid);
+    ASSERT_TRUE(handle_attempt_tab_switch(&student_cli, &req, &out, err, sizeof(err)) == 1, "tab switch");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
-    cJSON *log_req = cJSON_CreateObject();
-    cJSON_AddStringToObject(log_req, "action", "logs");
-    cJSON_AddStringToObject(log_req, "roomCode", "MF100");
-    ASSERT_TRUE(handle_room_admin(&teacher_cli, log_req, &out, err, sizeof(err)) == 1, "room logs");
-    ASSERT_TRUE(cJSON_IsArray(out) && cJSON_GetArraySize(out) >= 1, "room logs non-empty");
-    cJSON_Delete(log_req);
-    cJSON_Delete(out);
-    out = NULL;
+    msg_add_long(&req, "", "attemptId", mf_aid);
+    ASSERT_TRUE(handle_attempt_submit_exam(&student_cli, &req, &out, err, sizeof(err)) == 1, "submit MF100");
+    ASSERT_TRUE(msg_int(&out, "correctCount", 0) == 2, "both MULTI & FILL graded correct");
+    ASSERT_TRUE(msg_int(&out, "score10", 0) == 10, "score10 == 10");
+    int ans_len = msg_arr_len(&out, "answers");
+    int found_flagged = 0;
+    for (int i = 0; i < ans_len; i++) {
+        if (msg_arr_long(&out, "answers", i, "questionId", 0) == fqid &&
+            msg_arr_bool(&out, "answers", i, "isFlagged", 0) == 1) {
+            found_flagged = 1;
+        }
+    }
+    ASSERT_TRUE(found_flagged == 1, "persisted isFlagged returned on submit");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    msg_add_str(&req, "", "roomCode", "MF100");
+    ASSERT_TRUE(handle_room_list(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "MF100 detail");
+    ASSERT_TRUE(msg_arr_len(&out, "monitorRows") >= 1, "monitorRows populated");
+    ASSERT_TRUE(msg_arr_int(&out, "monitorRows", 0, "tabSwitchCount", 0) >= 1, "tabSwitchCount >= 1");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    msg_add_str(&req, "", "action", "results");
+    msg_add_str(&req, "", "roomCode", "MF100");
+    ASSERT_TRUE(handle_room_results(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "room results");
+    ASSERT_TRUE(msg_arr_len(&out, "") >= 1, "room results non-empty");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    msg_add_str(&req, "", "action", "logs");
+    msg_add_str(&req, "", "roomCode", "MF100");
+    ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "room logs");
+    ASSERT_TRUE(msg_arr_len(&out, "") >= 1, "room logs non-empty");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    /* 6. PRIVATE room enforcement, server stats, and session logout */
+    msg_add_str(&req, "", "roomCode", "PRV99");
+    msg_add_str(&req, "", "name", "Phòng Riêng Tư");
+    msg_add_str(&req, "", "topic", "Mạng máy tính");
+    msg_add_int(&req, "", "easyCount", 1);
+    msg_add_str(&req, "", "visibility", "PRIVATE");
+    msg_add_int(&req, "", "durationSeconds", 300);
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "create PRIVATE room");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    ASSERT_TRUE(handle_room_list(&student_cli, &req, &out, err, sizeof(err)) == 1, "student list rooms");
+    int room_len = msg_arr_len(&out, "");
+    int saw_prv = 0;
+    for (int i = 0; i < room_len; i++) {
+        if (strcmp(msg_arr_str(&out, "", i, "roomCode", ""), "PRV99") == 0) saw_prv = 1;
+    }
+    ASSERT_TRUE(saw_prv == 0, "unassigned student must not see PRIVATE room");
+    msg_free_fields(&out);
+
+    msg_add_str(&req, "", "roomCode", "PRV99");
+    ASSERT_TRUE(handle_room_join_or_leave(&student_cli, &req, &out, err, sizeof(err)) == 0, "block unassigned join PRIVATE");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    msg_add_str(&req, "", "action", "assign");
+    msg_add_str(&req, "", "roomCode", "PRV99");
+    msg_add_arr_long(&req, "studentIds.", 0, student_cli.user_id);
+    msg_add_arr_len(&req, "studentIds.", 1);
+    ASSERT_TRUE(handle_student_admin(&teacher_cli, &req, &out, err, sizeof(err)) == 1, "assign student to PRIVATE room");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    ASSERT_TRUE(handle_room_list(&student_cli, &req, &out, err, sizeof(err)) == 1, "assigned student lists rooms");
+    room_len = msg_arr_len(&out, "");
+    saw_prv = 0;
+    for (int i = 0; i < room_len; i++) {
+        if (strcmp(msg_arr_str(&out, "", i, "roomCode", ""), "PRV99") == 0) saw_prv = 1;
+    }
+    ASSERT_TRUE(saw_prv == 1, "assigned student sees PRIVATE room");
+    msg_free_fields(&out);
+
+    msg_add_str(&req, "", "roomCode", "PRV99");
+    ASSERT_TRUE(handle_room_join_or_leave(&student_cli, &req, &out, err, sizeof(err)) == 1, "assigned student joins PRIVATE room");
+    msg_free_fields(&out);
+    msg_add_str(&req, "", "action", "leave");
+    ASSERT_TRUE(handle_room_join_or_leave(&student_cli, &req, &out, err, sizeof(err)) == 1, "student leaves PRIVATE room");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
+
+    ASSERT_TRUE(handle_server_stats(&teacher_cli, &req, &out) == 1, "server stats");
+    ASSERT_TRUE(msg_int(&out, "activeSessions", 0) >= 2, "at least 2 active sessions");
+    ASSERT_TRUE(msg_int(&out, "totalAuditLogs", 0) >= 1, "audit logs counted");
+    msg_free_fields(&out);
+
+    char stu_tok[65];
+    snprintf(stu_tok, sizeof(stu_tok), "%s", student_cli.token);
+    AuthSession chk_sess;
+    ASSERT_TRUE(session_lookup(stu_tok, &chk_sess) == 1, "student token active before logout");
+    msg_add_str(&req, "", "action", "logout");
+    ASSERT_TRUE(handle_auth_login(&student_cli, &req, &out, err, sizeof(err)) == 1, "student logout");
+    ASSERT_TRUE(msg_bool(&out, "loggedOut", 0) == 1, "loggedOut flag");
+    ASSERT_TRUE(session_lookup(stu_tok, &chk_sess) == 0, "student token invalidated after logout");
+    msg_free_fields(&req);
+    msg_free_fields(&out);
 
     db_close();
     unlink(tmp_db);

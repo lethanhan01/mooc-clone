@@ -20,6 +20,8 @@ logs/
 # C Server build & SQLite runtime journal files
 server/exam_server
 server/unit_tests
+client/backend/exam_client
+client/backend/client_unit_tests
 *.o
 *.db-wal
 *.db-shm

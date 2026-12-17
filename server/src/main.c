@@ -60,8 +60,12 @@ static void *timer_thread_fn(void *arg) {
 }
 
 int main(int argc, char **argv) {
-    int port = (argc >= 2) ? atoi(argv[1]) : 8080;
-    if (port <= 0 || port > 65535) port = 8080;
+    int port = 8080;
+    if (argc >= 2 && !parse_and_validate_port(argv[1], &port)) {
+        fprintf(stderr, "Lỗi: Cổng không hợp lệ '%s'. Cú pháp: %s [Port 1..65535]\n",
+                argv[1], argv[0]);
+        return 1;
+    }
 
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;
@@ -114,7 +118,7 @@ int main(int argc, char **argv) {
 
     printf("============================================================\n");
     printf("  mooc-clone Exam Server (Thuần C11 + SQLite3 WAL + OpenSSL)\n");
-    printf("  Đang lắng nghe TCP Socket (4B Length + JSON) tại cổng %d\n", port);
+    printf("  Đang lắng nghe TCP Socket (4B Length + MsgBuf Text) tại cổng %d\n", port);
     printf("============================================================\n");
     fflush(stdout);
 

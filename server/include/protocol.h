@@ -7,7 +7,7 @@
 
 #define MAX_FRAME_SIZE (4 * 1024 * 1024)
 
-/* Opcodes đồng bộ với client/src/services/gatewayClient.ts */
+/* Opcodes đồng bộ với client/frontend/src/services/gatewayClient.ts */
 #define OP_SYS_HANDSHAKE      0x00
 #define OP_AUTH_LOGIN_REQ     0x01
 #define OP_AUTH_LOGIN_RESP    0x02
@@ -37,7 +37,11 @@
 
 int send_all(int fd, const void *buf, size_t len);
 int recv_all(int fd, void *buf, size_t len);
-int send_json(int fd, pthread_mutex_t *send_lock, const char *json_str);
-char *recv_json(int fd);
+int send_buf(int fd, pthread_mutex_t *send_lock, const char *buf, size_t len);
+char *recv_buf(int fd, size_t *out_len);
+
+/* Tiện ích kiểm tra tham số và chuẩn hóa chuỗi theo chuẩn IT4062 */
+int parse_and_validate_port(const char *str, int *port);
+void trim_newline(char *str);
 
 #endif
