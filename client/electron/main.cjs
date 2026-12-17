@@ -165,9 +165,9 @@ function rejectAllPending(reason) {
 function startClientBackend() {
   if (agentProc && !agentProc.killed) return agentProc
 
-  const binPath = path.join(__dirname, '..', '..', 'backend', 'exam_client')
+  const binPath = path.join(__dirname, '..', 'native', 'build', 'exam_client')
   if (!fs.existsSync(binPath)) {
-    throw new Error('Chưa biên dịch Client Backend C. Hãy chạy: cd client/backend && make')
+    throw new Error('Chưa biên dịch Client Native C. Hãy chạy: cd client/native && make')
   }
 
   const realBin = fs.realpathSync(binPath)
@@ -196,7 +196,7 @@ function startClientBackend() {
       if (hdr.startsWith('READY ')) {
         stdoutAcc = stdoutAcc.subarray(nlIdx + 1)
         const parts = hdr.split(' ')
-        console.log(`[DESKTOP] Client Backend C sẵn sàng -> ${parts[1] || '127.0.0.1'}:${parts[2] || '8080'}`)
+        console.log(`[DESKTOP] Client Native C sẵn sàng -> ${parts[1] || '127.0.0.1'}:${parts[2] || '8080'}`)
         continue
       }
 
@@ -230,7 +230,7 @@ function startClientBackend() {
           clearTimeout(entry.timer)
           pending.delete(id)
           if (ok) entry.resolve(decodeMsgBuf(bodyText))
-          else entry.reject(new Error(bodyText || 'Lỗi giao tiếp TCP từ Client Backend C'))
+          else entry.reject(new Error(bodyText || 'Lỗi giao tiếp TCP từ Client Native C'))
         }
         continue
       }
@@ -246,7 +246,7 @@ function startClientBackend() {
 
   child.on('exit', (code) => {
     if (agentProc === child) agentProc = null
-    rejectAllPending(`Client Backend C đã dừng (mã ${code ?? 'null'})`)
+    rejectAllPending(`Client Native C đã dừng (mã ${code ?? 'null'})`)
   })
 
   return child
@@ -280,7 +280,7 @@ function sendAgentCommand(op, extra = {}) {
     const timer = setTimeout(() => {
       if (pending.has(id)) {
         pending.delete(id)
-        reject(new Error('Quá thời gian phản hồi từ Client Backend C'))
+        reject(new Error('Quá thời gian phản hồi từ Client Native C'))
       }
     }, 15000)
 
