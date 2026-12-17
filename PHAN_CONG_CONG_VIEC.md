@@ -7,28 +7,28 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 ## 0. Kiến trúc tổng quan & Hạ tầng dùng chung
 
 ### 0.1. Luồng kết nối mạng (100% không HTTP, không JSON trong code C)
-`Electron Desktop UI` ([client/frontend/electron/main.cjs](client/frontend/electron/main.cjs) + [client/frontend/dist](client/frontend/vite.config.ts)) ──(IPC + `stdin`/`stdout` text khung `RPC/RES/PUSH <len>`)──> `Client Backend thuần C` ([client/backend/src/main.c](client/backend/src/main.c)) ──(TCP `socket`/`connect`/`send_all`/`recv_all` 4-byte BE + `char buf[]` tới `<IP_MAY_CHU>:8080`)──> `Server thuần C` ([server/src/main.c](server/src/main.c)) ──> `SQLite3` ([server/sql/schema.sql](server/sql/schema.sql)).
+`Electron Desktop UI` ([client/electron/main.cjs](client/electron/main.cjs) + [client/dist](client/vite.config.ts)) ──(IPC + `stdin`/`stdout` text khung `RPC/RES/PUSH <len>`)──> `Client Native thuần C` ([client/native/src/main.c](client/native/src/main.c)) ──(TCP `socket`/`connect`/`send_all`/`recv_all` 4-byte BE + `char buf[]` tới `<IP_MAY_CHU>:8080`)──> `Server thuần C` ([server/src/core/main.c](server/src/core/main.c)) ──> `SQLite3` ([server/sql/schema.sql](server/sql/schema.sql)).
 
 ### 0.2. Các file hạ tầng dùng chung
 
 | Tầng | File | Vai trò & Hàm/Thành phần chính |
 | :--- | :--- | :--- |
-| **C Server - Entry & Socket** | [server/src/main.c](server/src/main.c) | Khởi tạo socket TCP, vòng lặp `accept()` tạo `pthread` theo từng client, background timer thread gọi `auto_finish_expired_rooms()`. |
-| **C Server - Framing & MsgBuf** | [server/include/protocol.h](server/include/protocol.h), [server/src/protocol.c](server/src/protocol.c), [server/include/msg_buf.h](server/include/msg_buf.h), [server/src/msg_buf.c](server/src/msg_buf.c) | Đóng khung gói tin 4-byte Big-Endian (`send_all`, `recv_all`, `send_buf`, `recv_buf`) chống dính/cắt gói TCP và parser buffer text `key=type:val` (`MsgBuf`, 195 dòng, 0% JSON). |
-| **C Server - Router & Session** | [server/include/server.h](server/include/server.h), [server/include/handlers.h](server/include/handlers.h), [server/src/session.c](server/src/session.c), [server/src/router.c](server/src/router.c) | Tách riêng quản lý phiên/quyền/broadcast ([session.c](server/src/session.c): `session_save`, `session_lookup`, `session_remove`, `resolve_actor_user_locked`, `require_uid`, `require_teacher`, `session_queue_broadcast`, `session_flush_broadcasts`, `push_broadcast_all`, `handle_server_stats`) và bộ điều phối opcode ([router.c](server/src/router.c): `server_handle_client`, `route_by_opcode` khóa/mở `g_db_mutex` tập trung). |
-| **C Server - SQLite & Schema** | [server/include/db.h](server/include/db.h), [server/src/db.c](server/src/db.c), [server/sql/schema.sql](server/sql/schema.sql) | Mở SQLite3 (`PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `sqlite3_busy_timeout`), chạy `schema.sql`, tự nâng cấp cột `attempt_answers.is_flagged`, cung cấp bộ helper prepared-statement (`db_query`, `db_exec`, `db_exec_insert`, `db_scalar_long`), tiện ích UTC (`format_iso_utc`, `now_iso_utc`) và `round2()`. |
+| **C Server - Entry & Socket** | [server/src/core/main.c](server/src/core/main.c) | Khởi tạo socket TCP, vòng lặp `accept()` tạo `pthread` theo từng client, background timer thread gọi `auto_finish_expired_rooms()`. |
+| **C Server - Framing & MsgBuf** | [server/include/protocol.h](server/include/protocol.h), [server/src/core/protocol.c](server/src/core/protocol.c), [server/include/msg_buf.h](server/include/msg_buf.h), [server/src/core/msg_buf.c](server/src/core/msg_buf.c) | Đóng khung gói tin 4-byte Big-Endian (`send_all`, `recv_all`, `send_buf`, `recv_buf`) chống dính/cắt gói TCP và parser buffer text `key=type:val` (`MsgBuf`, 195 dòng, 0% JSON). |
+| **C Server - Router & Session** | [server/include/server.h](server/include/server.h), [server/include/handlers.h](server/include/handlers.h), [server/src/core/session.c](server/src/core/session.c), [server/src/core/router.c](server/src/core/router.c) | Tách riêng quản lý phiên/quyền/broadcast ([session.c](server/src/core/session.c): `session_save`, `session_lookup`, `session_remove`, `resolve_actor_user_locked`, `require_uid`, `require_teacher`, `session_queue_broadcast`, `session_flush_broadcasts`, `push_broadcast_all`, `handle_server_stats`) và bộ điều phối opcode ([router.c](server/src/core/router.c): `server_handle_client`, `route_by_opcode` khóa/mở `g_db_mutex` tập trung). |
+| **C Server - SQLite & Schema** | [server/include/db.h](server/include/db.h), [server/src/core/db.c](server/src/core/db.c), [server/sql/schema.sql](server/sql/schema.sql) | Mở SQLite3 (`PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `sqlite3_busy_timeout`), chạy `schema.sql`, tự nâng cấp cột `attempt_answers.is_flagged`, cung cấp bộ helper prepared-statement (`db_query`, `db_exec`, `db_exec_insert`, `db_scalar_long`), tiện ích UTC (`format_iso_utc`, `now_iso_utc`) và `round2()`. |
 | **C Server - Build & Test** | [server/Makefile](server/Makefile), [server/tests/test_server.c](server/tests/test_server.c) | Biên dịch GCC chuẩn C11 (chỉ `-lsqlite3 -pthread`, không dùng thư viện toán hay crypto ngoài) và bộ unit test C (3/3 suites PASS). |
-| **Client Backend (Thuần C)** | [client/backend/Makefile](client/backend/Makefile), [client/backend/include/protocol.h](client/backend/include/protocol.h), [client/backend/include/client_agent.h](client/backend/include/client_agent.h), [client/backend/src/protocol.c](client/backend/src/protocol.c), [client/backend/src/tcp_session.c](client/backend/src/tcp_session.c), [client/backend/src/stdio_bridge.c](client/backend/src/stdio_bridge.c), [client/backend/src/main.c](client/backend/src/main.c), [client/backend/tests/test_client_backend.c](client/backend/tests/test_client_backend.c) | Tiến trình C đơn luồng `select()` (442 dòng ở 4 file `.c`, 0% `pthread`, 0 thư viện ngoài) theo chuẩn IT4062 nằm trong `client/backend/`: kết nối đơn giản qua `socket()` + `inet_pton()` + `connect()`, 1 `AgentSession` + `PendingReq[32]` + `DynBuf` dùng chung cho `rx` và `stdin`, đẩy trực tiếp lệnh qua `agent_send_async()` và chuyển tiếp `char buf[]` qua `stdin`/`stdout` với Electron (0% HTTP, 0% `cJSON`, 2/2 suites PASS). |
-| **Client Desktop & Core** | [client/frontend/electron/main.cjs](client/frontend/electron/main.cjs), [client/frontend/electron/preload.cjs](client/frontend/electron/preload.cjs), [client/frontend/vite.config.ts](client/frontend/vite.config.ts), [client/frontend/src/App.tsx](client/frontend/src/App.tsx), [client/frontend/src/main.tsx](client/frontend/src/main.tsx), [client/frontend/src/api.ts](client/frontend/src/api.ts), [client/frontend/src/routes.tsx](client/frontend/src/routes.tsx), [client/frontend/src/store.ts](client/frontend/src/store.ts), [client/frontend/src/types.ts](client/frontend/src/types.ts) | Electron chạy thẳng bản build `dist/index.html` (`HashRouter`) + IPC gọi `./exam_client`; toàn bộ `api.ts` (`GATEWAY_OPCODES`, `gatewayClient`, `*Service`, `queryKeys`, hooks React Query), `routes.tsx`, `store.ts` (`useAuthStore`, `useExamStore`) và `types.ts` được gom phẳng tại gốc `src/` (14 thư mục, 89 file, 7.542 dòng). |
-| **Client UI & Utils dùng chung** | [client/frontend/src/components/shared/PageStateCard.tsx](client/frontend/src/components/shared/PageStateCard.tsx), [client/frontend/src/components/shared/SearchFilterBar.tsx](client/frontend/src/components/shared/SearchFilterBar.tsx), [client/frontend/src/utils/room-status.ts](client/frontend/src/utils/room-status.ts), [client/frontend/src/utils/toast.tsx](client/frontend/src/utils/toast.tsx), [client/frontend/src/utils/csv.ts](client/frontend/src/utils/csv.ts), [client/frontend/src/utils/date.ts](client/frontend/src/utils/date.ts) | Khung trạng thái loading/empty, thanh lọc tìm kiếm, format trạng thái/thời gian, `parseCsvMatrix`, `parseStudentCsvRows`, `parseQuestionCsvRows`, `buildUtf8BomCsv`, `downloadCsvFile`. |
+| **Client Native (Thuần C)** | [client/native/Makefile](client/native/Makefile), [client/native/include/protocol.h](client/native/include/protocol.h), [client/native/include/client_agent.h](client/native/include/client_agent.h), [client/native/src/protocol.c](client/native/src/protocol.c), [client/native/src/tcp_session.c](client/native/src/tcp_session.c), [client/native/src/stdio_bridge.c](client/native/src/stdio_bridge.c), [client/native/src/main.c](client/native/src/main.c), [client/native/tests/test_client_backend.c](client/native/tests/test_client_backend.c) | Tiến trình C đơn luồng `select()` (442 dòng ở 4 file `.c`, 0% `pthread`, 0 thư viện ngoài) theo chuẩn IT4062 nằm trong `client/native/`: kết nối đơn giản qua `socket()` + `inet_pton()` + `connect()`, 1 `AgentSession` + `PendingReq[32]` + `DynBuf` dùng chung cho `rx` và `stdin`, đẩy trực tiếp lệnh qua `agent_send_async()` và chuyển tiếp `char buf[]` qua `stdin`/`stdout` với Electron (0% HTTP, 0% `cJSON`, 2/2 suites PASS). |
+| **Client Desktop & Core** | [client/electron/main.cjs](client/electron/main.cjs), [client/electron/preload.cjs](client/electron/preload.cjs), [client/vite.config.ts](client/vite.config.ts), [client/src/App.tsx](client/src/App.tsx), [client/src/main.tsx](client/src/main.tsx), [client/src/api.ts](client/src/api.ts), [client/src/routes.tsx](client/src/routes.tsx), [client/src/store.ts](client/src/store.ts), [client/src/types.ts](client/src/types.ts) | Electron chạy thẳng bản build `dist/index.html` (`HashRouter`) + IPC gọi `native/build/exam_client`; toàn bộ `api.ts` (`GATEWAY_OPCODES`, `gatewayClient`, `*Service`, `queryKeys`, hooks React Query), `routes.tsx`, `store.ts` (`useAuthStore`, `useExamStore`) và `types.ts` được gom phẳng tại gốc `src/` (14 thư mục, 89 file, 7.542 dòng). |
+| **Client UI & Utils dùng chung** | [client/src/components/shared/PageStateCard.tsx](client/src/components/shared/PageStateCard.tsx), [client/src/components/shared/SearchFilterBar.tsx](client/src/components/shared/SearchFilterBar.tsx), [client/src/utils/room-status.ts](client/src/utils/room-status.ts), [client/src/utils/toast.tsx](client/src/utils/toast.tsx), [client/src/utils/csv.ts](client/src/utils/csv.ts), [client/src/utils/date.ts](client/src/utils/date.ts) | Khung trạng thái loading/empty, thanh lọc tìm kiếm, format trạng thái/thời gian, `parseCsvMatrix`, `parseStudentCsvRows`, `parseQuestionCsvRows`, `buildUtf8BomCsv`, `downloadCsvFile`. |
 
 ### 0.3. Tóm tắt phạm vi theo thành viên
 
 | Thành viên | Trọng tâm phân hệ | File Backend C chính | Cụm Frontend chính |
 | :--- | :--- | :--- | :--- |
-| **NGƯỜI 1 — HƯNG (7,5đ)** | Tài khoản, Phân quyền, Hồ sơ, Nhập/Phân sinh viên, Log & Thống kê Socket, Lịch sử & Đồ thị | [auth_crypto.c](server/src/auth_crypto.c) (86), [auth_account.c](server/src/auth_account.c) (222), [student_admin.c](server/src/student_admin.c) (163), [log_history.c](server/src/log_history.c) (256), [auth.h](server/include/auth.h) (25) — **727 dòng `.c` (+25 `.h`)** | `pages/auth/*`, `pages/ProfilePage.tsx`, `pages/StudentPasswordChangeSection.tsx`, `pages/teacher/TeacherStudentsImportPage.tsx`, `TeacherRoomAssignPage.tsx`, `TeacherRoomLogsPage.tsx`, `TeacherSystemLogsPage.tsx`, `pages/student/StudentHistory*`, `components/shared/{ProtectedRoute,Sidebar,StudentTaskbar}`, `DashboardLayout` |
-| **NGƯỜI 2 — AN (7,5đ)** | Ngân hàng câu hỏi, Câu hỏi (lọc độ khó/CĐ) & Nhập CSV, Tổng quan GV, Tạo/Sửa/Mở phòng (`PUBLIC`/`PRIVATE`), Giám sát realtime & Kết quả KPI | [bank_manager.c](server/src/bank_manager.c) (231), [question_bank.c](server/src/question_bank.c) (251), [room_manager.c](server/src/room_manager.c) (377), [room_monitor.c](server/src/room_monitor.c) (200) — **1.059 dòng `.c`** | `pages/teacher/question-banks/*`, `pages/teacher/TeacherDashboardPage.tsx`, `TeacherRoomsPage.tsx`, `TeacherApiRoomCard.tsx`, `TeacherRoomCreatePage.tsx`, `TeacherRoomQuestionsPage.tsx`, `TeacherRoomMonitorPage.tsx`, `TeacherRoomResultsPage.tsx` |
-| **NGƯỜI 3 — KIÊN (7,5đ)** | Danh sách phòng SV, Phòng chờ, Làm bài thi live (đổi ĐA, lưu cờ `is_flagged`, cảnh báo rời tab `TAB_SWITCH`, đồng bộ giờ), Nộp bài/Chấm điểm/Xem lại, Luyện tập | [exam_waiting.c](server/src/exam_waiting.c) (94), [exam_session.c](server/src/exam_session.c) (351), [exam_grading.c](server/src/exam_grading.c) (376) — **821 dòng `.c`** | `pages/student/StudentDashboardPage.tsx`, `StudentWaitingRoomPage.tsx`, `StudentLiveExamPage.tsx`, `StudentExamSummaryPage.tsx`, `StudentExamReviewPage.tsx`, `StudentPractice*`, `components/exam/*`, `components/student/*`, `store.ts`, `layouts/ExamLayout.tsx` |
+| **NGƯỜI 1 — HƯNG (7,5đ)** | Tài khoản, Phân quyền, Hồ sơ, Nhập/Phân sinh viên, Log & Thống kê Socket, Lịch sử & Đồ thị | [auth_crypto.c](server/src/auth/auth_crypto.c) (86), [auth_account.c](server/src/auth/auth_account.c) (222), [student_admin.c](server/src/auth/student_admin.c) (163), [log_history.c](server/src/audit/log_history.c) (256), [auth.h](server/include/auth.h) (25) — **727 dòng `.c` (+25 `.h`)** | `pages/auth/*`, `pages/ProfilePage.tsx`, `pages/StudentPasswordChangeSection.tsx`, `pages/teacher/TeacherStudentsImportPage.tsx`, `TeacherRoomAssignPage.tsx`, `TeacherRoomLogsPage.tsx`, `TeacherSystemLogsPage.tsx`, `pages/student/StudentHistory*`, `components/shared/{ProtectedRoute,Sidebar,StudentTaskbar}`, `DashboardLayout` |
+| **NGƯỜI 2 — AN (7,5đ)** | Ngân hàng câu hỏi, Câu hỏi (lọc độ khó/CĐ) & Nhập CSV, Tổng quan GV, Tạo/Sửa/Mở phòng (`PUBLIC`/`PRIVATE`), Giám sát realtime & Kết quả KPI | [bank_manager.c](server/src/bank/bank_manager.c) (231), [question_bank.c](server/src/bank/question_bank.c) (251), [room_manager.c](server/src/room/room_manager.c) (377), [room_monitor.c](server/src/room/room_monitor.c) (200) — **1.059 dòng `.c`** | `pages/teacher/question-banks/*`, `pages/teacher/TeacherDashboardPage.tsx`, `TeacherRoomsPage.tsx`, `TeacherApiRoomCard.tsx`, `TeacherRoomCreatePage.tsx`, `TeacherRoomQuestionsPage.tsx`, `TeacherRoomMonitorPage.tsx`, `TeacherRoomResultsPage.tsx` |
+| **NGƯỜI 3 — KIÊN (7,5đ)** | Danh sách phòng SV, Phòng chờ, Làm bài thi live (đổi ĐA, lưu cờ `is_flagged`, cảnh báo rời tab `TAB_SWITCH`, đồng bộ giờ), Nộp bài/Chấm điểm/Xem lại, Luyện tập | [exam_waiting.c](server/src/exam/exam_waiting.c) (94), [exam_session.c](server/src/exam/exam_session.c) (351), [exam_grading.c](server/src/exam/exam_grading.c) (376) — **821 dòng `.c`** | `pages/student/StudentDashboardPage.tsx`, `StudentWaitingRoomPage.tsx`, `StudentLiveExamPage.tsx`, `StudentExamSummaryPage.tsx`, `StudentExamReviewPage.tsx`, `StudentPractice*`, `components/exam/*`, `components/student/*`, `store.ts`, `layouts/ExamLayout.tsx` |
 
 ---
 
@@ -39,17 +39,17 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Đăng ký tài khoản mới (họ tên, tên đăng nhập, email, mật khẩu tối thiểu 6 ký tự, xác nhận mật khẩu), kiểm tra trùng thông tin; đăng nhập bằng tên đăng nhập hoặc email và điều hướng thẳng vào trang chính theo vai trò (`teacher` / `student`).
 * **Các file xử lý:**
   * **Frontend (Pages, Routes, Layout):**
-    * [client/frontend/src/pages/auth/RegisterPage.tsx](client/frontend/src/pages/auth/RegisterPage.tsx) — Form đăng ký tài khoản & kiểm tra hợp lệ đầu vào.
-    * [client/frontend/src/pages/auth/LoginPage.tsx](client/frontend/src/pages/auth/LoginPage.tsx) — Form đăng nhập, cấu hình IP/Port kết nối TCP Server C (`Đổi máy chủ` -> `Kết nối TCP`) & điều hướng theo vai trò (`getHomePathForRoles`).
-    * [client/frontend/src/routes.tsx](client/frontend/src/routes.tsx) — Định tuyến `/login`, `/register`.
-    * [client/frontend/src/layouts/AuthLayout.tsx](client/frontend/src/layouts/AuthLayout.tsx) — Khung giao diện trang xác thực.
+    * [client/src/pages/auth/RegisterPage.tsx](client/src/pages/auth/RegisterPage.tsx) — Form đăng ký tài khoản & kiểm tra hợp lệ đầu vào.
+    * [client/src/pages/auth/LoginPage.tsx](client/src/pages/auth/LoginPage.tsx) — Form đăng nhập, cấu hình IP/Port kết nối TCP Server C (`Đổi máy chủ` -> `Kết nối TCP`) & điều hướng theo vai trò (`getHomePathForRoles`).
+    * [client/src/routes.tsx](client/src/routes.tsx) — Định tuyến `/login`, `/register`.
+    * [client/src/layouts/AuthLayout.tsx](client/src/layouts/AuthLayout.tsx) — Khung giao diện trang xác thực.
   * **State, API & Types:**
-    * [client/frontend/src/store.ts](client/frontend/src/store.ts) — Lưu trạng thái đăng nhập (`useAuthStore`, `getHomePathForRoles`, `mapAuthResponseToUser`).
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `authService` (`register`, `login`, `logout`).
-    * [client/frontend/src/types.ts](client/frontend/src/types.ts) — Kiểu dữ liệu auth request/response.
+    * [client/src/store.ts](client/src/store.ts) — Lưu trạng thái đăng nhập (`useAuthStore`, `getHomePathForRoles`, `mapAuthResponseToUser`).
+    * [client/src/api.ts](client/src/api.ts) — `authService` (`register`, `login`, `logout`).
+    * [client/src/types.ts](client/src/types.ts) — Kiểu dữ liệu auth request/response.
   * **Backend C & SQLite:**
-    * [server/include/auth.h](server/include/auth.h), [server/src/auth_crypto.c](server/src/auth_crypto.c) & [server/src/auth_account.c](server/src/auth_account.c) — `auth_random_hex()` (từ `/dev/urandom`), `auth_hash_password()` (băm SHA-256 qua `popen("sha256sum")`), `auth_verify_password()`, `user_exists_locked()`, `handle_auth_register()`, `handle_auth_login()` (bao gồm `action="logout"` thu hồi token và ghi log `LOGOUT`).
-    * [server/src/session.c](server/src/session.c) — Quản lý phiên token (`session_save`, `session_lookup`, `session_remove`).
+    * [server/include/auth.h](server/include/auth.h), [server/src/auth/auth_crypto.c](server/src/auth/auth_crypto.c) & [server/src/auth/auth_account.c](server/src/auth/auth_account.c) — `auth_random_hex()` (từ `/dev/urandom`), `auth_hash_password()` (băm SHA-256 qua `popen("sha256sum")`), `auth_verify_password()`, `user_exists_locked()`, `handle_auth_register()`, `handle_auth_login()` (bao gồm `action="logout"` thu hồi token và ghi log `LOGOUT`).
+    * [server/src/core/session.c](server/src/core/session.c) — Quản lý phiên token (`session_save`, `session_lookup`, `session_remove`).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `users`.
 
 ### 1.2. Kiểm soát quyền truy cập theo vai trò (1,0 điểm)
@@ -57,23 +57,23 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Chặn người chưa đăng nhập (đưa về `/login`), chặn truy cập chéo vai trò giữa Giáo viên và Sinh viên, và tự điều hướng trang gốc `/` về trang chính tương ứng.
 * **Các file xử lý:**
   * **Frontend (Route Guard & Routing):**
-    * [client/frontend/src/components/shared/ProtectedRoute.tsx](client/frontend/src/components/shared/ProtectedRoute.tsx) — Kiểm tra xác thực và `allowedRoles`.
-    * [client/frontend/src/routes.tsx](client/frontend/src/routes.tsx) — `RoleHomeRedirect`, `AppRoutes` và phân nhóm route theo vai trò `teacher` / `student`.
+    * [client/src/components/shared/ProtectedRoute.tsx](client/src/components/shared/ProtectedRoute.tsx) — Kiểm tra xác thực và `allowedRoles`.
+    * [client/src/routes.tsx](client/src/routes.tsx) — `RoleHomeRedirect`, `AppRoutes` và phân nhóm route theo vai trò `teacher` / `student`.
   * **Backend C:**
-    * [server/src/session.c](server/src/session.c) & [server/src/router.c](server/src/router.c) — `resolve_actor_user_locked()`, `require_uid()`, `require_teacher()`, kiểm tra token và vai trò ở tầng server trước khi gọi handler.
+    * [server/src/core/session.c](server/src/core/session.c) & [server/src/core/router.c](server/src/core/router.c) — `resolve_actor_user_locked()`, `require_uid()`, `require_teacher()`, kiểm tra token và vai trò ở tầng server trước khi gọi handler.
 
 ### 1.3. Quản lý hồ sơ cá nhân & Đổi mật khẩu (1,0 điểm)
 * **Tab liên quan:** `http://localhost:5173/profile`
 * **Mô tả:** Xem thông tin tài khoản và vai trò; chỉnh sửa họ tên hiển thị và email; riêng Sinh viên có mục đổi mật khẩu (kiểm tra mật khẩu cũ), Giáo viên không có mục đổi mật khẩu tại trang này.
 * **Các file xử lý:**
   * **Frontend (Pages & Routes):**
-    * [client/frontend/src/pages/ProfilePage.tsx](client/frontend/src/pages/ProfilePage.tsx) — Hiển thị vai trò, chỉnh sửa `fullName` & `email`, chỉ render phần đổi mật khẩu khi không phải giáo viên.
-    * [client/frontend/src/pages/StudentPasswordChangeSection.tsx](client/frontend/src/pages/StudentPasswordChangeSection.tsx) — Form đổi mật khẩu cho Sinh viên.
-    * [client/frontend/src/routes.tsx](client/frontend/src/routes.tsx) — Định tuyến `/profile`.
+    * [client/src/pages/ProfilePage.tsx](client/src/pages/ProfilePage.tsx) — Hiển thị vai trò, chỉnh sửa `fullName` & `email`, chỉ render phần đổi mật khẩu khi không phải giáo viên.
+    * [client/src/pages/StudentPasswordChangeSection.tsx](client/src/pages/StudentPasswordChangeSection.tsx) — Form đổi mật khẩu cho Sinh viên.
+    * [client/src/routes.tsx](client/src/routes.tsx) — Định tuyến `/profile`.
   * **API:**
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `authService` (`updateProfile`, `changePassword`).
+    * [client/src/api.ts](client/src/api.ts) — `authService` (`updateProfile`, `changePassword`).
   * **Backend C & SQLite:**
-    * [server/src/auth_account.c](server/src/auth_account.c) — `handle_auth_login()` điều phối `handle_get_me()`, `handle_update_profile()`, `handle_change_password()`.
+    * [server/src/auth/auth_account.c](server/src/auth/auth_account.c) — `handle_auth_login()` điều phối `handle_get_me()`, `handle_update_profile()`, `handle_change_password()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `users`.
 
 ### 1.4. Nhập danh sách sinh viên hàng loạt (0,5 điểm)
@@ -81,12 +81,12 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Thêm thủ công từng tài khoản sinh viên (kiểm tra trùng MSSV/username, email) và dán CSV (`username,fullName,email`) để tạo nhanh nhiều sinh viên cùng lúc.
 * **Các file xử lý:**
   * **Frontend & Utils:**
-    * [client/frontend/src/pages/teacher/TeacherStudentsImportPage.tsx](client/frontend/src/pages/teacher/TeacherStudentsImportPage.tsx) — Form thêm thủ công, vùng dán CSV + xem trước và danh sách sinh viên.
-    * [client/frontend/src/utils/csv.ts](client/frontend/src/utils/csv.ts) — `parseCsvMatrix`, `parseStudentCsvRows`.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/teacher/TeacherStudentsImportPage.tsx](client/src/pages/teacher/TeacherStudentsImportPage.tsx) — Form thêm thủ công, vùng dán CSV + xem trước và danh sách sinh viên.
+    * [client/src/utils/csv.ts](client/src/utils/csv.ts) — `parseCsvMatrix`, `parseStudentCsvRows`.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useStudentsListQuery`, `useImportStudentsMutation`, `useDeleteStudentMutation`, `studentAdminService` (`listStudents`, `importStudents`, `deleteStudent`).
   * **Backend C & SQLite:**
-    * [server/src/student_admin.c](server/src/student_admin.c) — `handle_student_admin()` (`list`, `import` hàng loạt, `delete`).
+    * [server/src/auth/student_admin.c](server/src/auth/student_admin.c) — `handle_student_admin()` (`list`, `import` hàng loạt, `delete`).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `users`.
 
 ### 1.5. Phân danh sách sinh viên vào phòng thi (1,0 điểm)
@@ -94,13 +94,13 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Tìm kiếm sinh viên theo tên/MSSV để gán vào phòng thi, dán nhanh CSV thí sinh riêng cho từng phòng, và xóa sinh viên khỏi danh sách phân công.
 * **Các file xử lý:**
   * **Frontend & Utils:**
-    * [client/frontend/src/pages/teacher/TeacherRoomAssignPage.tsx](client/frontend/src/pages/teacher/TeacherRoomAssignPage.tsx) — Tìm kiếm SV, gán chọn/bỏ gán và nhập CSV thí sinh theo phòng.
-    * [client/frontend/src/utils/csv.ts](client/frontend/src/utils/csv.ts) — `parseCsvMatrix`, `parseStudentCsvRows`.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/teacher/TeacherRoomAssignPage.tsx](client/src/pages/teacher/TeacherRoomAssignPage.tsx) — Tìm kiếm SV, gán chọn/bỏ gán và nhập CSV thí sinh theo phòng.
+    * [client/src/utils/csv.ts](client/src/utils/csv.ts) — `parseCsvMatrix`, `parseStudentCsvRows`.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useRoomDetailQuery`, `useAssignRoomStudentsMutation`, `useImportAssignRoomMutation`, `useStudentsListQuery`, `useDeleteStudentMutation`, `roomService` (`assignStudentsToRoom`, `importAssignStudentsToRoom`).
   * **Backend C & SQLite:**
-    * [server/src/student_admin.c](server/src/student_admin.c) — `handle_student_admin()` (xử lý trực tiếp `assign` / `assign-room` và `import-assign` / `import-room-csv`).
-    * [server/src/router.c](server/src/router.c) — Điều phối `OP_ROOM_ADMIN_REQ` (`assign` / `import-assign`) trực tiếp vào `handle_student_admin()`.
+    * [server/src/auth/student_admin.c](server/src/auth/student_admin.c) — `handle_student_admin()` (xử lý trực tiếp `assign` / `assign-room` và `import-assign` / `import-room-csv`).
+    * [server/src/core/router.c](server/src/core/router.c) — Điều phối `OP_ROOM_ADMIN_REQ` (`assign` / `import-assign`) trực tiếp vào `handle_student_admin()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `room_members`, `exam_rooms`, `users`.
 
 ### 1.6. Ghi log hoạt động & Nhật ký hệ thống (1,5 điểm)
@@ -108,14 +108,14 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Tự động ghi các thao tác quan trọng kèm người thực hiện và thời gian; xem, tìm kiếm và làm mới nhật ký toàn hệ thống cũng như nhật ký riêng trong từng phòng thi.
 * **Các file xử lý:**
   * **Frontend:**
-    * [client/frontend/src/pages/teacher/TeacherSystemLogsPage.tsx](client/frontend/src/pages/teacher/TeacherSystemLogsPage.tsx) — Bảng nhật ký kiểm toán toàn hệ thống, ô tìm kiếm, nút làm mới và 3 thẻ `StatCard` thống kê socket/phiên/log trực tiếp từ `gatewayClient.getServerStats()`.
-    * [client/frontend/src/pages/teacher/TeacherRoomLogsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomLogsPage.tsx) — Nhật ký hoạt động chi tiết theo từng phòng thi (polling cập nhật).
+    * [client/src/pages/teacher/TeacherSystemLogsPage.tsx](client/src/pages/teacher/TeacherSystemLogsPage.tsx) — Bảng nhật ký kiểm toán toàn hệ thống, ô tìm kiếm, nút làm mới và 3 thẻ `StatCard` thống kê socket/phiên/log trực tiếp từ `gatewayClient.getServerStats()`.
+    * [client/src/pages/teacher/TeacherRoomLogsPage.tsx](client/src/pages/teacher/TeacherRoomLogsPage.tsx) — Nhật ký hoạt động chi tiết theo từng phòng thi (polling cập nhật).
   * **Hooks, Service & Types:**
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `useAuditLogsQuery`, `useRoomLogsQuery`, `auditService.getLogs`, `roomService.getRoomLogs`.
-    * [client/frontend/src/types.ts](client/frontend/src/types.ts) — `AuditLogResponse`, `ServerStatsDto`.
+    * [client/src/api.ts](client/src/api.ts) — `useAuditLogsQuery`, `useRoomLogsQuery`, `auditService.getLogs`, `roomService.getRoomLogs`.
+    * [client/src/types.ts](client/src/types.ts) — `AuditLogResponse`, `ServerStatsDto`.
   * **Backend C & SQLite:**
-    * [server/src/log_history.c](server/src/log_history.c) — `log_activity_locked()`, `handle_get_audit_logs()` (hỗ trợ cả log toàn hệ thống và log theo từng phòng).
-    * [server/src/session.c](server/src/session.c) & [server/src/router.c](server/src/router.c) — Điều phối `OP_ROOM_ADMIN_REQ` (`action="logs"`) / `OP_ROOM_LIST_REQ` (`type="audit-logs"`) vào `handle_get_audit_logs()`, và `OP_PING` (`action="stats"`) vào `handle_server_stats()`.
+    * [server/src/audit/log_history.c](server/src/audit/log_history.c) — `log_activity_locked()`, `handle_get_audit_logs()` (hỗ trợ cả log toàn hệ thống và log theo từng phòng).
+    * [server/src/core/session.c](server/src/core/session.c) & [server/src/core/router.c](server/src/core/router.c) — Điều phối `OP_ROOM_ADMIN_REQ` (`action="logs"`) / `OP_ROOM_LIST_REQ` (`type="audit-logs"`) vào `handle_get_audit_logs()`, và `OP_PING` (`action="stats"`) vào `handle_server_stats()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `audit_logs`.
 
 ### 1.7. Lưu trữ thông tin bài thi, Lịch sử & Đồ thị thống kê (0,5 điểm)
@@ -123,27 +123,27 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Lưu trữ lịch sử thi chính thức và luyện tập của sinh viên; lọc theo môn học ở Server C; Server C tính sẵn thống kê KPI tổng hợp (`summary`) & điểm TB theo từng môn (`subjectAverages`), Frontend nhận dữ liệu sẵn để hiển thị thẻ và vẽ biểu đồ tiến bộ theo thời gian + điểm TB theo từng môn.
 * **Các file xử lý:**
   * **Frontend & Utils:**
-    * [client/frontend/src/pages/student/StudentHistoryPage.tsx](client/frontend/src/pages/student/StudentHistoryPage.tsx) — Trang lịch sử, bộ lọc theo môn và 4 thẻ `StatCard` đọc trực tiếp `summary` từ Server C.
-    * [client/frontend/src/pages/student/StudentHistoryCharts.tsx](client/frontend/src/pages/student/StudentHistoryCharts.tsx) & [client/frontend/src/pages/student/StudentHistoryChartTooltips.tsx](client/frontend/src/pages/student/StudentHistoryChartTooltips.tsx) — Vẽ `AreaChart` (tiến bộ theo thời gian) và `BarChart` (điểm TB theo môn từ `subjectAverages`) bằng `recharts`.
-    * [client/frontend/src/pages/student/StudentHistoryTable.tsx](client/frontend/src/pages/student/StudentHistoryTable.tsx) — Bảng danh sách các lần làm bài & liên kết xem lại/chi tiết.
-    * [client/frontend/src/pages/student/student-history.utils.ts](client/frontend/src/pages/student/student-history.utils.ts) — `buildChronologicalChartData`, `attemptStatusLabel`, `ALL_SUBJECTS_VALUE`.
+    * [client/src/pages/student/StudentHistoryPage.tsx](client/src/pages/student/StudentHistoryPage.tsx) — Trang lịch sử, bộ lọc theo môn và 4 thẻ `StatCard` đọc trực tiếp `summary` từ Server C.
+    * [client/src/pages/student/StudentHistoryCharts.tsx](client/src/pages/student/StudentHistoryCharts.tsx) & [client/src/pages/student/StudentHistoryChartTooltips.tsx](client/src/pages/student/StudentHistoryChartTooltips.tsx) — Vẽ `AreaChart` (tiến bộ theo thời gian) và `BarChart` (điểm TB theo môn từ `subjectAverages`) bằng `recharts`.
+    * [client/src/pages/student/StudentHistoryTable.tsx](client/src/pages/student/StudentHistoryTable.tsx) — Bảng danh sách các lần làm bài & liên kết xem lại/chi tiết.
+    * [client/src/pages/student/student-history.utils.ts](client/src/pages/student/student-history.utils.ts) — `buildChronologicalChartData`, `attemptStatusLabel`, `ALL_SUBJECTS_VALUE`.
   * **Hooks, Service & Types:**
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `useMyAttemptsQuery`, `attemptService.getMyAttempts`.
-    * [client/frontend/src/types.ts](client/frontend/src/types.ts) — `AttemptHistoryResponse`, `AttemptHistoryItem`, `HistorySummaryStats`, `SubjectAveragePoint`.
+    * [client/src/api.ts](client/src/api.ts) — `useMyAttemptsQuery`, `attemptService.getMyAttempts`.
+    * [client/src/types.ts](client/src/types.ts) — `AttemptHistoryResponse`, `AttemptHistoryItem`, `HistorySummaryStats`, `SubjectAveragePoint`.
   * **Backend C & SQLite:**
-    * [server/src/log_history.c](server/src/log_history.c) — `handle_get_my_attempts()` (lọc môn học, tính `summary`, `availableSubjects` & `subjectAverages` trên C).
+    * [server/src/audit/log_history.c](server/src/audit/log_history.c) — `handle_get_my_attempts()` (lọc môn học, tính `summary`, `availableSubjects` & `subjectAverages` trên C).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_attempts`, `exam_rooms`, `subjects`.
 
 ### 1.8. Giao diện đồ họa — Tài khoản, Hồ sơ, Sinh viên, Nhật ký, Lịch sử & Khung điều hướng chung (1,0 điểm)
 * **Các file xử lý (Tiếng Việt, Responsive máy tính & điện thoại):**
   * **Khung điều hướng & Layout chung:**
-    * [client/frontend/src/layouts/DashboardLayout.tsx](client/frontend/src/layouts/DashboardLayout.tsx) — Tự chuyển đổi khung `Sidebar` (Giáo viên) và `StudentTaskbar` (Sinh viên).
-    * [client/frontend/src/components/shared/Sidebar.tsx](client/frontend/src/components/shared/Sidebar.tsx) (`getMoocNavSections`).
-    * [client/frontend/src/components/shared/StudentTaskbar.tsx](client/frontend/src/components/shared/StudentTaskbar.tsx), [client/frontend/src/components/shared/Topbar.tsx](client/frontend/src/components/shared/Topbar.tsx), [client/frontend/src/components/shared/TopbarAvatarDropdown.tsx](client/frontend/src/components/shared/TopbarAvatarDropdown.tsx).
-    * [client/frontend/src/components/shared/ErrorBoundary.tsx](client/frontend/src/components/shared/ErrorBoundary.tsx), [client/frontend/src/components/shared/NotificationUI.tsx](client/frontend/src/components/shared/NotificationUI.tsx), [client/frontend/src/components/shared/Spinner.tsx](client/frontend/src/components/shared/Spinner.tsx).
+    * [client/src/layouts/DashboardLayout.tsx](client/src/layouts/DashboardLayout.tsx) — Tự chuyển đổi khung `Sidebar` (Giáo viên) và `StudentTaskbar` (Sinh viên).
+    * [client/src/components/shared/Sidebar.tsx](client/src/components/shared/Sidebar.tsx) (`getMoocNavSections`).
+    * [client/src/components/shared/StudentTaskbar.tsx](client/src/components/shared/StudentTaskbar.tsx), [client/src/components/shared/Topbar.tsx](client/src/components/shared/Topbar.tsx), [client/src/components/shared/TopbarAvatarDropdown.tsx](client/src/components/shared/TopbarAvatarDropdown.tsx).
+    * [client/src/components/shared/ErrorBoundary.tsx](client/src/components/shared/ErrorBoundary.tsx), [client/src/components/shared/NotificationUI.tsx](client/src/components/shared/NotificationUI.tsx), [client/src/components/shared/Spinner.tsx](client/src/components/shared/Spinner.tsx).
   * **UI & Styling phần Người 1:**
-    * [client/frontend/src/pages/auth/LoginPage.tsx](client/frontend/src/pages/auth/LoginPage.tsx), [client/frontend/src/pages/auth/RegisterPage.tsx](client/frontend/src/pages/auth/RegisterPage.tsx), [client/frontend/src/pages/ProfilePage.tsx](client/frontend/src/pages/ProfilePage.tsx), [client/frontend/src/pages/teacher/TeacherStudentsImportPage.tsx](client/frontend/src/pages/teacher/TeacherStudentsImportPage.tsx), [client/frontend/src/pages/teacher/TeacherRoomAssignPage.tsx](client/frontend/src/pages/teacher/TeacherRoomAssignPage.tsx), [client/frontend/src/pages/teacher/TeacherSystemLogsPage.tsx](client/frontend/src/pages/teacher/TeacherSystemLogsPage.tsx), [client/frontend/src/pages/teacher/TeacherRoomLogsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomLogsPage.tsx), [client/frontend/src/pages/student/StudentHistoryPage.tsx](client/frontend/src/pages/student/StudentHistoryPage.tsx).
-    * [client/frontend/src/styles/globals.css](client/frontend/src/styles/globals.css), [client/frontend/src/styles/tokens.css](client/frontend/src/styles/tokens.css).
+    * [client/src/pages/auth/LoginPage.tsx](client/src/pages/auth/LoginPage.tsx), [client/src/pages/auth/RegisterPage.tsx](client/src/pages/auth/RegisterPage.tsx), [client/src/pages/ProfilePage.tsx](client/src/pages/ProfilePage.tsx), [client/src/pages/teacher/TeacherStudentsImportPage.tsx](client/src/pages/teacher/TeacherStudentsImportPage.tsx), [client/src/pages/teacher/TeacherRoomAssignPage.tsx](client/src/pages/teacher/TeacherRoomAssignPage.tsx), [client/src/pages/teacher/TeacherSystemLogsPage.tsx](client/src/pages/teacher/TeacherSystemLogsPage.tsx), [client/src/pages/teacher/TeacherRoomLogsPage.tsx](client/src/pages/teacher/TeacherRoomLogsPage.tsx), [client/src/pages/student/StudentHistoryPage.tsx](client/src/pages/student/StudentHistoryPage.tsx).
+    * [client/src/styles/globals.css](client/src/styles/globals.css), [client/src/styles/tokens.css](client/src/styles/tokens.css).
 
 ---
 
@@ -159,22 +159,22 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Tạo mới, nhân bản, sửa tên/môn học, xóa bộ đề và lọc theo môn; thêm/sửa/xóa câu hỏi 1 hoặc nhiều đáp án đúng (tự nhận diện khi chọn nhiều đáp án đúng); gắn độ khó (`EASY / MEDIUM / HARD`) & nhiều chủ đề; tìm/lọc câu hỏi theo từ khóa, chủ đề, độ khó, đáp án; nạp hàng loạt CSV có xem trước số lượng câu.
 * **Các file xử lý:**
   * **Frontend (Pages, Components & Utils):**
-    * [client/frontend/src/pages/teacher/question-banks/TeacherQuestionBanksPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionBanksPage.tsx) — Danh sách bộ đề, lọc môn, tạo mới, nhân bản, xóa bộ đề.
-    * [client/frontend/src/pages/teacher/question-banks/TeacherQuestionBankDetailPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionBankDetailPage.tsx) — Chi tiết bộ đề, sửa tên/môn học, tìm kiếm từ khóa + bộ lọc dropdown theo **độ khó & chủ đề**, xóa câu hỏi.
-    * [client/frontend/src/pages/teacher/question-banks/TeacherQuestionFormPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionFormPage.tsx) — Trang thêm câu hỏi (dùng [QuestionEditorForm.tsx](client/frontend/src/pages/teacher/question-banks/QuestionEditorForm.tsx)).
-    * [client/frontend/src/pages/teacher/question-banks/TeacherQuestionEditPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionEditPage.tsx) — Trang sửa câu hỏi (dùng [QuestionEditorForm.tsx](client/frontend/src/pages/teacher/question-banks/QuestionEditorForm.tsx)).
-    * [client/frontend/src/pages/teacher/question-banks/QuestionEditorForm.tsx](client/frontend/src/pages/teacher/question-banks/QuestionEditorForm.tsx) — Form tạo/sửa câu hỏi dùng chung (kế thừa chung 1 giao diện & validation).
-    * [client/frontend/src/pages/teacher/question-banks/QuestionOptionsFieldset.tsx](client/frontend/src/pages/teacher/question-banks/QuestionOptionsFieldset.tsx) — Nhập 4 đáp án A/B/C/D và tích 1 hoặc nhiều đáp án đúng.
-    * [client/frontend/src/pages/teacher/question-banks/QuestionTopicFieldset.tsx](client/frontend/src/pages/teacher/question-banks/QuestionTopicFieldset.tsx) — Gắn và thêm mới nhiều chủ đề cho câu hỏi.
-    * [client/frontend/src/pages/teacher/question-banks/question-editor.utils.ts](client/frontend/src/pages/teacher/question-banks/question-editor.utils.ts) — Helpers tự nâng loại câu hỏi sang multi-choice & kiểm tra form.
-    * [client/frontend/src/pages/teacher/question-banks/TeacherQuestionImportPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionImportPage.tsx) — Dán CSV (`content,A,B,C,D,answer,difficulty,topic`), xem trước bảng & số câu trước khi lưu.
-    * [client/frontend/src/utils/csv.ts](client/frontend/src/utils/csv.ts) — `parseCsvMatrix`, `parseQuestionCsvRows`.
+    * [client/src/pages/teacher/question-banks/TeacherQuestionBanksPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionBanksPage.tsx) — Danh sách bộ đề, lọc môn, tạo mới, nhân bản, xóa bộ đề.
+    * [client/src/pages/teacher/question-banks/TeacherQuestionBankDetailPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionBankDetailPage.tsx) — Chi tiết bộ đề, sửa tên/môn học, tìm kiếm từ khóa + bộ lọc dropdown theo **độ khó & chủ đề**, xóa câu hỏi.
+    * [client/src/pages/teacher/question-banks/TeacherQuestionFormPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionFormPage.tsx) — Trang thêm câu hỏi (dùng [QuestionEditorForm.tsx](client/src/pages/teacher/question-banks/QuestionEditorForm.tsx)).
+    * [client/src/pages/teacher/question-banks/TeacherQuestionEditPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionEditPage.tsx) — Trang sửa câu hỏi (dùng [QuestionEditorForm.tsx](client/src/pages/teacher/question-banks/QuestionEditorForm.tsx)).
+    * [client/src/pages/teacher/question-banks/QuestionEditorForm.tsx](client/src/pages/teacher/question-banks/QuestionEditorForm.tsx) — Form tạo/sửa câu hỏi dùng chung (kế thừa chung 1 giao diện & validation).
+    * [client/src/pages/teacher/question-banks/QuestionOptionsFieldset.tsx](client/src/pages/teacher/question-banks/QuestionOptionsFieldset.tsx) — Nhập 4 đáp án A/B/C/D và tích 1 hoặc nhiều đáp án đúng.
+    * [client/src/pages/teacher/question-banks/QuestionTopicFieldset.tsx](client/src/pages/teacher/question-banks/QuestionTopicFieldset.tsx) — Gắn và thêm mới nhiều chủ đề cho câu hỏi.
+    * [client/src/pages/teacher/question-banks/question-editor.utils.ts](client/src/pages/teacher/question-banks/question-editor.utils.ts) — Helpers tự nâng loại câu hỏi sang multi-choice & kiểm tra form.
+    * [client/src/pages/teacher/question-banks/TeacherQuestionImportPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionImportPage.tsx) — Dán CSV (`content,A,B,C,D,answer,difficulty,topic`), xem trước bảng & số câu trước khi lưu.
+    * [client/src/utils/csv.ts](client/src/utils/csv.ts) — `parseCsvMatrix`, `parseQuestionCsvRows`.
   * **Hooks, Service & Types:**
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `useAcademicCatalogQuery`, `useBanksListQuery`, `useBankDetailQuery`, `useCreateBankMutation`, `useUpdateBankMutation`, `useCloneBankMutation`, `useDeleteBankMutation`, `useUpdateSubjectMutation`, `useImportBankQuestionsMutation`, `useQuestionsListQuery`, `useQuestionsByBankQuery`, `useQuestionDetailQuery`, `useCreateQuestionMutation`, `useUpdateQuestionMutation`, `useDeleteQuestionMutation`, `academicService`, `questionService`.
-    * [client/frontend/src/types.ts](client/frontend/src/types.ts) — `QuestionBankDto`, `QuestionResponse`, `CreateQuestionRequest`, `ImportQuestionsResponse`.
+    * [client/src/api.ts](client/src/api.ts) — `useAcademicCatalogQuery`, `useBanksListQuery`, `useBankDetailQuery`, `useCreateBankMutation`, `useUpdateBankMutation`, `useCloneBankMutation`, `useDeleteBankMutation`, `useUpdateSubjectMutation`, `useImportBankQuestionsMutation`, `useQuestionsListQuery`, `useQuestionsByBankQuery`, `useQuestionDetailQuery`, `useCreateQuestionMutation`, `useUpdateQuestionMutation`, `useDeleteQuestionMutation`, `academicService`, `questionService`.
+    * [client/src/types.ts](client/src/types.ts) — `QuestionBankDto`, `QuestionResponse`, `CreateQuestionRequest`, `ImportQuestionsResponse`.
   * **Backend C & SQLite:**
-    * [server/src/bank_manager.c](server/src/bank_manager.c) — `handle_bank_list()`, `handle_bank_mutate()` (tạo/sửa/xóa/nhân bản bộ đề).
-    * [server/src/question_bank.c](server/src/question_bank.c) — `list_bank_questions_locked()`, `handle_question_query()`, `handle_question_create()`, `handle_question_delete()`, `handle_question_import()` (CSV).
+    * [server/src/bank/bank_manager.c](server/src/bank/bank_manager.c) — `handle_bank_list()`, `handle_bank_mutate()` (tạo/sửa/xóa/nhân bản bộ đề).
+    * [server/src/bank/question_bank.c](server/src/bank/question_bank.c) — `list_bank_questions_locked()`, `handle_question_query()`, `handle_question_create()`, `handle_question_delete()`, `handle_question_import()` (CSV).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `semesters`, `subjects`, `question_banks`, `questions`, `question_options`.
 
 ### 2.2. Tổng quan giáo viên, Xem danh sách & Tạo/Sửa phòng thi (2,0 điểm)
@@ -186,15 +186,15 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Màn hình tổng quan theo kỳ học (số môn, bộ câu hỏi, phòng thi); xem danh sách phòng thi, tìm theo tên/mã/chủ phòng và lọc theo trạng thái; tạo mới một hoặc nhiều phòng thi, chỉnh sửa cấu hình hoặc xóa phòng thi.
 * **Các file xử lý:**
   * **Frontend:**
-    * [client/frontend/src/pages/teacher/TeacherDashboardPage.tsx](client/frontend/src/pages/teacher/TeacherDashboardPage.tsx) — Tổng quan theo kỳ học, đếm môn/bộ đề/phòng và danh sách môn học.
-    * [client/frontend/src/pages/teacher/TeacherRoomsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomsPage.tsx) — Danh sách phòng thi, lọc `Tất cả / Chờ thi / Đang thi / Đã kết thúc`, tìm kiếm theo tên/mã/chủ phòng.
-    * [client/frontend/src/pages/teacher/TeacherApiRoomCard.tsx](client/frontend/src/pages/teacher/TeacherApiRoomCard.tsx) — Thẻ hiển thị từng phòng thi & các nút thao tác nhanh.
-    * [client/frontend/src/pages/teacher/TeacherRoomCreatePage.tsx](client/frontend/src/pages/teacher/TeacherRoomCreatePage.tsx) — Form tạo mới 1 hoặc nhiều phòng, sửa cấu hình, xóa phòng (môn, bộ đề, chế độ, **quyền hiển thị `PUBLIC`/`PRIVATE`**, sức chứa, thời lượng, giờ mở/đóng).
+    * [client/src/pages/teacher/TeacherDashboardPage.tsx](client/src/pages/teacher/TeacherDashboardPage.tsx) — Tổng quan theo kỳ học, đếm môn/bộ đề/phòng và danh sách môn học.
+    * [client/src/pages/teacher/TeacherRoomsPage.tsx](client/src/pages/teacher/TeacherRoomsPage.tsx) — Danh sách phòng thi, lọc `Tất cả / Chờ thi / Đang thi / Đã kết thúc`, tìm kiếm theo tên/mã/chủ phòng.
+    * [client/src/pages/teacher/TeacherApiRoomCard.tsx](client/src/pages/teacher/TeacherApiRoomCard.tsx) — Thẻ hiển thị từng phòng thi & các nút thao tác nhanh.
+    * [client/src/pages/teacher/TeacherRoomCreatePage.tsx](client/src/pages/teacher/TeacherRoomCreatePage.tsx) — Form tạo mới 1 hoặc nhiều phòng, sửa cấu hình, xóa phòng (môn, bộ đề, chế độ, **quyền hiển thị `PUBLIC`/`PRIVATE`**, sức chứa, thời lượng, giờ mở/đóng).
   * **Hooks, Service & Types:**
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `useRoomsListQuery`, `useRoomDetailQuery`, `useCreateRoomMutation`, `useUpdateRoomMutation`, `useDeleteRoomMutation`, `useAcademicCatalogQuery`, `useBanksListQuery`, `roomService`.
-    * [client/frontend/src/types.ts](client/frontend/src/types.ts) — `RoomSummaryDto`, `RoomDetailResponse`, `CreateRoomRequest`, `UpdateRoomRequest`.
+    * [client/src/api.ts](client/src/api.ts) — `useRoomsListQuery`, `useRoomDetailQuery`, `useCreateRoomMutation`, `useUpdateRoomMutation`, `useDeleteRoomMutation`, `useAcademicCatalogQuery`, `useBanksListQuery`, `roomService`.
+    * [client/src/types.ts](client/src/types.ts) — `RoomSummaryDto`, `RoomDetailResponse`, `CreateRoomRequest`, `UpdateRoomRequest`.
   * **Backend C & SQLite:**
-    * [server/src/room_manager.c](server/src/room_manager.c) — `handle_room_list()` (lọc ẩn phòng `PRIVATE` với SV chưa gán), `handle_room_create_or_update()` (hỗ trợ `openAt`/`closeAt`/`visibility`), `lazy_evaluate_room_locked()`.
+    * [server/src/room/room_manager.c](server/src/room/room_manager.c) — `handle_room_list()` (lọc ẩn phòng `PRIVATE` với SV chưa gán), `handle_room_create_or_update()` (hỗ trợ `openAt`/`closeAt`/`visibility`), `lazy_evaluate_room_locked()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_rooms`, `subjects`, `question_banks`, `semesters`.
 
 ### 2.3. Gán câu hỏi cho phòng thi & Mở phòng thi (1,0 điểm)
@@ -202,12 +202,12 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Lọc câu hỏi theo chủ đề của phòng, thêm nhanh/sửa/xóa câu hỏi gắn với phòng thi và bấm bắt đầu mở phòng thi trực tiếp.
 * **Các file xử lý:**
   * **Frontend:**
-    * [client/frontend/src/pages/teacher/TeacherRoomQuestionsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomQuestionsPage.tsx) — Quản lý câu hỏi thuộc phòng theo chủ đề & nút mở phòng thi.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/teacher/TeacherRoomQuestionsPage.tsx](client/src/pages/teacher/TeacherRoomQuestionsPage.tsx) — Quản lý câu hỏi thuộc phòng theo chủ đề & nút mở phòng thi.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useRoomDetailQuery`, `useStartRoomMutation`, `useQuestionsListQuery`, `useCreateQuestionMutation`, `useDeleteQuestionMutation`, `roomService.startRoom`.
   * **Backend C & SQLite:**
-    * [server/src/room_monitor.c](server/src/room_monitor.c) — `handle_room_start()` (chuyển trạng thái mở phòng & gửi broadcast `EXAM_STARTED` qua `session_queue_broadcast`).
-    * [server/src/question_bank.c](server/src/question_bank.c) — `handle_question_query()`, `handle_question_create()`, `handle_question_delete()`.
+    * [server/src/room/room_monitor.c](server/src/room/room_monitor.c) — `handle_room_start()` (chuyển trạng thái mở phòng & gửi broadcast `EXAM_STARTED` qua `session_queue_broadcast`).
+    * [server/src/bank/question_bank.c](server/src/bank/question_bank.c) — `handle_question_query()`, `handle_question_create()`, `handle_question_delete()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_rooms`, `questions`, `question_options`.
 
 ### 2.4. Giám sát phòng thi & Xem kết quả phòng thi (1,5 điểm)
@@ -215,21 +215,21 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Theo dõi trực tiếp trạng thái phòng thi, danh sách thí sinh đã vào, thời gian làm bài còn lại theo đồng hồ máy chủ và kết thúc phòng sớm; xem bảng tổng hợp kết quả + 4 thẻ KPI (tính sẵn từ Server C) và xuất file CSV UTF-8 BOM.
 * **Các file xử lý:**
   * **Frontend & Utils:**
-    * [client/frontend/src/pages/teacher/TeacherRoomMonitorPage.tsx](client/frontend/src/pages/teacher/TeacherRoomMonitorPage.tsx) — Theo dõi trạng thái phòng realtime qua TCP Push (`PARTICIPANT_JOINED`, `STUDENT_LEFT`, `ANSWER_PROGRESS`, `STUDENT_SUBMITTED`, `TAB_SWITCH`), hiển thị bảng `monitorRows` (tiến độ câu, cảnh báo rời tab, điểm), đồng hồ đếm ngược đồng bộ `serverNow`/`endsAt`, kết thúc phòng sớm.
-    * [client/frontend/src/pages/teacher/TeacherRoomResultsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomResultsPage.tsx) — Hiển thị 4 thẻ KPI từ `summary` của Server C (`submittedCount`/`totalStudents`, `averageScore10`, `highestScore10`, `passRate`), bảng kết quả `rows` và xuất CSV UTF-8 BOM.
-    * [client/frontend/src/utils/csv.ts](client/frontend/src/utils/csv.ts) — `buildUtf8BomCsv`, `downloadCsvFile`.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/teacher/TeacherRoomMonitorPage.tsx](client/src/pages/teacher/TeacherRoomMonitorPage.tsx) — Theo dõi trạng thái phòng realtime qua TCP Push (`PARTICIPANT_JOINED`, `STUDENT_LEFT`, `ANSWER_PROGRESS`, `STUDENT_SUBMITTED`, `TAB_SWITCH`), hiển thị bảng `monitorRows` (tiến độ câu, cảnh báo rời tab, điểm), đồng hồ đếm ngược đồng bộ `serverNow`/`endsAt`, kết thúc phòng sớm.
+    * [client/src/pages/teacher/TeacherRoomResultsPage.tsx](client/src/pages/teacher/TeacherRoomResultsPage.tsx) — Hiển thị 4 thẻ KPI từ `summary` của Server C (`submittedCount`/`totalStudents`, `averageScore10`, `highestScore10`, `passRate`), bảng kết quả `rows` và xuất CSV UTF-8 BOM.
+    * [client/src/utils/csv.ts](client/src/utils/csv.ts) — `buildUtf8BomCsv`, `downloadCsvFile`.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useRoomDetailQuery`, `useFinishRoomMutation`, `useRoomResultsQuery`, `roomService` (`finishRoom`, `getRoomResults`).
   * **Backend C & SQLite:**
-    * [server/src/room_monitor.c](server/src/room_monitor.c) — `handle_room_finish()`, `finish_room_by_code_locked()`, `auto_finish_expired_rooms()`, `handle_room_results()` (phát broadcast `EXAM_ENDED` + `FORCE_SUBMIT` và tính sẵn `summary` KPI cho phòng).
-    * [server/src/room_manager.c](server/src/room_manager.c) — `handle_room_list()` trả `monitorRows` chi tiết trạng thái, tiến độ (dùng `grade_attempt_summary_locked()`), điểm và `tabSwitchCount` từng thí sinh.
+    * [server/src/room/room_monitor.c](server/src/room/room_monitor.c) — `handle_room_finish()`, `finish_room_by_code_locked()`, `auto_finish_expired_rooms()`, `handle_room_results()` (phát broadcast `EXAM_ENDED` + `FORCE_SUBMIT` và tính sẵn `summary` KPI cho phòng).
+    * [server/src/room/room_manager.c](server/src/room/room_manager.c) — `handle_room_list()` trả `monitorRows` chi tiết trạng thái, tiến độ (dùng `grade_attempt_summary_locked()`), điểm và `tabSwitchCount` từng thí sinh.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_rooms`, `room_members`, `exam_attempts`, `users`.
 
 ### 2.5. Giao diện đồ họa — Ngân hàng đề & Quản lý phòng thi giáo viên (1,0 điểm)
 * **Các file xử lý (Tiếng Việt, hộp thoại xác nhận, chọn ngày giờ, thông báo thao tác):**
-  * Cụm trang quản lý ngân hàng đề: [TeacherQuestionBanksPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionBanksPage.tsx), [TeacherQuestionBankDetailPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionBankDetailPage.tsx), [TeacherQuestionFormPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionFormPage.tsx), [TeacherQuestionEditPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionEditPage.tsx), [TeacherQuestionImportPage.tsx](client/frontend/src/pages/teacher/question-banks/TeacherQuestionImportPage.tsx), [QuestionOptionsFieldset.tsx](client/frontend/src/pages/teacher/question-banks/QuestionOptionsFieldset.tsx), [QuestionTopicFieldset.tsx](client/frontend/src/pages/teacher/question-banks/QuestionTopicFieldset.tsx).
-  * Cụm trang quản lý phòng thi: [TeacherDashboardPage.tsx](client/frontend/src/pages/teacher/TeacherDashboardPage.tsx), [TeacherRoomsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomsPage.tsx), [TeacherApiRoomCard.tsx](client/frontend/src/pages/teacher/TeacherApiRoomCard.tsx), [TeacherRoomCreatePage.tsx](client/frontend/src/pages/teacher/TeacherRoomCreatePage.tsx), [TeacherRoomQuestionsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomQuestionsPage.tsx), [TeacherRoomMonitorPage.tsx](client/frontend/src/pages/teacher/TeacherRoomMonitorPage.tsx), [TeacherRoomResultsPage.tsx](client/frontend/src/pages/teacher/TeacherRoomResultsPage.tsx).
-  * Thông báo & định tuyến: [client/frontend/src/utils/toast.tsx](client/frontend/src/utils/toast.tsx), [client/frontend/src/routes.tsx](client/frontend/src/routes.tsx).
+  * Cụm trang quản lý ngân hàng đề: [TeacherQuestionBanksPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionBanksPage.tsx), [TeacherQuestionBankDetailPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionBankDetailPage.tsx), [TeacherQuestionFormPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionFormPage.tsx), [TeacherQuestionEditPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionEditPage.tsx), [TeacherQuestionImportPage.tsx](client/src/pages/teacher/question-banks/TeacherQuestionImportPage.tsx), [QuestionOptionsFieldset.tsx](client/src/pages/teacher/question-banks/QuestionOptionsFieldset.tsx), [QuestionTopicFieldset.tsx](client/src/pages/teacher/question-banks/QuestionTopicFieldset.tsx).
+  * Cụm trang quản lý phòng thi: [TeacherDashboardPage.tsx](client/src/pages/teacher/TeacherDashboardPage.tsx), [TeacherRoomsPage.tsx](client/src/pages/teacher/TeacherRoomsPage.tsx), [TeacherApiRoomCard.tsx](client/src/pages/teacher/TeacherApiRoomCard.tsx), [TeacherRoomCreatePage.tsx](client/src/pages/teacher/TeacherRoomCreatePage.tsx), [TeacherRoomQuestionsPage.tsx](client/src/pages/teacher/TeacherRoomQuestionsPage.tsx), [TeacherRoomMonitorPage.tsx](client/src/pages/teacher/TeacherRoomMonitorPage.tsx), [TeacherRoomResultsPage.tsx](client/src/pages/teacher/TeacherRoomResultsPage.tsx).
+  * Thông báo & định tuyến: [client/src/utils/toast.tsx](client/src/utils/toast.tsx), [client/src/routes.tsx](client/src/routes.tsx).
 
 ---
 
@@ -240,16 +240,16 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Hiển thị danh sách phòng thi được phân cho sinh viên kèm trạng thái; vào hoặc rời phòng chờ, xem quy chế, thời lượng, số câu hỏi, lắng nghe push event mở phòng và bấm bắt đầu làm bài khi giáo viên mở thi.
 * **Các file xử lý:**
   * **Frontend (Pages & Components):**
-    * [client/frontend/src/pages/student/StudentDashboardPage.tsx](client/frontend/src/pages/student/StudentDashboardPage.tsx) — Danh sách phòng thi của sinh viên kèm trạng thái (`roomStatusLabel`).
-    * [client/frontend/src/pages/student/StudentWaitingRoomPage.tsx](client/frontend/src/pages/student/StudentWaitingRoomPage.tsx) — Phòng chờ thi, nghe sự kiện `EXAM_STARTED` / `ROOM_OPENED` qua `gatewayClient.onBroadcast`, nút **Vào phòng chờ** / **Rời phòng** và bắt đầu thi.
-    * [client/frontend/src/components/student/CourseCard.tsx](client/frontend/src/components/student/CourseCard.tsx) — Thẻ hiển thị phòng thi / môn học.
-    * [client/frontend/src/components/student/InfoNoticeBanner.tsx](client/frontend/src/components/student/InfoNoticeBanner.tsx) — Khung quy chế/thông báo phòng chờ.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/student/StudentDashboardPage.tsx](client/src/pages/student/StudentDashboardPage.tsx) — Danh sách phòng thi của sinh viên kèm trạng thái (`roomStatusLabel`).
+    * [client/src/pages/student/StudentWaitingRoomPage.tsx](client/src/pages/student/StudentWaitingRoomPage.tsx) — Phòng chờ thi, nghe sự kiện `EXAM_STARTED` / `ROOM_OPENED` qua `gatewayClient.onBroadcast`, nút **Vào phòng chờ** / **Rời phòng** và bắt đầu thi.
+    * [client/src/components/student/CourseCard.tsx](client/src/components/student/CourseCard.tsx) — Thẻ hiển thị phòng thi / môn học.
+    * [client/src/components/student/InfoNoticeBanner.tsx](client/src/components/student/InfoNoticeBanner.tsx) — Khung quy chế/thông báo phòng chờ.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useRoomsListQuery`, `useRoomDetailQuery`, `useJoinRoomMutation`, `useLeaveRoomMutation`, `computeAdaptiveRoomPollingInterval`, `useStartAttemptMutation`, `roomService`, `gatewayClient.onBroadcast`.
   * **Backend C & SQLite:**
-    * [server/src/exam_waiting.c](server/src/exam_waiting.c) — `handle_room_join_or_leave()` (chặn phòng `PRIVATE` chưa phân công, vào/rời phòng chờ, phát `PARTICIPANT_JOINED` và `STUDENT_LEFT`).
-    * [server/src/exam_session.c](server/src/exam_session.c) — `handle_attempt_start()`.
-    * [server/src/room_manager.c](server/src/room_manager.c) — `handle_room_list()` (lấy danh sách & chi tiết phòng).
+    * [server/src/exam/exam_waiting.c](server/src/exam/exam_waiting.c) — `handle_room_join_or_leave()` (chặn phòng `PRIVATE` chưa phân công, vào/rời phòng chờ, phát `PARTICIPANT_JOINED` và `STUDENT_LEFT`).
+    * [server/src/exam/exam_session.c](server/src/exam/exam_session.c) — `handle_attempt_start()`.
+    * [server/src/room/room_manager.c](server/src/room/room_manager.c) — `handle_room_list()` (lấy danh sách & chi tiết phòng).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_rooms`, `room_members`, `exam_attempts`.
 
 ### 3.2. Bắt đầu bài thi & Thay đổi phương án trả lời trước đó (2,0 điểm)
@@ -257,17 +257,17 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Bắt đầu lượt thi theo mã phòng; hiển thị câu hỏi và đồng hồ đếm ngược đồng bộ `remainingSeconds` từ Server C; di chuyển nhanh giữa các câu (chưa làm / đã làm / gắn cờ), chọn đáp án và đổi lại đáp án trước đó với tự động lưu về máy chủ.
 * **Các file xử lý:**
   * **Frontend (Pages, Components & Store):**
-    * [client/frontend/src/pages/student/StudentLiveExamPage.tsx](client/frontend/src/pages/student/StudentLiveExamPage.tsx) — Phiên thi trực tuyến nhận `remainingSeconds` từ Server C, bắt sự kiện rời tab (`visibilitychange` -> `reportTabSwitch`) & lắng nghe `FORCE_SUBMIT`/`EXAM_ENDED` (dùng khung [ExamRunner.tsx](client/frontend/src/components/exam/ExamRunner.tsx)).
-    * [client/frontend/src/components/exam/ExamRunner.tsx](client/frontend/src/components/exam/ExamRunner.tsx) — Engine làm bài dùng chung cho cả Thi trực tuyến & Luyện tập (đồng bộ gắn cờ `attemptService.toggleFlag`).
-    * [client/frontend/src/components/exam/ExamShell.tsx](client/frontend/src/components/exam/ExamShell.tsx) — Khung giao diện phòng thi (header đếm ngược, nút nộp bài, vùng điều hướng).
-    * [client/frontend/src/components/exam/QuestionNavigator.tsx](client/frontend/src/components/exam/QuestionNavigator.tsx) — Bảng số thứ tự câu hỏi hiển thị trạng thái chưa làm / đã làm / gắn cờ.
-    * [client/frontend/src/components/exam/QuestionRenderer.tsx](client/frontend/src/components/exam/QuestionRenderer.tsx) — Hiển thị câu hỏi `SINGLE`, `MULTI`, `FILL`.
-    * [client/frontend/src/components/exam/exam-session.utils.ts](client/frontend/src/components/exam/exam-session.utils.ts) — `extractInitialAnswersFromAttempt` (khôi phục cả `initialFlags`), `isQuestionAnswered`, `normalizeQuestionType`.
-    * [client/frontend/src/store.ts](client/frontend/src/store.ts) — `useExamStore`, `computeRemainingSecondsFromClockOffset`, `startSession`, `syncServerClock`, `selectAnswer`, `toggleMultiAnswer`, `setTextAnswer`, `toggleFlag`, `decrementTimer`.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/student/StudentLiveExamPage.tsx](client/src/pages/student/StudentLiveExamPage.tsx) — Phiên thi trực tuyến nhận `remainingSeconds` từ Server C, bắt sự kiện rời tab (`visibilitychange` -> `reportTabSwitch`) & lắng nghe `FORCE_SUBMIT`/`EXAM_ENDED` (dùng khung [ExamRunner.tsx](client/src/components/exam/ExamRunner.tsx)).
+    * [client/src/components/exam/ExamRunner.tsx](client/src/components/exam/ExamRunner.tsx) — Engine làm bài dùng chung cho cả Thi trực tuyến & Luyện tập (đồng bộ gắn cờ `attemptService.toggleFlag`).
+    * [client/src/components/exam/ExamShell.tsx](client/src/components/exam/ExamShell.tsx) — Khung giao diện phòng thi (header đếm ngược, nút nộp bài, vùng điều hướng).
+    * [client/src/components/exam/QuestionNavigator.tsx](client/src/components/exam/QuestionNavigator.tsx) — Bảng số thứ tự câu hỏi hiển thị trạng thái chưa làm / đã làm / gắn cờ.
+    * [client/src/components/exam/QuestionRenderer.tsx](client/src/components/exam/QuestionRenderer.tsx) — Hiển thị câu hỏi `SINGLE`, `MULTI`, `FILL`.
+    * [client/src/components/exam/exam-session.utils.ts](client/src/components/exam/exam-session.utils.ts) — `extractInitialAnswersFromAttempt` (khôi phục cả `initialFlags`), `isQuestionAnswered`, `normalizeQuestionType`.
+    * [client/src/store.ts](client/src/store.ts) — `useExamStore`, `computeRemainingSecondsFromClockOffset`, `startSession`, `syncServerClock`, `selectAnswer`, `toggleMultiAnswer`, `setTextAnswer`, `toggleFlag`, `decrementTimer`.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useStartAttemptMutation`, `useSubmitAnswerMutation`, `useAttemptResultQuery`, `attemptService` (`startAttempt`, `submitAnswer`, `toggleFlag`, `reportTabSwitch`).
   * **Backend C & SQLite:**
-    * [server/src/exam_session.c](server/src/exam_session.c) — `handle_attempt_start()` (`select_exam_questions_locked()`, khôi phục F5, trả `remainingSeconds` từ C), `handle_attempt_submit_answer()` (lưu SQLite + đẩy `ANSWER_PROGRESS`), `handle_attempt_toggle_flag()` (lưu `is_flagged`), `handle_attempt_tab_switch()` (ghi log & đẩy cảnh báo `TAB_SWITCH`).
+    * [server/src/exam/exam_session.c](server/src/exam/exam_session.c) — `handle_attempt_start()` (`select_exam_questions_locked()`, khôi phục F5, trả `remainingSeconds` từ C), `handle_attempt_submit_answer()` (lưu SQLite + đẩy `ANSWER_PROGRESS`), `handle_attempt_toggle_flag()` (lưu `is_flagged`), `handle_attempt_tab_switch()` (ghi log & đẩy cảnh báo `TAB_SWITCH`).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_attempts`, `attempt_answers`, `questions`, `question_options`.
 
 ### 3.3. Nộp bài, Chấm điểm & Xem lại chi tiết bài thi (2,0 điểm)
@@ -275,16 +275,16 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Nộp bài chủ động (có hộp thoại xác nhận) hoặc tự động thu bài khi hết giờ / giáo viên đóng phòng (`FORCE_SUBMIT` / `EXAM_ENDED`); server đối chiếu đáp án chấm điểm; hiển thị trang tóm tắt điểm số và trang xem lại chi tiết từng câu hỏi.
 * **Các file xử lý:**
   * **Frontend:**
-    * [client/frontend/src/pages/student/StudentLiveExamPage.tsx](client/frontend/src/pages/student/StudentLiveExamPage.tsx) — Hộp thoại xác nhận nộp bài & lắng nghe `FORCE_SUBMIT` / `EXAM_ENDED` để tự nộp và chuyển trang kết quả.
-    * [client/frontend/src/pages/student/StudentExamSummaryPage.tsx](client/frontend/src/pages/student/StudentExamSummaryPage.tsx) — Trang tóm tắt điểm số sau khi nộp (dùng [AttemptSummaryParts.tsx](client/frontend/src/components/exam/AttemptSummaryParts.tsx)).
-    * [client/frontend/src/pages/student/StudentExamReviewPage.tsx](client/frontend/src/pages/student/StudentExamReviewPage.tsx) — Trang xem lại từng câu hỏi kèm đáp án đã chọn so với đáp án đúng.
-    * [client/frontend/src/components/exam/AttemptSummaryParts.tsx](client/frontend/src/components/exam/AttemptSummaryParts.tsx) — `InfoRow`, `AutoGradedScoreCard`, `useClearCompletedExamSession` dùng chung cho tóm tắt kết quả.
-    * [client/frontend/src/layouts/ExamLayout.tsx](client/frontend/src/layouts/ExamLayout.tsx) — Layout tập trung cho màn hình làm bài thi.
-  * **Hooks & Service ([client/frontend/src/api.ts](client/frontend/src/api.ts)):**
+    * [client/src/pages/student/StudentLiveExamPage.tsx](client/src/pages/student/StudentLiveExamPage.tsx) — Hộp thoại xác nhận nộp bài & lắng nghe `FORCE_SUBMIT` / `EXAM_ENDED` để tự nộp và chuyển trang kết quả.
+    * [client/src/pages/student/StudentExamSummaryPage.tsx](client/src/pages/student/StudentExamSummaryPage.tsx) — Trang tóm tắt điểm số sau khi nộp (dùng [AttemptSummaryParts.tsx](client/src/components/exam/AttemptSummaryParts.tsx)).
+    * [client/src/pages/student/StudentExamReviewPage.tsx](client/src/pages/student/StudentExamReviewPage.tsx) — Trang xem lại từng câu hỏi kèm đáp án đã chọn so với đáp án đúng.
+    * [client/src/components/exam/AttemptSummaryParts.tsx](client/src/components/exam/AttemptSummaryParts.tsx) — `InfoRow`, `AutoGradedScoreCard`, `useClearCompletedExamSession` dùng chung cho tóm tắt kết quả.
+    * [client/src/layouts/ExamLayout.tsx](client/src/layouts/ExamLayout.tsx) — Layout tập trung cho màn hình làm bài thi.
+  * **Hooks & Service ([client/src/api.ts](client/src/api.ts)):**
     * `useSubmitExamMutation`, `useAttemptResultQuery`, `attemptService` (`submitExam`, `getResult`).
   * **Backend C & SQLite:**
-    * [server/src/exam_grading.c](server/src/exam_grading.c) — `grade_attempt_question_locked()`, `grade_attempt_summary_locked()`, `build_attempt_result_locked()` (trả kèm `isFlagged`, `remainingSeconds`), `handle_attempt_submit_exam()` (đẩy `STUDENT_SUBMITTED`), `handle_attempt_get_result()`.
-    * [server/src/room_monitor.c](server/src/room_monitor.c) — `finish_room_by_code_locked()`, `auto_finish_expired_rooms()` (tự thu bài & chấm khi hết giờ hoặc giáo viên đóng phòng).
+    * [server/src/exam/exam_grading.c](server/src/exam/exam_grading.c) — `grade_attempt_question_locked()`, `grade_attempt_summary_locked()`, `build_attempt_result_locked()` (trả kèm `isFlagged`, `remainingSeconds`), `handle_attempt_submit_exam()` (đẩy `STUDENT_SUBMITTED`), `handle_attempt_get_result()`.
+    * [server/src/room/room_monitor.c](server/src/room/room_monitor.c) — `finish_room_by_code_locked()`, `auto_finish_expired_rooms()` (tự thu bài & chấm khi hết giờ hoặc giáo viên đóng phòng).
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_attempts`, `attempt_answers`, `question_options`.
 
 ### 3.4. Tham gia chế độ luyện tập tự do (0,5 điểm)
@@ -295,33 +295,35 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
 * **Mô tả:** Chọn chủ đề từ kho câu hỏi, độ khó (`MIXED / EASY / MEDIUM / HARD`) và số câu (1–20); làm bài luyện tập đếm giờ (2 phút/câu), gắn cờ, đổi đáp án, nộp bài chấm ngay và xem báo cáo kết quả luyện tập.
 * **Các file xử lý:**
   * **Frontend:**
-    * [client/frontend/src/pages/student/StudentPracticeTopicsPage.tsx](client/frontend/src/pages/student/StudentPracticeTopicsPage.tsx) — Chọn chủ đề, mức độ khó và số câu hỏi (1–20).
-    * [client/frontend/src/pages/student/StudentPracticeExamPage.tsx](client/frontend/src/pages/student/StudentPracticeExamPage.tsx) — Làm bài luyện tập đếm giờ, gắn cờ, đổi đáp án, nộp bài.
-    * [client/frontend/src/pages/student/StudentPracticeResultPage.tsx](client/frontend/src/pages/student/StudentPracticeResultPage.tsx) — Trang báo cáo kết quả bài luyện tập.
+    * [client/src/pages/student/StudentPracticeTopicsPage.tsx](client/src/pages/student/StudentPracticeTopicsPage.tsx) — Chọn chủ đề, mức độ khó và số câu hỏi (1–20).
+    * [client/src/pages/student/StudentPracticeExamPage.tsx](client/src/pages/student/StudentPracticeExamPage.tsx) — Làm bài luyện tập đếm giờ, gắn cờ, đổi đáp án, nộp bài.
+    * [client/src/pages/student/StudentPracticeResultPage.tsx](client/src/pages/student/StudentPracticeResultPage.tsx) — Trang báo cáo kết quả bài luyện tập.
   * **Hooks, Service & Store:**
-    * [client/frontend/src/api.ts](client/frontend/src/api.ts) — `useQuestionsListQuery`, `useStartAttemptMutation`, `useSubmitAnswerMutation`, `useSubmitExamMutation`, `useAttemptResultQuery`.
-    * [client/frontend/src/store.ts](client/frontend/src/store.ts).
+    * [client/src/api.ts](client/src/api.ts) — `useQuestionsListQuery`, `useStartAttemptMutation`, `useSubmitAnswerMutation`, `useSubmitExamMutation`, `useAttemptResultQuery`.
+    * [client/src/store.ts](client/src/store.ts).
   * **Backend C & SQLite:**
-    * [server/src/exam_session.c](server/src/exam_session.c) & [server/src/exam_grading.c](server/src/exam_grading.c) — `handle_attempt_start()` (chế độ `PRACTICE`), `handle_attempt_submit_answer()`, `handle_attempt_submit_exam()`, `handle_attempt_get_result()`.
-    * [server/src/question_bank.c](server/src/question_bank.c) — `handle_question_query()`.
+    * [server/src/exam/exam_session.c](server/src/exam/exam_session.c) & [server/src/exam/exam_grading.c](server/src/exam/exam_grading.c) — `handle_attempt_start()` (chế độ `PRACTICE`), `handle_attempt_submit_answer()`, `handle_attempt_submit_exam()`, `handle_attempt_get_result()`.
+    * [server/src/bank/question_bank.c](server/src/bank/question_bank.c) — `handle_question_query()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_attempts`, `attempt_answers`, `questions`, `question_options`.
 
 ### 3.5. Giao diện đồ họa — Phòng chờ, Làm bài thi, Xem đáp án & Luyện tập sinh viên (1,0 điểm)
 * **Các file xử lý (Tiếng Việt, mượt trên cả máy tính và điện thoại):**
-  * Cụm trang sinh viên & thi: [StudentDashboardPage.tsx](client/frontend/src/pages/student/StudentDashboardPage.tsx), [StudentWaitingRoomPage.tsx](client/frontend/src/pages/student/StudentWaitingRoomPage.tsx), [StudentLiveExamPage.tsx](client/frontend/src/pages/student/StudentLiveExamPage.tsx), [StudentExamSummaryPage.tsx](client/frontend/src/pages/student/StudentExamSummaryPage.tsx), [StudentExamReviewPage.tsx](client/frontend/src/pages/student/StudentExamReviewPage.tsx), [StudentPracticeTopicsPage.tsx](client/frontend/src/pages/student/StudentPracticeTopicsPage.tsx), [StudentPracticeExamPage.tsx](client/frontend/src/pages/student/StudentPracticeExamPage.tsx), [StudentPracticeResultPage.tsx](client/frontend/src/pages/student/StudentPracticeResultPage.tsx).
-  * Khung thi & thẻ giao diện dùng lại: [ExamLayout.tsx](client/frontend/src/layouts/ExamLayout.tsx), [ExamRunner.tsx](client/frontend/src/components/exam/ExamRunner.tsx), [AttemptSummaryParts.tsx](client/frontend/src/components/exam/AttemptSummaryParts.tsx), [ExamShell.tsx](client/frontend/src/components/exam/ExamShell.tsx), [QuestionNavigator.tsx](client/frontend/src/components/exam/QuestionNavigator.tsx), [QuestionRenderer.tsx](client/frontend/src/components/exam/QuestionRenderer.tsx), [CourseCard.tsx](client/frontend/src/components/student/CourseCard.tsx), [InfoNoticeBanner.tsx](client/frontend/src/components/student/InfoNoticeBanner.tsx).
-  * Định tuyến sinh viên: [client/frontend/src/routes.tsx](client/frontend/src/routes.tsx).
+  * Cụm trang sinh viên & thi: [StudentDashboardPage.tsx](client/src/pages/student/StudentDashboardPage.tsx), [StudentWaitingRoomPage.tsx](client/src/pages/student/StudentWaitingRoomPage.tsx), [StudentLiveExamPage.tsx](client/src/pages/student/StudentLiveExamPage.tsx), [StudentExamSummaryPage.tsx](client/src/pages/student/StudentExamSummaryPage.tsx), [StudentExamReviewPage.tsx](client/src/pages/student/StudentExamReviewPage.tsx), [StudentPracticeTopicsPage.tsx](client/src/pages/student/StudentPracticeTopicsPage.tsx), [StudentPracticeExamPage.tsx](client/src/pages/student/StudentPracticeExamPage.tsx), [StudentPracticeResultPage.tsx](client/src/pages/student/StudentPracticeResultPage.tsx).
+  * Khung thi & thẻ giao diện dùng lại: [ExamLayout.tsx](client/src/layouts/ExamLayout.tsx), [ExamRunner.tsx](client/src/components/exam/ExamRunner.tsx), [AttemptSummaryParts.tsx](client/src/components/exam/AttemptSummaryParts.tsx), [ExamShell.tsx](client/src/components/exam/ExamShell.tsx), [QuestionNavigator.tsx](client/src/components/exam/QuestionNavigator.tsx), [QuestionRenderer.tsx](client/src/components/exam/QuestionRenderer.tsx), [CourseCard.tsx](client/src/components/student/CourseCard.tsx), [InfoNoticeBanner.tsx](client/src/components/student/InfoNoticeBanner.tsx).
+  * Định tuyến sinh viên: [client/src/routes.tsx](client/src/routes.tsx).
 
 ---
 
 ## 4. Lệnh kiểm tra nhanh khi chạy nhiều máy (LAN) hoặc 1 máy
 
 ```bash
-# 1. Trên MÁY CHỦ (trong Ubuntu/WSL hoặc Linux): chỉ chạy Server C
-cd server && make test && ./exam_server 8080
+# 0. Biên dịch & chạy toàn bộ unit test C cho cả Server và Client Native từ root (Ubuntu/WSL):
+make clean && make all && make test
 
-# 2. Trên MỖI MÁY CLIENT (biên dịch ./exam_client rồi mở ứng dụng Desktop Electron, 0% HTTP):
-cd client/backend && make test
-cd client/frontend && npm run desktop       # (Build dist + mở cửa sổ Electron)
+# 1. Trên MÁY CHỦ (Ubuntu/WSL hoặc Linux): chạy Server C
+cd server && make run                      # hoặc: ./build/exam_server 8080
+
+# 2. Trên MỖI MÁY CLIENT (sau khi đã biên dịch client/native/build/exam_client):
+cd client && npm run desktop               # (Build dist + mở cửa sổ Electron)
 # Trên màn hình Đăng nhập bấm "Đổi máy chủ" -> nhập <IP_MAY_CHU> : 8080 -> "Kết nối TCP"
 ```

@@ -5,10 +5,11 @@ Thumbs.db
 .idea/
 *.swp
 
-# Node / Frontend
+# Node / Frontend / Electron
 node_modules/
 dist/
 .vite/
+coverage/
 *.tsbuildinfo
 *.log
 logs/
@@ -17,12 +18,21 @@ logs/
 .env
 .env.local
 
-# C Server build & SQLite runtime journal files
-server/exam_server
-server/unit_tests
-client/backend/exam_client
-client/backend/client_unit_tests
+# C Build Artifacts (Server & Client Native)
+server/build/
+client/native/build/
 *.o
+*.d
+*.exe
+*.out
+
+# SQLite Runtime Database, Journals & Server Logs
+server/data/*.db
+server/logs/
 *.db-wal
 *.db-shm
 *.db-journal
+
+# Local Agent Metadata & Superpowers Docs
+client/.agents/
+docs/*

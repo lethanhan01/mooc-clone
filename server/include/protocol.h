@@ -7,7 +7,7 @@
 
 #define MAX_FRAME_SIZE (4 * 1024 * 1024)
 
-/* Opcodes đồng bộ với client/frontend/src/services/gatewayClient.ts */
+/* Opcodes đồng bộ với client/src/api.ts */
 #define OP_SYS_HANDSHAKE      0x00
 #define OP_AUTH_LOGIN_REQ     0x01
 #define OP_AUTH_LOGIN_RESP    0x02
