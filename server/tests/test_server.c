@@ -87,7 +87,7 @@ static void test_protocol_framing_and_sticky_stream(void) {
     printf("[PASS] test_protocol_framing_and_sticky_stream\n");
 }
 
-static void test_openssl_hashing(void) {
+static void test_sha256_hashing(void) {
     char salt[17];
     char hash[65];
     auth_random_hex(salt, 8);
@@ -97,7 +97,7 @@ static void test_openssl_hashing(void) {
     ASSERT_TRUE(auth_verify_password(salt, "Secret#123", hash) == 1, "verify right password");
     ASSERT_TRUE(auth_verify_password(salt, "Wrong#123", hash) == 0, "reject wrong password");
     g_pass++;
-    printf("[PASS] test_openssl_hashing\n");
+    printf("[PASS] test_sha256_hashing\n");
 }
 
 static void init_client(ClientSession *cli) {
@@ -490,7 +490,7 @@ static void test_business_modules_and_timer(void) {
 
 int main(void) {
     test_protocol_framing_and_sticky_stream();
-    test_openssl_hashing();
+    test_sha256_hashing();
     test_business_modules_and_timer();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;

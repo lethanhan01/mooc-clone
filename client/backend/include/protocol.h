@@ -2,8 +2,8 @@
 #define PROTOCOL_H
 
 #include <arpa/inet.h>
-#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define MAX_FRAME_SIZE (4 * 1024 * 1024)
 
@@ -22,8 +22,8 @@ int recv_all(int fd, void *buf, size_t len);
 int send_buf(int fd, const char *buf, size_t len);
 char *recv_buf(int fd, size_t *out_len);
 
-/* Kết nối TCP tới host:port (hỗ trợ timeout) */
-int tcp_connect_host(const char *host, int port, int timeout_sec);
+/* Kết nối TCP tới host:port theo socket chuẩn POSIX */
+int tcp_connect_host(const char *host, int port);
 
 /* Hàm kiểm tra tham số & chuẩn hóa chuỗi theo IT4062 */
 int parse_and_validate_port(const char *str, int *port);

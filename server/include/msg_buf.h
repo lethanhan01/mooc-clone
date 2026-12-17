@@ -1,8 +1,8 @@
 #ifndef MSG_BUF_H
 #define MSG_BUF_H
 
-#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 typedef struct {
     char *key;

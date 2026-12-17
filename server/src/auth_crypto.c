@@ -1,7 +1,7 @@
 #include "auth.h"
 #include "db.h"
-#include <openssl/evp.h>
-#include <openssl/rand.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -17,23 +17,47 @@ static void bytes_to_hex(const unsigned char *in, size_t len, char *out) {
 void auth_random_hex(char *out_hex, size_t num_bytes) {
     unsigned char buf[64];
     if (num_bytes > sizeof(buf)) num_bytes = sizeof(buf);
-    if (RAND_bytes(buf, (int)num_bytes) != 1) {
+    FILE *f = fopen("/dev/urandom", "rb");
+    size_t got = f ? fread(buf, 1, num_bytes, f) : 0;
+    if (f) fclose(f);
+    if (got < num_bytes) {
         unsigned long t = (unsigned long)time(NULL);
-        for (size_t i = 0; i < num_bytes; i++) buf[i] = (unsigned char)((t >> (i % 8)) ^ (i * 31));
+        for (size_t i = got; i < num_bytes; i++) buf[i] = (unsigned char)((t >> (i % 8)) ^ (i * 31));
     }
     bytes_to_hex(buf, num_bytes, out_hex);
 }
 
 void auth_hash_password(const char *salt, const char *password, char *out_hex) {
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int dlen = 0;
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    EVP_DigestInit_ex(ctx, EVP_sha256(), NULL);
-    EVP_DigestUpdate(ctx, salt, strlen(salt));
-    EVP_DigestUpdate(ctx, password, strlen(password));
-    EVP_DigestFinal_ex(ctx, digest, &dlen);
-    EVP_MD_CTX_free(ctx);
-    bytes_to_hex(digest, dlen, out_hex);
+    const unsigned char *s = (const unsigned char *)(salt ? salt : "");
+    const unsigned char *p = (const unsigned char *)(password ? password : "");
+    size_t slen = strlen((const char *)s), plen = strlen((const char *)p);
+    size_t total = slen + plen;
+    char *cmd = (char *)malloc(total * 5 + 36);
+    if (!cmd) {
+        memset(out_hex, '0', 64);
+        out_hex[64] = '\0';
+        return;
+    }
+
+    size_t pos = (size_t)sprintf(cmd, "printf '%%b' '");
+    for (size_t i = 0; i < total; i++) {
+        unsigned char c = (i < slen) ? s[i] : p[i - slen];
+        pos += (size_t)sprintf(cmd + pos, "\\0%03o", c);
+    }
+    sprintf(cmd + pos, "' | sha256sum");
+
+    FILE *fp = popen(cmd, "r");
+    free(cmd);
+    memset(out_hex, '0', 64);
+    out_hex[64] = '\0';
+    if (fp) {
+        char line[128] = {0};
+        if (fgets(line, sizeof(line), fp) && strlen(line) >= 64) {
+            memcpy(out_hex, line, 64);
+            out_hex[64] = '\0';
+        }
+        pclose(fp);
+    }
 }
 
 int auth_verify_password(const char *salt, const char *password, const char *expected_hex) {

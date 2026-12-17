@@ -1,6 +1,6 @@
 CC      = gcc
 CFLAGS  = -Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude -pthread -g
-LDFLAGS = -lsqlite3 -lcrypto -lm -pthread
+LDFLAGS = -lsqlite3 -pthread
 
 TARGET     = exam_server
 TEST_BIN   = unit_tests

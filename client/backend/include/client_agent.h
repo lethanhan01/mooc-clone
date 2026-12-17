@@ -1,7 +1,7 @@
 #ifndef CLIENT_AGENT_H
 #define CLIENT_AGENT_H
 
-#include <stddef.h>
+#include <stdio.h>
 #include <sys/select.h>
 #include <time.h>
 

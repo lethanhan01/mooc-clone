@@ -1,7 +1,6 @@
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -82,8 +81,6 @@ int handle_get_audit_logs(ClientSession *cli, const MsgBuf *req,
 }
 
 typedef struct { char topic[128]; int total, correct; } TopicStat;
-
-static double round2(double val) { return floor(val * 100.0 + 0.5) / 100.0; }
 
 int handle_get_my_attempts(ClientSession *cli, const MsgBuf *req,
                            MsgBuf *out, char *err, size_t err_sz) {

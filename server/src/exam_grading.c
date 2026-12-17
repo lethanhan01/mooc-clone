@@ -2,13 +2,10 @@
 #include "handlers.h"
 #include "server.h"
 #include <ctype.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-static double round2(double val) { return floor(val * 100.0 + 0.5) / 100.0; }
 
 static void trim_ascii_copy(const char *src, char *dst, size_t dst_sz) {
     if (!dst || dst_sz == 0) return;

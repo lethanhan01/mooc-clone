@@ -1,12 +1,7 @@
 #include "protocol.h"
 #include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/tcp.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -14,41 +9,27 @@
 #define MSG_NOSIGNAL 0
 #endif
 
-static int connect_with_timeout(int fd, const struct sockaddr *addr, socklen_t len, int sec) {
-    int f = fcntl(fd, F_GETFL, 0);
-    if (f < 0 || fcntl(fd, F_SETFL, f | O_NONBLOCK) < 0) return -1;
-    if (connect(fd, addr, len) < 0) {
-        if (errno != EINPROGRESS) return -1;
-        fd_set wfds; FD_ZERO(&wfds); FD_SET(fd, &wfds);
-        struct timeval tv = { .tv_sec = sec > 0 ? sec : 3, .tv_usec = 0 };
-        if (select(fd + 1, NULL, &wfds, NULL, &tv) <= 0) { errno = ETIMEDOUT; return -1; }
-        int err = 0; socklen_t el = sizeof(err);
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) < 0 || err) { if (err) errno = err; return -1; }
-    }
-    return fcntl(fd, F_SETFL, f & ~O_NONBLOCK);
-}
+int tcp_connect_host(const char *host, int port) {
+    if (!host || !host[0] || port < 1 || port > 65535) return -1;
 
-int tcp_connect_host(const char *host, int port, int timeout_sec) {
-    if (!host || !host[0] || port <= 0 || port > 65535) return -1;
-    char pstr[16]; snprintf(pstr, sizeof(pstr), "%d", port);
-    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM }, *res = NULL;
-    if (getaddrinfo(host, pstr, &hints, &res) != 0 || !res) return -1;
-    int sock = -1, on = 1;
-    for (struct addrinfo *it = res; it; it = it->ai_next) {
-        int fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-        if (fd < 0) continue;
-        if (connect_with_timeout(fd, it->ai_addr, it->ai_addrlen, timeout_sec) == 0) {
-            (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-            sock = fd; break;
-        }
+    const char *ip = (strcmp(host, "localhost") == 0) ? "127.0.0.1" : host;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) return -1;
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(fd);
+        return -1;
     }
-    freeaddrinfo(res);
-    return sock;
+    return fd;
 }
 
 int send_all(int fd, const void *buf, size_t len) {
-    const uint8_t *p = (const uint8_t *)buf;
+    const unsigned char *p = (const unsigned char *)buf;
     for (size_t sent = 0; sent < len; ) {
         ssize_t n = send(fd, p + sent, len - sent, MSG_NOSIGNAL);
         if (n < 0) { if (errno == EINTR) continue; return -1; }
@@ -59,7 +40,7 @@ int send_all(int fd, const void *buf, size_t len) {
 }
 
 int recv_all(int fd, void *buf, size_t len) {
-    uint8_t *p = (uint8_t *)buf;
+    unsigned char *p = (unsigned char *)buf;
     for (size_t got = 0; got < len; ) {
         ssize_t n = recv(fd, p + got, len - got, 0);
         if (n < 0) { if (errno == EINTR) continue; return -1; }

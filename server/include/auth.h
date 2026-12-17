@@ -1,13 +1,13 @@
 #ifndef AUTH_H
 #define AUTH_H
 
-#include <stddef.h>
+#include <stdio.h>
 #include "msg_buf.h"
 
-/** Sinh chuỗi hex ngẫu nhiên dài 2 * num_bytes ký tự bằng OpenSSL RAND_bytes. */
+/** Sinh chuỗi hex ngẫu nhiên dài 2 * num_bytes ký tự từ /dev/urandom. */
 void auth_random_hex(char *out_hex, size_t num_bytes);
 
-/** Băm SHA-256(salt + password) thành chuỗi 64 ký tự hex bằng OpenSSL EVP. */
+/** Băm SHA-256(salt + password) thành chuỗi 64 ký tự hex qua lệnh Linux sha256sum. */
 void auth_hash_password(const char *salt, const char *password, char *out_hex);
 
 /** Kiểm tra mật khẩu đầu vào với hash đã lưu. */

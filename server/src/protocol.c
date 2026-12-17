@@ -11,7 +11,7 @@
 #endif
 
 int send_all(int fd, const void *buf, size_t len) {
-    const uint8_t *p = (const uint8_t *)buf;
+    const unsigned char *p = (const unsigned char *)buf;
     size_t sent = 0;
     while (sent < len) {
         ssize_t n = send(fd, p + sent, len - sent, MSG_NOSIGNAL);
@@ -26,7 +26,7 @@ int send_all(int fd, const void *buf, size_t len) {
 }
 
 int recv_all(int fd, void *buf, size_t len) {
-    uint8_t *p = (uint8_t *)buf;
+    unsigned char *p = (unsigned char *)buf;
     size_t got = 0;
     while (got < len) {
         ssize_t n = recv(fd, p + got, len - got, 0);

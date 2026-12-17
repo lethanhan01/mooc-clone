@@ -68,11 +68,8 @@ int main(int argc, char **argv) {
     }
 
     signal(SIGPIPE, SIG_IGN);
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = handle_sigint;
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
+    signal(SIGINT, handle_sigint);
+    signal(SIGTERM, handle_sigint);
 
     for (int i = 0; i < MAX_CLIENTS; i++) {
         g_clients[i].fd = -1;
@@ -117,7 +114,7 @@ int main(int argc, char **argv) {
     pthread_detach(timer_tid);
 
     printf("============================================================\n");
-    printf("  mooc-clone Exam Server (Thuần C11 + SQLite3 WAL + OpenSSL)\n");
+    printf("  mooc-clone Exam Server (Thuần C11 + SQLite3 WAL + SHA-256)\n");
     printf("  Đang lắng nghe TCP Socket (4B Length + MsgBuf Text) tại cổng %d\n", port);
     printf("============================================================\n");
     fflush(stdout);

@@ -1,7 +1,7 @@
 #ifndef HANDLERS_H
 #define HANDLERS_H
 
-#include <stddef.h>
+#include <stdio.h>
 #include "server.h"
 #include "msg_buf.h"
 

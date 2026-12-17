@@ -1,14 +1,11 @@
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
 typedef struct { long room_id; char room_code[32]; } ExpiredRoomInfo;
-
-static double round2(double val) { return floor(val * 100.0 + 0.5) / 100.0; }
 
 int finish_room_by_code_locked(const char *room_code, int is_timeout) {
     if (!room_code || !room_code[0]) return 0;

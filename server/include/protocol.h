@@ -2,8 +2,8 @@
 #define PROTOCOL_H
 
 #include <pthread.h>
-#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define MAX_FRAME_SIZE (4 * 1024 * 1024)
 

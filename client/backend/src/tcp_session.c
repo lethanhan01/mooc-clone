@@ -150,7 +150,7 @@ int agent_set_target(const char *host, int port, char *err, size_t esz) {
 int agent_send_async(int msg_type, long req_id, PendingKind kind,
                      const char *body, size_t len, char *err, size_t esz) {
     if (!g_sess.connected || g_sess.server_fd < 0) {
-        int fd = tcp_connect_host(g_sess.server_host, g_sess.server_port, 3);
+        int fd = tcp_connect_host(g_sess.server_host, g_sess.server_port);
         if (fd < 0) { if (err) snprintf(err, esz, "Không thể kết nối TCP tới Server C (%s:%d)", g_sess.server_host, g_sess.server_port); return 0; }
         g_sess.server_fd = fd; g_sess.connected = 1; g_sess.rx.len = 0;
     }

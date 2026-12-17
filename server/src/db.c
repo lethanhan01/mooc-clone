@@ -162,3 +162,8 @@ void format_iso_utc(time_t t, char *buf, size_t sz) {
 void now_iso_utc(char *buf, size_t sz) {
     format_iso_utc(time(NULL), buf, sz);
 }
+
+double round2(double val) {
+    if (val >= 0) return (double)((long)(val * 100.0 + 0.5)) / 100.0;
+    return -(double)((long)(-val * 100.0 + 0.5)) / 100.0;
+}

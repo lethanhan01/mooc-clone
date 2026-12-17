@@ -2,7 +2,7 @@
 #define DB_H
 
 #include <sqlite3.h>
-#include <stddef.h>
+#include <stdio.h>
 #include <time.h>
 
 extern sqlite3 *g_db;
@@ -21,5 +21,6 @@ long db_scalar_long(const char *sql, const char *fmt, ...);
 const char *stmt_str(sqlite3_stmt *stmt, int col);
 void format_iso_utc(time_t t, char *buf, size_t sz);
 void now_iso_utc(char *buf, size_t sz);
+double round2(double val);
 
 #endif

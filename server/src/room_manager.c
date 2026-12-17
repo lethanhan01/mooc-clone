@@ -1,13 +1,10 @@
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-
-static double round2(double val) { return floor(val * 100.0 + 0.5) / 100.0; }
 
 void lazy_evaluate_room_locked(const char *room_code, const char *status, long ends_epoch) {
     if (strcmp(status, "RUNNING") == 0 && ends_epoch > 0 && (long)time(NULL) >= ends_epoch) {
