@@ -34,5 +34,5 @@ server/logs/
 *.db-journal
 
 # Local Agent Metadata & Superpowers Docs
-client/.agents/
+.agents/
 docs/*
