@@ -17,7 +17,7 @@ export interface LoginRequest { usernameOrEmail: string; password: string }
 export interface RegisterRequest { username: string; email: string; password: string; displayName: string }
 export interface ChangePasswordRequest { currentPassword: string; newPassword: string }
 export interface UpdateProfileRequest { displayName: string; email: string }
-export interface StudentCsvRow { username?: string; fullName?: string; displayName?: string; email?: string }
+export interface StudentExcelRow { username?: string; fullName?: string; displayName?: string; email?: string }
 
 export interface UserProfileResponse {
   id: number; username: string; email: string; displayName: string; role: string; status: string; createdAt: string
@@ -48,6 +48,7 @@ export interface CreateQuestionRequest {
 export interface SemesterDto { id: number; code: string; label: string; isCurrent: boolean }
 export interface SubjectDto { id: number; code: string; name: string; semesterId: number; department: string }
 export interface AcademicCatalogResponse { semesters: SemesterDto[]; subjects: SubjectDto[] }
+export interface CreateSubjectRequest { code: string; name: string; department?: string; semesterId?: number }
 
 export interface QuestionBankDto {
   id: number; name: string; subjectId: number; subjectCode: string; subjectName: string
@@ -67,7 +68,7 @@ export interface RoomSummaryDto {
   id: number; roomCode: string; roomName: string; status: RoomStatus; durationSeconds: number
   totalQuestions: number; participantsCount: number; ownerId?: number; ownerDisplayName?: string
   subjectId?: number | null; bankId?: number | null; mode?: RoomMode | string; topic?: string
-  subjectName?: string; openAt?: string | null; closeAt?: string | null; visibility?: RoomVisibility
+  subjectName?: string; visibility?: RoomVisibility
 }
 
 export interface RoomMonitorRow {
@@ -78,7 +79,7 @@ export interface RoomMonitorRow {
 export interface RoomDetailResponse {
   id: number; roomCode: string; name: string; description?: string; topic?: string
   easyCount: number; mediumCount: number; hardCount: number; visibility: RoomVisibility; status: RoomStatus
-  durationSeconds: number; maxParticipants?: number | null; openAt?: string | null; closeAt?: string | null
+  durationSeconds: number; maxParticipants?: number | null
   startedAt?: string | null; endsAt?: string | null; serverNow?: string | null; ownerId?: number
   ownerDisplayName?: string; subjectId?: number | null; bankId?: number | null; mode?: RoomMode | string
   subjectName?: string; subjectCode?: string; participantUsernames?: string[]; assignedStudentIds?: number[]
@@ -87,14 +88,16 @@ export interface RoomDetailResponse {
 
 export interface CreateRoomRequest {
   roomCode: string; name: string; description?: string; topic?: string; subjectId?: number; bankId?: number
-  mode?: RoomMode; easyCount?: number; mediumCount?: number; hardCount?: number; visibility: RoomVisibility
-  durationSeconds: number; maxParticipants?: number | null; roomCount?: number; openAt?: string; closeAt?: string
+  mode?: RoomMode; totalQuestions?: number; questionCount?: number
+  easyCount?: number; mediumCount?: number; hardCount?: number; visibility: RoomVisibility
+  durationSeconds: number; maxParticipants?: number | null; roomCount?: number
   assignedStudentIds?: number[]
 }
 export interface UpdateRoomRequest {
   name?: string; description?: string; topic?: string; visibility?: RoomVisibility; mode?: RoomMode
-  subjectId?: number; bankId?: number; durationSeconds?: number; maxParticipants?: number | null
-  openAt?: string; closeAt?: string
+  subjectId?: number; bankId?: number; totalQuestions?: number; questionCount?: number
+  easyCount?: number; mediumCount?: number; hardCount?: number
+  durationSeconds?: number; maxParticipants?: number | null
 }
 export interface BatchCreateRoomsResponse { createdCount: number; rooms: RoomSummaryDto[] }
 

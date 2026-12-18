@@ -4,115 +4,209 @@
 #include <stdio.h>
 #include <string.h>
 
-static void write_question_msg_locked(long qid, long bank_id, const char *topic,
-                                      const char *difficulty, const char *qtype,
-                                      const char *content, const char *status,
-                                      const char *created_at, MsgBuf *out, const char *pfx) {
-    msg_add_long(out, pfx, "id", qid);
-    if (bank_id > 0) msg_add_long(out, pfx, "bankId", bank_id); else msg_add_null(out, pfx, "bankId");
-    msg_add_str(out, pfx, "topic", topic);
-    msg_add_str(out, pfx, "difficulty", difficulty);
-    msg_add_str(out, pfx, "questionType", qtype);
-    msg_add_str(out, pfx, "content", content);
-    msg_add_str(out, pfx, "status", status);
-
-    char opts_pfx[96];
-    msg_sub_pfx(opts_pfx, sizeof(opts_pfx), pfx, "options");
-    int opt_cnt = 0;
-    sqlite3_stmt *ost = db_query(
+static json_t *build_question_json(int qid, int bank_id, const char *topic,
+                                   const char *difficulty, const char *qtype,
+                                   const char *content, const char *status,
+                                   const char *created_at) {
+    json_t *options = json_array();
+    sqlite3_stmt *stmt = db_query(
         "SELECT id, content, position, is_correct FROM question_options "
-        "WHERE question_id=? ORDER BY position ASC;", "l", qid);
-    if (ost) {
-        while (sqlite3_step(ost) == SQLITE_ROW) {
-            char opfx[128];
-            msg_idx_pfx(opfx, sizeof(opfx), opts_pfx, opt_cnt++);
-            msg_add_long(out, opfx, "id", (long)sqlite3_column_int64(ost, 0));
-            msg_add_str(out, opfx, "content", stmt_str(ost, 1));
-            msg_add_int(out, opfx, "position", sqlite3_column_int(ost, 2));
-            msg_add_bool(out, opfx, "isCorrect", sqlite3_column_int(ost, 3) != 0);
+        "WHERE question_id=? ORDER BY position ASC;", "i", qid);
+    if (stmt) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            json_array_append_new(options, json_pack(
+                "{s:i, s:s, s:i, s:b}",
+                "id", sqlite3_column_int(stmt, 0),
+                "content", stmt_str(stmt, 1),
+                "position", sqlite3_column_int(stmt, 2),
+                "isCorrect", sqlite3_column_int(stmt, 3) != 0));
         }
-        sqlite3_finalize(ost);
+        sqlite3_finalize(stmt);
     }
-    msg_add_arr_len(out, opts_pfx, opt_cnt);
-    msg_add_str(out, pfx, "createdAt", created_at);
+
+    return json_pack(
+        "{s:i, s:o, s:s, s:s, s:s, s:s, s:s, s:o, s:s}",
+        "id", qid,
+        "bankId", jnull_id(bank_id),
+        "topic", topic,
+        "difficulty", difficulty,
+        "questionType", qtype,
+        "content", content,
+        "status", status,
+        "options", options,
+        "createdAt", created_at);
 }
 
-static void write_questions_stmt_locked(sqlite3_stmt *st, MsgBuf *out, const char *arr_pfx) {
-    int cnt = 0;
-    if (st) {
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            char qpfx[64];
-            msg_idx_pfx(qpfx, sizeof(qpfx), arr_pfx, cnt++);
-            write_question_msg_locked(
-                (long)sqlite3_column_int64(st, 0), (long)sqlite3_column_int64(st, 1),
-                stmt_str(st, 2), stmt_str(st, 3), stmt_str(st, 4),
-                stmt_str(st, 5), stmt_str(st, 6), stmt_str(st, 7), out, qpfx);
+static json_t *query_questions_array(sqlite3_stmt *stmt) {
+    json_t *arr = json_array();
+    if (!stmt) return arr;
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        json_array_append_new(arr, build_question_json(
+            sqlite3_column_int(stmt, 0),
+            sqlite3_column_int(stmt, 1),
+            stmt_str(stmt, 2), stmt_str(stmt, 3), stmt_str(stmt, 4),
+            stmt_str(stmt, 5), stmt_str(stmt, 6), stmt_str(stmt, 7)));
+    }
+    sqlite3_finalize(stmt);
+    return arr;
+}
+
+json_t *list_bank_questions_json_locked(int bank_id) {
+    return query_questions_array(db_query(
+        "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
+        "FROM questions WHERE status='ACTIVE' AND bank_id=? ORDER BY id ASC;", "i", bank_id));
+}
+
+static int save_question_to_db(int edit_qid, int bank_id, const char *topic, const char *difficulty,
+                               const char *qtype, const char *content, const json_t *options,
+                               int teacher_id, const char *now_iso) {
+    int qid = edit_qid;
+    if (edit_qid > 0) {
+        db_exec("UPDATE questions SET topic=?, difficulty=?, question_type=?, content=? WHERE id=?;",
+                "ssssi", topic, difficulty, qtype, content, edit_qid);
+        if (bank_id > 0) db_exec("UPDATE questions SET bank_id=? WHERE id=?;", "ii", bank_id, edit_qid);
+        db_exec("DELETE FROM question_options WHERE question_id=?;", "i", edit_qid);
+    } else {
+        qid = db_exec_insert(
+            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_by, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?);",
+            "NssssNs", bank_id, topic, difficulty, qtype, content, teacher_id, now_iso);
+    }
+
+    if (qid > 0) {
+        int n = json_array_size(options);
+        for (int i = 0; i < n; i++) {
+            json_t *opt = json_array_get(options, i);
+            const char *opt_text = jstr(opt, "content", "");
+            db_exec("INSERT INTO question_options (question_id, content, position, is_correct) VALUES (?, ?, ?, ?);",
+                    "isii", qid, opt_text[0] ? opt_text : "Phương án",
+                    jint(opt, "position", i + 1), jint(opt, "isCorrect", 0));
         }
-        sqlite3_finalize(st);
     }
-    msg_add_arr_len(out, arr_pfx, cnt);
+    return qid;
 }
 
-void list_bank_questions_locked(long bank_id, MsgBuf *out, const char *arr_pfx) {
-    sqlite3_stmt *st = db_query(
-        "SELECT id, COALESCE(bank_id, 0), topic, difficulty, question_type, content, status, created_at "
-        "FROM questions WHERE status='ACTIVE' AND bank_id=? ORDER BY id ASC;", "l", bank_id);
-    write_questions_stmt_locked(st, out, arr_pfx);
-}
-
-static void insert_options_locked(long qid, const MsgBuf *req, const char *opts_key) {
-    int cnt = msg_arr_len(req, opts_key);
-    for (int i = 0; i < cnt; i++) {
-        const char *oc = msg_arr_str(req, opts_key, i, "content", "");
-        db_exec("INSERT INTO question_options (question_id, content, position, is_correct) VALUES (?, ?, ?, ?);",
-                "lsii", qid, oc[0] ? oc : "Phương án",
-                msg_arr_int(req, opts_key, i, "position", i + 1),
-                msg_arr_bool(req, opts_key, i, "isCorrect", 0));
+int handle_question_import(ClientSession *cli, const json_t *req,
+                           json_t **out, char *err, int err_sz) {
+    int teacher_id = 0;
+    if (!require_teacher(cli, req, &teacher_id, err, err_sz,
+                         "Chỉ giáo viên mới có quyền import câu hỏi")) {
+        return 0;
     }
+
+    int bank_id = jint(req, "bankId", 0);
+    json_t *qlist = json_object_get(req, "questions");
+    if (!json_is_array(qlist) || json_array_size(qlist) == 0) {
+        snprintf(err, err_sz, "Danh sách câu hỏi import trống");
+        return 0;
+    }
+
+    char now_iso[32];
+    now_iso_utc(now_iso, sizeof(now_iso));
+    int imported = 0;
+    int skipped = 0;
+    int n = json_array_size(qlist);
+
+    sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
+    for (int i = 0; i < n; i++) {
+        json_t *qobj = json_array_get(qlist, i);
+        const char *content = jstr(qobj, "content", "");
+        const char *topic = jstr(qobj, "topic", "Chung");
+        const char *difficulty = jstr(qobj, "difficulty", "MEDIUM");
+        const char *qtype = jstr(qobj, "questionType", "SINGLE_CHOICE");
+        json_t *opts = json_object_get(qobj, "options");
+        if (!content[0] || !json_is_array(opts) || json_array_size(opts) < 1) {
+            skipped++;
+            continue;
+        }
+        if (save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso) > 0) {
+            imported++;
+        } else {
+            skipped++;
+        }
+    }
+    if (bank_id > 0 && imported > 0) {
+        db_exec("UPDATE question_banks SET updated_at=? WHERE id=?;", "si", now_iso, bank_id);
+    }
+    sqlite3_exec(g_db, "COMMIT;", NULL, NULL, NULL);
+
+    char meta[128];
+    snprintf(meta, sizeof(meta), "bankId=%d imported=%d skipped=%d", bank_id, imported, skipped);
+    log_activity_locked(teacher_id, "IMPORT_QUESTIONS", "QUESTION_BANK", bank_id,
+                        cli ? cli->ip_address : "127.0.0.1", meta);
+
+    *out = json_pack("{s:i, s:i}", "importedCount", imported, "skippedCount", skipped);
+    return *out != NULL;
 }
 
-static long insert_question_locked(long bank_id, const char *topic, const char *difficulty,
-                                   const char *qtype, const char *content,
-                                   const MsgBuf *req, const char *opts_key,
-                                   int uid, const char *created_at) {
-    long new_qid = db_exec_insert(
-        "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_by, created_at) "
-        "VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?);",
-        "LssssIs", bank_id, topic, difficulty, qtype, content, uid, created_at);
-    if (new_qid > 0) insert_options_locked(new_qid, req, opts_key);
-    return new_qid;
+int handle_question_query(ClientSession *cli, const json_t *req,
+                          json_t **out, char *err, int err_sz) {
+    (void)cli;
+    int qid = jint(req, "questionId", 0);
+    const char *topic = jstr(req, "topic", "");
+    int bank_id = jint(req, "bankId", 0);
+
+    if (qid > 0) {
+        sqlite3_stmt *stmt = db_query(
+            "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
+            "FROM questions WHERE id=? LIMIT 1;", "i", qid);
+        json_t *q = NULL;
+        if (stmt) {
+            if (sqlite3_step(stmt) == SQLITE_ROW) {
+                q = build_question_json(
+                    sqlite3_column_int(stmt, 0),
+                    sqlite3_column_int(stmt, 1),
+                    stmt_str(stmt, 2), stmt_str(stmt, 3), stmt_str(stmt, 4),
+                    stmt_str(stmt, 5), stmt_str(stmt, 6), stmt_str(stmt, 7));
+            }
+            sqlite3_finalize(stmt);
+        }
+        if (!q) {
+            snprintf(err, err_sz, "Không tìm thấy câu hỏi với ID: %d", qid);
+            return 0;
+        }
+        *out = q;
+        return 1;
+    }
+
+    if (bank_id > 0) {
+        *out = list_bank_questions_json_locked(bank_id);
+    } else if (topic[0]) {
+        *out = query_questions_array(db_query(
+            "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
+            "FROM questions WHERE status='ACTIVE' AND lower(topic)=lower(?) ORDER BY id ASC;", "s", topic));
+    } else {
+        *out = query_questions_array(db_query(
+            "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
+            "FROM questions WHERE status='ACTIVE' ORDER BY id ASC;", NULL));
+    }
+    return *out != NULL;
 }
 
-static const char *qfield_str(const MsgBuf *req, int nested, const char *key, const char *def) {
-    if (!nested) return msg_str(req, key, def);
-    char full[128];
-    snprintf(full, sizeof(full), "question.%s", key);
-    return msg_str(req, full, def);
-}
+int handle_question_create(ClientSession *cli, const json_t *req,
+                           json_t **out, char *err, int err_sz) {
+    int teacher_id = 0;
+    if (!require_teacher(cli, req, &teacher_id, err, err_sz,
+                         "Chỉ giáo viên mới có quyền tạo hoặc sửa câu hỏi")) {
+        return 0;
+    }
 
-static long qfield_long(const MsgBuf *req, int nested, const char *key, long def) {
-    if (!nested) return msg_long(req, key, def);
-    char full[128];
-    snprintf(full, sizeof(full), "question.%s", key);
-    return msg_long(req, full, def);
-}
+    json_t *nested = json_object_get(req, "question");
+    const json_t *qobj = json_is_object(nested) ? nested : req;
+    const json_t *opts = json_object_get(qobj, "options");
 
-static int upsert_question_locked(ClientSession *cli, int uid, const MsgBuf *req,
-                                  MsgBuf *out, char *err, size_t err_sz) {
-    int nested = msg_has_ns(req, "question");
-    const char *opts_key = nested ? "question.options" : "options";
+    int edit_qid = jint(qobj, "id", 0);
+    if (edit_qid <= 0) edit_qid = jint(req, "questionId", 0);
+    int bank_id = jint(qobj, "bankId", 0);
+    if (bank_id <= 0) bank_id = jint(req, "bankId", 0);
 
-    long edit_qid = qfield_long(req, nested, "id", 0);
-    if (edit_qid <= 0) edit_qid = msg_long(req, "questionId", 0);
-    long bank_id = qfield_long(req, nested, "bankId", 0);
-    if (bank_id <= 0) bank_id = msg_long(req, "bankId", 0);
+    const char *topic = jstr(qobj, "topic", "");
+    const char *difficulty = jstr(qobj, "difficulty", "MEDIUM");
+    const char *qtype = jstr(qobj, "questionType", "SINGLE_CHOICE");
+    const char *content = jstr(qobj, "content", "");
 
-    const char *topic = qfield_str(req, nested, "topic", "");
-    const char *difficulty = qfield_str(req, nested, "difficulty", "MEDIUM");
-    const char *qtype = qfield_str(req, nested, "questionType", "SINGLE_CHOICE");
-    const char *content = qfield_str(req, nested, "content", "");
-
-    if (!topic[0] || !content[0] || msg_arr_len(req, opts_key) < 1) {
+    if (!topic[0] || !content[0] || !json_is_array(opts) || json_array_size(opts) < 1) {
         snprintf(err, err_sz, "Câu hỏi phải có chủ đề, nội dung và phương án trả lời");
         return 0;
     }
@@ -120,132 +214,40 @@ static int upsert_question_locked(ClientSession *cli, int uid, const MsgBuf *req
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
     sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-
-    long target_qid = edit_qid;
-    if (edit_qid > 0) {
-        db_exec("UPDATE questions SET topic=?, difficulty=?, question_type=?, content=?, "
-                "bank_id=COALESCE(?, bank_id) WHERE id=?;",
-                "ssssLl", topic, difficulty, qtype, content, bank_id, edit_qid);
-        db_exec("DELETE FROM question_options WHERE question_id=?;", "l", edit_qid);
-        insert_options_locked(edit_qid, req, opts_key);
-    } else {
-        target_qid = insert_question_locked(bank_id, topic, difficulty, qtype, content, req, opts_key, uid, now_iso);
-    }
-
-    if (target_qid <= 0) {
+    int saved_qid = save_question_to_db(edit_qid, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso);
+    if (saved_qid <= 0) {
         sqlite3_exec(g_db, "ROLLBACK;", NULL, NULL, NULL);
         snprintf(err, err_sz, "Không thể lưu câu hỏi");
         return 0;
     }
-    if (bank_id > 0) db_exec("UPDATE question_banks SET updated_at=? WHERE id=?;", "sl", now_iso, bank_id);
+    if (bank_id > 0) {
+        db_exec("UPDATE question_banks SET updated_at=? WHERE id=?;", "si", now_iso, bank_id);
+    }
     sqlite3_exec(g_db, "COMMIT;", NULL, NULL, NULL);
 
-    log_activity_locked(uid, edit_qid > 0 ? "UPDATE_QUESTION" : "CREATE_QUESTION",
-                        "QUESTION", target_qid, cli ? cli->ip_address : "127.0.0.1", "");
-    write_question_msg_locked(target_qid, bank_id, topic, difficulty, qtype, content, "ACTIVE", now_iso, out, "");
-    return 1;
+    log_activity_locked(teacher_id, edit_qid > 0 ? "UPDATE_QUESTION" : "CREATE_QUESTION",
+                        "QUESTION", saved_qid, cli ? cli->ip_address : "127.0.0.1", "");
+    *out = build_question_json(saved_qid, bank_id, topic, difficulty, qtype, content, "ACTIVE", now_iso);
+    return *out != NULL;
 }
 
-int handle_question_import(ClientSession *cli, const MsgBuf *req,
-                           MsgBuf *out, char *err, size_t err_sz) {
-    int uid = 0;
-    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền import câu hỏi")) return 0;
-
-    long bank_id = msg_long(req, "bankId", 0);
-    int qcnt = msg_arr_len(req, "questions");
-    if (!msg_has_ns(req, "questions") || qcnt == 0) {
-        snprintf(err, err_sz, "Danh sách câu hỏi import trống");
+int handle_question_delete(ClientSession *cli, const json_t *req,
+                           json_t **out, char *err, int err_sz) {
+    int qid = jint(req, "questionId", 0);
+    if (qid <= 0) {
+        snprintf(err, err_sz, "Thiếu mã câu hỏi cần xóa");
         return 0;
     }
 
-    char now_iso[32];
-    now_iso_utc(now_iso, sizeof(now_iso));
-    int imported = 0, skipped = 0;
-
-    sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-    for (int i = 0; i < qcnt; i++) {
-        const char *content = msg_arr_str(req, "questions", i, "content", "");
-        const char *topic = msg_arr_str(req, "questions", i, "topic", "Chung");
-        const char *difficulty = msg_arr_str(req, "questions", i, "difficulty", "MEDIUM");
-        const char *qtype = msg_arr_str(req, "questions", i, "questionType", "SINGLE_CHOICE");
-        char opts_key[96];
-        snprintf(opts_key, sizeof(opts_key), "questions.%d.options", i);
-        if (!content[0] || msg_arr_len(req, opts_key) < 1) { skipped++; continue; }
-        if (insert_question_locked(bank_id, topic, difficulty, qtype, content, req, opts_key, uid, now_iso) > 0) imported++;
-        else skipped++;
-    }
-    if (bank_id > 0 && imported > 0) db_exec("UPDATE question_banks SET updated_at=? WHERE id=?;", "sl", now_iso, bank_id);
-    sqlite3_exec(g_db, "COMMIT;", NULL, NULL, NULL);
-
-    char meta[128];
-    snprintf(meta, sizeof(meta), "bankId=%ld imported=%d skipped=%d", bank_id, imported, skipped);
-    log_activity_locked(uid, "IMPORT_QUESTIONS", "QUESTION_BANK", bank_id, cli ? cli->ip_address : "127.0.0.1", meta);
-
-    msg_add_int(out, "", "importedCount", imported);
-    msg_add_int(out, "", "skippedCount", skipped);
-    return 1;
-}
-
-int handle_question_query(ClientSession *cli, const MsgBuf *req,
-                          MsgBuf *out, char *err, size_t err_sz) {
-    (void)cli;
-    long qid = msg_long(req, "questionId", 0);
-    const char *topic = msg_str(req, "topic", "");
-    long bank_id = msg_long(req, "bankId", 0);
-
-    if (qid > 0) {
-        sqlite3_stmt *st = db_query(
-            "SELECT id, COALESCE(bank_id, 0), topic, difficulty, question_type, content, status, created_at "
-            "FROM questions WHERE id=? LIMIT 1;", "l", qid);
-        int found = 0;
-        if (st) {
-            if (sqlite3_step(st) == SQLITE_ROW) {
-                write_question_msg_locked(
-                    (long)sqlite3_column_int64(st, 0), (long)sqlite3_column_int64(st, 1),
-                    stmt_str(st, 2), stmt_str(st, 3), stmt_str(st, 4),
-                    stmt_str(st, 5), stmt_str(st, 6), stmt_str(st, 7), out, "");
-                found = 1;
-            }
-            sqlite3_finalize(st);
-        }
-        if (!found) { snprintf(err, err_sz, "Không tìm thấy câu hỏi với ID: %ld", qid); return 0; }
-        return 1;
+    int teacher_id = 0;
+    if (!require_teacher(cli, req, &teacher_id, err, err_sz,
+                         "Chỉ giáo viên mới có quyền xóa câu hỏi")) {
+        return 0;
     }
 
-    if (bank_id > 0) {
-        list_bank_questions_locked(bank_id, out, "");
-    } else if (topic[0]) {
-        write_questions_stmt_locked(
-            db_query("SELECT id, COALESCE(bank_id, 0), topic, difficulty, question_type, content, status, created_at "
-                     "FROM questions WHERE status='ACTIVE' AND lower(topic)=lower(?) ORDER BY id ASC;", "s", topic),
-            out, "");
-    } else {
-        write_questions_stmt_locked(
-            db_query("SELECT id, COALESCE(bank_id, 0), topic, difficulty, question_type, content, status, created_at "
-                     "FROM questions WHERE status='ACTIVE' ORDER BY id ASC;", NULL),
-            out, "");
-    }
-    return 1;
-}
-
-int handle_question_create(ClientSession *cli, const MsgBuf *req,
-                           MsgBuf *out, char *err, size_t err_sz) {
-    int uid = 0;
-    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền tạo hoặc sửa câu hỏi")) return 0;
-    return upsert_question_locked(cli, uid, req, out, err, err_sz);
-}
-
-int handle_question_delete(ClientSession *cli, const MsgBuf *req,
-                           MsgBuf *out, char *err, size_t err_sz) {
-    long qid = msg_long(req, "questionId", 0);
-    if (qid <= 0) { snprintf(err, err_sz, "Thiếu mã câu hỏi cần xóa"); return 0; }
-
-    int uid = 0;
-    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền xóa câu hỏi")) return 0;
-
-    db_exec("UPDATE questions SET status='ARCHIVED' WHERE id=?;", "l", qid);
-    log_activity_locked(uid, "DELETE_QUESTION", "QUESTION", qid, cli ? cli->ip_address : "127.0.0.1", "");
-
-    msg_add_bool(out, "", "deleted", 1);
-    return 1;
+    db_exec("UPDATE questions SET status='ARCHIVED' WHERE id=?;", "i", qid);
+    log_activity_locked(teacher_id, "DELETE_QUESTION", "QUESTION", qid,
+                        cli ? cli->ip_address : "127.0.0.1", "");
+    *out = json_pack("{s:b}", "deleted", 1);
+    return *out != NULL;
 }

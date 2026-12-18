@@ -1,4 +1,4 @@
-import { useSearchParams, useParams } from 'react-router-dom'
+import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
 import { Bookmark } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
@@ -11,16 +11,20 @@ import { formatDateTime } from '@/utils/date'
 export default function StudentExamSummaryPage() {
   const { roomId = '' } = useParams()
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
+  const clearSession = useExamStore((s) => s.clearSession)
   const attemptId = searchParams.get('attemptId') || storeAttemptId
   const user = useAuthStore((s) => s.user)
 
-  const { data: room } = useRoomDetailQuery(roomId)
+  const { data: room } = useRoomDetailQuery(roomId === 'PRACTICE' ? '' : roomId, { polling: false })
   const numericAttempt = attemptId && Number(attemptId) > 0 ? Number(attemptId) : undefined
   const { data: result, isLoading } = useAttemptResultQuery(numericAttempt)
 
   useClearCompletedExamSession(result)
 
+  const isPractice = result?.mode === 'PRACTICE' || room?.mode === 'PRACTICE'
+  const isRoomClosed = room?.status?.toUpperCase() === 'ENDED' || room?.status?.toUpperCase() === 'CANCELLED'
   const title = room?.name ?? result?.roomName ?? 'Bài thi'
   const reportAt = result?.submittedAt ? formatDateTime(new Date(result.submittedAt)) : formatDateTime(new Date())
 
@@ -64,6 +68,19 @@ export default function StudentExamSummaryPage() {
           <ButtonLink to={`/student/rooms/${roomId}/review?attemptId=${numericAttempt}`} variant="primary" size="md">
             Xem lại đáp án
           </ButtonLink>
+        ) : null}
+        {isPractice && roomId !== 'PRACTICE' && !isRoomClosed ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={() => {
+              clearSession()
+              navigate(`/student/rooms/${roomId}/exam`)
+            }}
+          >
+            Làm lại bài luyện tập
+          </Button>
         ) : null}
         <ButtonLink to="/student/dashboard" variant="outline" size="md">
           Về khóa học của tôi

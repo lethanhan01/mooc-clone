@@ -50,7 +50,7 @@ export default function StudentDashboardPage() {
                   title={room.roomName}
                   department={subject?.department ?? 'Khoa CNTT'}
                   code={`${room.roomCode}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''}`}
-                  statusLabel={roomStatusLabel(room.status)}
+                  statusLabel={`${room.mode === 'PRACTICE' ? 'Luyện tập (làm nhiều lần)' : 'Thi chính thức'} · ${roomStatusLabel(room.status)}`}
                   ended={ended}
                   href={ended ? '/student/history' : `/student/rooms/${room.roomCode}/waiting`}
                 />

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import type { AuthResponse, AuthUser, Role } from '@/types'
+import type { AttemptResultResponse, AuthResponse, AuthUser, Role, SubmitAnswerRequest } from '@/types'
 
 export type { Role, AuthUser }
 export const AUTH_STORAGE_KEY = 'mooc-auth-storage'
@@ -78,12 +78,22 @@ export interface ExamSessionState {
   remainingSeconds: number
   endsAtMs: number | null
   clockOffsetMs: number
+  cachedAttempt: AttemptResultResponse | null
+  pendingSyncAnswers: Record<number, SubmitAnswerRequest>
+  pendingSyncFlags: Record<number, boolean>
+  pendingSubmitAttemptId: number | null
   startSession: (params: {
     attemptId: number; roomCode?: string | null; durationSeconds: number; remainingSeconds?: number
-    endsAt?: string | null; serverNow?: string | null
+    endsAt?: string | null; serverNow?: string | null; cachedAttempt?: AttemptResultResponse | null
     initialAnswers?: Record<number, number>; initialMultiAnswers?: Record<number, number[]>
     initialTextAnswers?: Record<number, string>; initialFlags?: Record<number, boolean>
   }) => void
+  setCachedAttempt: (attempt: AttemptResultResponse | null) => void
+  queuePendingAnswer: (payload: SubmitAnswerRequest) => void
+  clearPendingAnswer: (questionId: number) => void
+  queuePendingFlag: (questionId: number, flagged: boolean) => void
+  clearPendingFlag: (questionId: number) => void
+  setPendingSubmit: (attemptId: number | null) => void
   syncServerClock: (params: { endsAt?: string | null; serverNow?: string | null; clientNowMs?: number }) => void
   selectAnswer: (questionId: number, optionId: number) => void
   toggleMultiAnswer: (questionId: number, optionId: number) => void
@@ -100,12 +110,14 @@ export const useExamStore = create<ExamSessionState>()(
       activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
       answers: {}, multiAnswers: {}, textAnswers: {}, flaggedQuestionIds: [],
       remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
+      cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
 
       startSession: ({
         attemptId, roomCode = null, durationSeconds, remainingSeconds: serverRemaining,
-        endsAt = null, serverNow = null, initialAnswers = {}, initialMultiAnswers = {},
+        endsAt = null, serverNow = null, cachedAttempt = undefined,
+        initialAnswers = {}, initialMultiAnswers = {},
         initialTextAnswers = {}, initialFlags = {},
-      }) => {
+      }) => set((state) => {
         const nowMs = Date.now()
         const parsedEndsAt = endsAt ? Date.parse(endsAt) : Number.NaN
         const parsedServerNow = serverNow ? Date.parse(serverNow) : Number.NaN
@@ -115,17 +127,60 @@ export const useExamStore = create<ExamSessionState>()(
           typeof serverRemaining === 'number' && Number.isFinite(serverRemaining)
             ? Math.max(0, Math.floor(serverRemaining))
             : hasEnds ? computeRemainingSecondsFromClockOffset(parsedEndsAt, clockOffsetMs, nowMs) : durationSeconds
-        const flaggedQuestionIds = Object.entries(initialFlags)
+        const serverFlags = Object.entries(initialFlags)
           .filter(([, active]) => active)
           .map(([id]) => Number(id))
           .filter((id) => Number.isFinite(id) && id > 0)
 
-        set({
-          activeAttemptId: attemptId, activeRoomCode: roomCode, currentIndex: 0,
-          answers: initialAnswers, multiAnswers: initialMultiAnswers, textAnswers: initialTextAnswers,
-          flaggedQuestionIds, remainingSeconds, endsAtMs: hasEnds ? parsedEndsAt : null, clockOffsetMs,
-        })
-      },
+        const sameAttempt = state.activeAttemptId === attemptId
+        const pendingAns = sameAttempt ? state.pendingSyncAnswers : {}
+        const pendingFl = sameAttempt ? state.pendingSyncFlags : {}
+
+        const mergedAnswers = sameAttempt ? { ...initialAnswers, ...state.answers } : initialAnswers
+        const mergedMulti = sameAttempt ? { ...initialMultiAnswers, ...state.multiAnswers } : initialMultiAnswers
+        const mergedText = sameAttempt ? { ...initialTextAnswers, ...state.textAnswers } : initialTextAnswers
+        const mergedFlags = sameAttempt
+          ? Array.from(new Set([...serverFlags.filter((id) => !(id in pendingFl)), ...state.flaggedQuestionIds.filter((id) => pendingFl[id] !== false)]))
+          : serverFlags
+
+        return {
+          activeAttemptId: attemptId,
+          activeRoomCode: roomCode,
+          currentIndex: sameAttempt ? state.currentIndex : 0,
+          answers: mergedAnswers,
+          multiAnswers: mergedMulti,
+          textAnswers: mergedText,
+          flaggedQuestionIds: mergedFlags,
+          remainingSeconds,
+          endsAtMs: hasEnds ? parsedEndsAt : null,
+          clockOffsetMs,
+          cachedAttempt: cachedAttempt !== undefined ? cachedAttempt : (sameAttempt ? state.cachedAttempt : null),
+          pendingSyncAnswers: pendingAns,
+          pendingSyncFlags: pendingFl,
+          pendingSubmitAttemptId: sameAttempt ? state.pendingSubmitAttemptId : null,
+        }
+      }),
+
+      setCachedAttempt: (cachedAttempt) => set({ cachedAttempt }),
+      queuePendingAnswer: (payload) => set((s) => ({
+        pendingSyncAnswers: { ...s.pendingSyncAnswers, [payload.questionId]: payload },
+      })),
+      clearPendingAnswer: (questionId) => set((s) => {
+        if (!(questionId in s.pendingSyncAnswers)) return s
+        const next = { ...s.pendingSyncAnswers }
+        delete next[questionId]
+        return { pendingSyncAnswers: next }
+      }),
+      queuePendingFlag: (questionId, flagged) => set((s) => ({
+        pendingSyncFlags: { ...s.pendingSyncFlags, [questionId]: flagged },
+      })),
+      clearPendingFlag: (questionId) => set((s) => {
+        if (!(questionId in s.pendingSyncFlags)) return s
+        const next = { ...s.pendingSyncFlags }
+        delete next[questionId]
+        return { pendingSyncFlags: next }
+      }),
+      setPendingSubmit: (pendingSubmitAttemptId) => set({ pendingSubmitAttemptId }),
 
       syncServerClock: ({ endsAt = null, serverNow = null, clientNowMs = Date.now() }) =>
         set((state) => {
@@ -160,6 +215,7 @@ export const useExamStore = create<ExamSessionState>()(
           activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
           answers: {}, multiAnswers: {}, textAnswers: {}, flaggedQuestionIds: [],
           remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
+          cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
         })
       },
     }),

@@ -73,7 +73,7 @@ export default function RegisterPage() {
             id="reg-fullname"
             name="fullName"
             value={fullName}
-            placeholder="Nguyễn Văn A"
+            placeholder="Nhập họ và tên"
             onChange={(e) => {
               setFullName(e.target.value)
               clearError('fullName')
@@ -85,7 +85,7 @@ export default function RegisterPage() {
             id="reg-username"
             name="username"
             value={username}
-            placeholder="hocsinh_vana"
+            placeholder="Nhập tên đăng nhập"
             onChange={(e) => {
               setUsername(e.target.value)
               clearError('username')
@@ -98,7 +98,7 @@ export default function RegisterPage() {
             name="email"
             type="email"
             value={email}
-            placeholder="nguyenvana@gmail.com"
+            placeholder="Nhập email"
             onChange={(e) => {
               setEmail(e.target.value)
               clearError('email')

@@ -21,7 +21,6 @@ const queryClient = new QueryClient({
 onLogout(() => {
   queryClient.clear()
   try {
-    sessionStorage.removeItem('mooc-practice-meta')
     sessionStorage.removeItem('chunk_reload_flag')
   } catch (error) {
     void error

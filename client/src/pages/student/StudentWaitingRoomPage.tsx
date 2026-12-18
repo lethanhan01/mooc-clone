@@ -11,7 +11,7 @@ import { InfoNoticeBanner } from '@/components/student/InfoNoticeBanner'
 import { gatewayClient, queryKeys, useAcademicCatalogQuery, useJoinRoomMutation, useLeaveRoomMutation, useRoomDetailQuery, useStartAttemptMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { formatDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
+import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 
 export default function StudentWaitingRoomPage() {
@@ -43,6 +43,7 @@ export default function StudentWaitingRoomPage() {
 
   const subject = catalog?.subjects.find((s) => s.id === room.subjectId)
   const statusUpper = room.status.toUpperCase()
+  const isPractice = room.mode === 'PRACTICE'
   const isEnded = statusUpper === 'ENDED' || statusUpper === 'CANCELLED'
   const isWaiting = statusUpper === 'WAITING'
   const isParticipant = joinedWaiting || Boolean(currentUsername && room.participantUsernames?.includes(currentUsername))
@@ -78,12 +79,14 @@ export default function StudentWaitingRoomPage() {
       }
       startSession({
         attemptId: attempt.attemptId, roomCode: room.roomCode,
-        durationSeconds: attempt.durationSeconds ?? room.durationSeconds,
-        remainingSeconds: attempt.remainingSeconds,
-        endsAt: attempt.deadlineAt ?? room.endsAt, serverNow: attempt.serverNow ?? room.serverNow,
+        durationSeconds: isPractice ? 0 : (attempt.durationSeconds ?? room.durationSeconds),
+        remainingSeconds: isPractice ? 0 : attempt.remainingSeconds,
+        endsAt: isPractice ? null : (attempt.deadlineAt ?? room.endsAt),
+        serverNow: attempt.serverNow ?? room.serverNow,
+        cachedAttempt: attempt,
         ...extractInitialAnswersFromAttempt(attempt),
       })
-      toast.success(isWaiting ? 'Đã ghi danh và chuẩn bị đề thi' : 'Bắt đầu làm bài thi chính thức')
+      toast.success(isPractice ? 'Bắt đầu phiên luyện tập' : isWaiting ? 'Đã ghi danh và chuẩn bị đề thi' : 'Bắt đầu làm bài thi chính thức')
       navigate(`/student/rooms/${room.roomCode}/exam`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Không thể bắt đầu lượt thi. Vui lòng thử lại.')
@@ -108,18 +111,28 @@ export default function StudentWaitingRoomPage() {
                 </Button>
               ) : null}
               <Button type="button" variant="primary" size="md" disabled={joinRoomMutation.isPending || startAttemptMutation.isPending} onClick={beginNow}>
-                {isWaiting && !isParticipant ? 'Vào làm bài ngay →' : 'Bắt đầu học →'}
+                {isPractice ? 'Vào luyện tập →' : isWaiting && !isParticipant ? 'Vào làm bài ngay →' : 'Bắt đầu học →'}
               </Button>
             </div>
           )}
         </header>
-        <InfoNoticeBanner title="Sinh viên đọc kỹ trước khi làm bài thi">
-          <Text size="sm" className="block space-y-2">
-            <span className="block">1. Chọn đáp án rồi đợi thông báo <strong>Đã ghi nhận đáp án</strong> (Answer submitted).</span>
-            <span className="block">2. Ô điều hướng câu sẽ đổi từ <span className="text-status-success-fg">xanh lá</span> sang <span className="text-action-primary">xanh dương</span> khi máy chủ xác nhận.</span>
-            <span className="block">3. Nộp bài trước khi hết giờ. Hệ thống tự thu bài khi hết thời gian.</span>
-          </Text>
-        </InfoNoticeBanner>
+        {isPractice ? (
+          <InfoNoticeBanner title="Hướng dẫn phòng luyện tập">
+            <Text size="sm" className="block space-y-2">
+              <span className="block">1. Phòng luyện tập <strong>không giới hạn thời gian</strong> và được <strong>làm lại vô số lần</strong>.</span>
+              <span className="block">2. Trong khi làm bài, bạn có thể bấm nút <strong>Xem đáp án</strong> ngay dưới câu hỏi hoặc nộp bài để xem lại chi tiết.</span>
+              <span className="block">3. Lịch sử từng lần làm bài đều được lưu vào mục Lịch sử & Biểu đồ.</span>
+            </Text>
+          </InfoNoticeBanner>
+        ) : (
+          <InfoNoticeBanner title="Sinh viên đọc kỹ trước khi làm bài thi">
+            <Text size="sm" className="block space-y-2">
+              <span className="block">1. Chọn đáp án rồi đợi thông báo <strong>Đã ghi nhận đáp án</strong> (Answer submitted).</span>
+              <span className="block">2. Ô điều hướng câu sẽ đổi từ <span className="text-status-success-fg">xanh lá</span> sang <span className="text-action-primary">xanh dương</span> khi máy chủ xác nhận.</span>
+              <span className="block">3. Nộp bài trước khi hết giờ. Hệ thống tự thu bài khi hết thời gian.</span>
+            </Text>
+          </InfoNoticeBanner>
+        )}
         <Card as="section" className="border border-line-subtle bg-surface-sunken p-4 shadow-none">
           <Button type="button" variant="ghost" className="h-auto w-full justify-between px-0 py-1 text-left text-sm font-semibold">{room.name}<ListChecks size={16} aria-hidden /></Button>
           <ul className="mt-3 m-0 list-none space-y-2 p-0">
@@ -132,7 +145,7 @@ export default function StudentWaitingRoomPage() {
           <Heading level={2} className="text-sm font-bold">Thông tin khóa học</Heading>
           <ul className="m-0 list-none space-y-2 p-0 text-sm">
             <li className="flex items-center gap-2 text-fg-secondary"><Shield size={14} className="text-action-primary" aria-hidden />Chế độ: {room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'}</li>
-            <li className="flex items-center gap-2 text-fg-secondary"><Clock size={14} className="text-action-primary" aria-hidden />Thời gian làm bài: {formatDuration(room.durationSeconds)}</li>
+            <li className="flex items-center gap-2 text-fg-secondary"><Clock size={14} className="text-action-primary" aria-hidden />Thời gian làm bài: {formatRoomDuration(room.durationSeconds, room.mode)}</li>
           </ul>
           <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status)}</Badge>
         </Card>

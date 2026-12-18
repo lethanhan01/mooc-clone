@@ -19,7 +19,7 @@ function statusTone(status: string): Tone {
   return s === 'TIMED_OUT' ? 'warning' : 'neutral'
 }
 const reviewHref = (a: AttemptHistoryItem) =>
-  a.mode === 'EXAM' && a.roomCode ? `/student/rooms/${a.roomCode}/summary?attemptId=${a.attemptId}` : `/student/practice/result?attemptId=${a.attemptId}`
+  `/student/rooms/${a.roomCode || 'PRACTICE'}/summary?attemptId=${a.attemptId}`
 
 export function StudentHistoryTable({ rows, selectedSubject, isLoading, onClearSubject }: Readonly<{
   rows: AttemptHistoryItem[]; selectedSubject: string; isLoading: boolean; onClearSubject: () => void
@@ -39,7 +39,7 @@ export function StudentHistoryTable({ rows, selectedSubject, isLoading, onClearS
       {isLoading ? (
         <VStack align="center" justify="center" className="py-10"><Text tone="muted" size="sm">Đang tải dữ liệu lịch sử bài thi và biểu đồ...</Text></VStack>
       ) : rows.length === 0 ? (
-        <EmptyState icon={<BookOpen className="h-6 w-6" />} title="Chưa có lịch sử làm bài" description="Bạn chưa hoàn thành bài thi hoặc bài luyện tập nào khớp với bộ lọc hiện tại." action={<ButtonLink to="/student/practice">Luyện tập ngay</ButtonLink>} />
+        <EmptyState icon={<BookOpen className="h-6 w-6" />} title="Chưa có lịch sử làm bài" description="Bạn chưa hoàn thành bài thi hoặc bài luyện tập nào khớp với bộ lọc hiện tại." action={<ButtonLink to="/student/dashboard">Về khóa học của tôi</ButtonLink>} />
       ) : (
         <Table>
           <TableHeader><TableRow><TableHead>Mã / Chế độ</TableHead><TableHead>Tên bài thi / Luyện tập</TableHead><TableHead>Môn học</TableHead><TableHead>Thời gian nộp</TableHead><TableHead>Số câu đúng</TableHead><TableHead>Điểm thi</TableHead><TableHead>Trạng thái</TableHead><TableHead>Chi tiết</TableHead></TableRow></TableHeader>

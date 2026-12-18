@@ -5,44 +5,46 @@
 #include <string.h>
 #include <time.h>
 
-static void bytes_to_hex(const unsigned char *in, size_t len, char *out) {
+void auth_random_hex(char *out_hex, int num_bytes) {
     static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < len; i++) {
-        out[i * 2] = hex[(in[i] >> 4) & 0x0F];
-        out[i * 2 + 1] = hex[in[i] & 0x0F];
-    }
-    out[len * 2] = '\0';
-}
+    char buf[64];
+    if (num_bytes > 64) num_bytes = 64;
 
-void auth_random_hex(char *out_hex, size_t num_bytes) {
-    unsigned char buf[64];
-    if (num_bytes > sizeof(buf)) num_bytes = sizeof(buf);
     FILE *f = fopen("/dev/urandom", "rb");
-    size_t got = f ? fread(buf, 1, num_bytes, f) : 0;
+    int got = f ? fread(buf, 1, num_bytes, f) : 0;
     if (f) fclose(f);
+
     if (got < num_bytes) {
-        unsigned long t = (unsigned long)time(NULL);
-        for (size_t i = got; i < num_bytes; i++) buf[i] = (unsigned char)((t >> (i % 8)) ^ (i * 31));
+        long t = time(NULL);
+        for (int i = got; i < num_bytes; i++) {
+            buf[i] = (t >> (i % 8)) ^ (i * 31);
+        }
     }
-    bytes_to_hex(buf, num_bytes, out_hex);
+
+    for (int i = 0; i < num_bytes; i++) {
+        out_hex[i * 2] = hex[(buf[i] >> 4) & 0x0F];
+        out_hex[i * 2 + 1] = hex[buf[i] & 0x0F];
+    }
+    out_hex[num_bytes * 2] = '\0';
 }
 
 void auth_hash_password(const char *salt, const char *password, char *out_hex) {
-    const unsigned char *s = (const unsigned char *)(salt ? salt : "");
-    const unsigned char *p = (const unsigned char *)(password ? password : "");
-    size_t slen = strlen((const char *)s), plen = strlen((const char *)p);
-    size_t total = slen + plen;
-    char *cmd = (char *)malloc(total * 5 + 36);
+    const char *s = salt ? salt : "";
+    const char *p = password ? password : "";
+    int slen = strlen(s);
+    int plen = strlen(p);
+    int total = slen + plen;
+    char *cmd = malloc(total * 5 + 36);
     if (!cmd) {
         memset(out_hex, '0', 64);
         out_hex[64] = '\0';
         return;
     }
 
-    size_t pos = (size_t)sprintf(cmd, "printf '%%b' '");
-    for (size_t i = 0; i < total; i++) {
-        unsigned char c = (i < slen) ? s[i] : p[i - slen];
-        pos += (size_t)sprintf(cmd + pos, "\\0%03o", c);
+    int pos = sprintf(cmd, "printf '%%b' '");
+    for (int i = 0; i < total; i++) {
+        int c = ((i < slen) ? s[i] : p[i - slen]) & 0xFF;
+        pos += sprintf(cmd + pos, "\\0%03o", c);
     }
     sprintf(cmd + pos, "' | sha256sum");
 
@@ -66,21 +68,21 @@ int auth_verify_password(const char *salt, const char *password, const char *exp
     return strcmp(actual, expected_hex) == 0;
 }
 
-void build_user_profile_msg(int id, const char *username, const char *email,
-                            const char *display_name, const char *role,
-                            const char *status, const char *created_at,
-                            MsgBuf *out, const char *pfx) {
-    msg_add_int(out, pfx, "id", id);
-    msg_add_str(out, pfx, "username", username);
-    msg_add_str(out, pfx, "email", email);
-    msg_add_str(out, pfx, "displayName", display_name);
-    msg_add_str(out, pfx, "role", role);
-    msg_add_str(out, pfx, "status", status);
-    msg_add_str(out, pfx, "createdAt", created_at);
+json_t *build_user_profile_json(int id, const char *username, const char *email,
+                                const char *display_name, const char *role,
+                                const char *status, const char *created_at) {
+    return json_pack("{s:i, s:s, s:s, s:s, s:s, s:s, s:s}",
+                     "id", id,
+                     "username", username ? username : "",
+                     "email", email ? email : "",
+                     "displayName", display_name ? display_name : "",
+                     "role", role ? role : "",
+                     "status", status ? status : "",
+                     "createdAt", created_at ? created_at : "");
 }
 
 int user_exists_locked(const char *username, const char *email, int exclude_id) {
-    return db_scalar_long(
+    return db_scalar(
         "SELECT id FROM users WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) "
         "AND id != ? LIMIT 1;", "ssi", username ? username : "", email ? email : "", exclude_id) > 0;
 }

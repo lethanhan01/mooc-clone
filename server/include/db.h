@@ -1,8 +1,8 @@
 #ifndef DB_H
 #define DB_H
 
+#include <jansson.h>
 #include <sqlite3.h>
-#include <stdio.h>
 #include <time.h>
 
 extern sqlite3 *g_db;
@@ -10,17 +10,27 @@ extern sqlite3 *g_db;
 int db_init(const char *db_path, const char *schema_path);
 void db_close(void);
 
-/* Helper SQLite prepared statements (100% chống SQL Injection):
- * fmt: 's'=text not-null, 'n'=nullable text (NULL/rỗng), 'z'=nullable text (chỉ NULL),
- *      'i'=int, 'I'=nullable int (<=0), 'l'=int64/long, 'L'=nullable int64 (<=0) */
+/* Helper SQL chống SQL Injection:
+ * fmt: 's'=text, 'n'=text hoặc NULL nếu rỗng, 'z'=text hoặc NULL,
+ *      'i'=int, 'N'=int hoặc NULL nếu <= 0, 'l'=long (epoch thời gian) */
 sqlite3_stmt *db_query(const char *sql, const char *fmt, ...);
 int db_exec(const char *sql, const char *fmt, ...);
-long db_exec_insert(const char *sql, const char *fmt, ...);
-long db_scalar_long(const char *sql, const char *fmt, ...);
+int db_exec_insert(const char *sql, const char *fmt, ...);
+int db_scalar(const char *sql, const char *fmt, ...);
 
 const char *stmt_str(sqlite3_stmt *stmt, int col);
-void format_iso_utc(time_t t, char *buf, size_t sz);
-void now_iso_utc(char *buf, size_t sz);
+void format_iso_utc(time_t t, char *buf, int sz);
+void now_iso_utc(char *buf, int sz);
 double round2(double val);
+
+static inline json_t *jcol_id(sqlite3_stmt *stmt, int col) {
+    return sqlite3_column_type(stmt, col) == SQLITE_NULL
+        ? json_null()
+        : json_integer(sqlite3_column_int(stmt, col));
+}
+
+static inline const char *jcol_str(sqlite3_stmt *stmt, int col) {
+    return sqlite3_column_type(stmt, col) == SQLITE_NULL ? NULL : stmt_str(stmt, col);
+}
 
 #endif

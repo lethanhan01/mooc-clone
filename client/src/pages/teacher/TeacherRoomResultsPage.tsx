@@ -8,7 +8,7 @@ import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { useRoomDetailQuery, useRoomResultsQuery } from '@/api'
-import { buildUtf8BomCsv, downloadCsvFile } from '@/utils/csv'
+import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
 import { toast } from '@/utils/toast'
 
@@ -27,14 +27,30 @@ export default function TeacherRoomResultsPage() {
   const rows = data?.rows ?? []
   const summary = data?.summary ?? { submittedCount: 0, totalStudents: rows.length, averageScore10: 0, highestScore10: 0, passRate: 0 }
 
-  function exportCsv() {
+  async function exportExcel() {
     if (!room) return
-    const csv = buildUtf8BomCsv(
-      ['STT', 'MSSV / Tài khoản', 'Họ và tên', 'Email', 'Trạng thái', 'Số câu đúng', 'Tổng số câu', 'Điểm (thang 10)', 'Tỉ lệ (%)', 'Thời điểm nộp'],
-      rows.map((r, i) => [i + 1, r.username, r.displayName, r.email, ATTEMPT_STATUS_LABEL[r.status] ?? r.status, r.correctCount, r.totalQuestions, r.score10.toFixed(2), r.correctPercent.toFixed(1), r.submittedAt ? formatDateTime(r.submittedAt) : ''])
-    )
-    downloadCsvFile(`ket-qua-${room.roomCode}.csv`, csv)
-    toast.success(`Đã xuất CSV (UTF-8 BOM cho Excel) · ${rows.length} thí sinh`)
+    try {
+      await downloadExcelFile(
+        `ket-qua-${room.roomCode}.xlsx`,
+        ['STT', 'MSSV / Tài khoản', 'Họ và tên', 'Email', 'Trạng thái', 'Số câu đúng', 'Tổng số câu', 'Điểm (thang 10)', 'Tỉ lệ (%)', 'Thời điểm nộp'],
+        rows.map((r, i) => [
+          i + 1,
+          r.username,
+          r.displayName,
+          r.email,
+          ATTEMPT_STATUS_LABEL[r.status] ?? r.status,
+          r.correctCount,
+          r.totalQuestions,
+          Number(r.score10.toFixed(2)),
+          Number(r.correctPercent.toFixed(1)),
+          r.submittedAt ? formatDateTime(r.submittedAt) : '',
+        ]),
+        { sheetName: room.roomCode, colWidths: [6, 18, 24, 28, 18, 14, 14, 16, 12, 22] }
+      )
+      toast.success(`Đã xuất file Excel (.xlsx) · ${rows.length} thí sinh`)
+    } catch {
+      toast.error('Không thể xuất file Excel')
+    }
   }
 
   return (
@@ -46,7 +62,7 @@ export default function TeacherRoomResultsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>Danh sách phòng</ButtonLink>
-          <Button type="button" variant="outline" size="sm" leftIcon={<Download size={14} />} onClick={exportCsv}>Xuất CSV (Excel)</Button>
+          <Button type="button" variant="outline" size="sm" leftIcon={<Download size={14} />} onClick={() => void exportExcel()}>Xuất Excel (.xlsx)</Button>
           <ButtonLink to={`/teacher/rooms/${room.roomCode}/monitor`} variant="ghost" size="sm">Giám sát</ButtonLink>
         </div>
       </header>

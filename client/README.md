@@ -1,6 +1,6 @@
 # mooc-clone Client (Electron + React + C Native TCP)
 
-Ứng dụng Desktop Client hợp nhất giao diện Electron + React + TypeScript + Vite tại gốc `client/` với lớp giao tiếp TCP thuần C11 (`client/native/`, dùng `select()` đơn luồng, không `pthread`, 0 thư viện ngoài).
+Ứng dụng Desktop Client hợp nhất giao diện Electron + React + TypeScript + Vite tại gốc `client/` với lớp giao tiếp TCP thuần C11 (`client/native/`, chỉ gồm 2 file `.c` dùng `select()` đơn luồng và `-ljansson`).
 
 ## Cấu trúc thư mục
 
@@ -12,17 +12,19 @@ client/
 |   `-- preload.cjs         # Bridge IPC giữa Electron và React UI
 |-- src/                    # Giao diện React + TypeScript
 |-- dist/                   # [ignored] Sản phẩm build Vite (dist/index.html)
-`-- native/                 # Lớp Client Native thuần C (TCP socket + select())
-    |-- Makefile            # Biên dịch tường minh -> client/native/build/
-    |-- include/            # client_agent.h, protocol.h
-    |-- src/                # main.c, protocol.c, tcp_session.c, stdio_bridge.c
+`-- native/                 # Lớp Client Native thuần C (2 file .c + 1 .h)
+    |-- Makefile            # Biên dịch -> client/native/build/
+    |-- include/            # client.h
+    |-- src/                # protocol.c (TCP socket + framing), main.c (select + JSON)
     |-- tests/              # test_client_backend.c (2 suites)
-    `-- build/              # [ignored] exam_client, client_unit_tests, obj/
+    `-- build/              # [ignored] exam_client, client_unit_tests
 ```
 
 ## Quy trình build và chạy
 
 ### 1. Biên dịch lớp C Native (Linux / WSL)
+
+Cài phụ thuộc (chỉ cần lần đầu): `sudo apt-get install -y build-essential libjansson-dev`
 
 ```bash
 cd client/native && make all && make test
@@ -49,4 +51,3 @@ npm run dev                 # Chạy Vite dev server (phát triển UI)
 
 - [electron/main.cjs](electron/main.cjs) tự nạp giao diện từ `dist/index.html` và khởi chạy binary `native/build/exam_client` (tự chuyển đường dẫn sang WSL `/mnt/...` khi chạy trên Windows).
 - Luôn biên dịch `client/native/build/exam_client` trước khi mở `npm run desktop`.
-- Xem thêm chi tiết kỹ thuật tại [TONG_HOP_FILE_C_BACKEND.md](../TONG_HOP_FILE_C_BACKEND.md) và [PHAN_CONG_CONG_VIEC.md](../PHAN_CONG_CONG_VIEC.md).

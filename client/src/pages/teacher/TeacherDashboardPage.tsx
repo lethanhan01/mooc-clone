@@ -1,20 +1,26 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, Layers3 } from 'lucide-react'
+import { BookOpen, Layers3, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
-import { ButtonLink } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
+import { Input } from '@/components/ui/Input'
 import { Heading, Text } from '@/components/ui/Typography'
-import { useAcademicCatalogQuery, useBanksListQuery, useRoomsListQuery } from '@/api'
+import { useAcademicCatalogQuery, useBanksListQuery, useCreateSubjectMutation, useRoomsListQuery } from '@/api'
+import { toast } from '@/utils/toast'
 
 export default function TeacherDashboardPage() {
   const { data: catalog, isLoading: isCatalogLoading } = useAcademicCatalogQuery()
   const { data: banks = [] } = useBanksListQuery()
   const { data: rooms = [] } = useRoomsListQuery()
+  const createSubjectMutation = useCreateSubjectMutation()
 
   const semesters = catalog?.semesters ?? []
   const subjects = catalog?.subjects ?? []
 
   const [selectedSemesterId, setSelectedSemesterId] = useState<number>(0)
+  const [showAddSubject, setShowAddSubject] = useState(false)
+  const [subjCode, setSubjCode] = useState('')
+  const [subjName, setSubjName] = useState('')
 
   useEffect(() => {
     if (selectedSemesterId === 0 && semesters.length > 0) {
@@ -76,14 +82,38 @@ export default function TeacherDashboardPage() {
       </section>
 
       <section aria-label="Danh sách môn" className="space-y-3">
-        <header className="flex items-center justify-between gap-2">
+        <header className="flex flex-wrap items-center justify-between gap-2">
           <Heading level={2} className="text-sm font-bold">
             Môn học
           </Heading>
-          <ButtonLink to="/teacher/question-banks" variant="primary" size="sm" leftIcon={<Layers3 size={14} />}>
-            Ngân hàng câu hỏi
-          </ButtonLink>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" leftIcon={<Plus size={14} />} onClick={() => setShowAddSubject((v) => !v)}>
+              {showAddSubject ? 'Đóng' : 'Thêm môn học'}
+            </Button>
+            <ButtonLink to="/teacher/question-banks" variant="primary" size="sm" leftIcon={<Layers3 size={14} />}>
+              Ngân hàng câu hỏi
+            </ButtonLink>
+          </div>
         </header>
+
+        {showAddSubject && (
+          <form
+            className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-surface-card p-3 sm:flex-row"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (!subjCode.trim() || !subjName.trim()) return void toast.error('Nhập đủ mã môn và tên môn')
+              try {
+                const s = await createSubjectMutation.mutateAsync({ code: subjCode.trim().toUpperCase(), name: subjName.trim(), semesterId: activeSemesterId || undefined })
+                setSubjCode(''); setSubjName(''); setShowAddSubject(false)
+                toast.success(`Đã thêm môn ${s.code}`)
+              } catch (err) { toast.error(err instanceof Error ? err.message : 'Không thể thêm môn học') }
+            }}
+          >
+            <Input value={subjCode} onChange={(e) => setSubjCode(e.target.value)} placeholder="Mã môn" className="sm:w-36" />
+            <Input value={subjName} onChange={(e) => setSubjName(e.target.value)} placeholder="Tên môn học" className="sm:flex-1" />
+            <Button type="submit" variant="primary" size="sm" disabled={createSubjectMutation.isPending}>Lưu</Button>
+          </form>
+        )}
 
         {isCatalogLoading ? (
           <Text tone="muted">Đang tải danh sách môn học từ máy chủ...</Text>

@@ -3,7 +3,7 @@ import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Flex, VStack } from '@/components/ui/Layout'
 import { Text } from '@/components/ui/Typography'
-import { formatDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
+import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import type { RoomStatus, RoomSummaryDto } from '@/types'
 
 export function TeacherApiRoomCard({ room, onCloseRoom, onRequestDelete }: Readonly<{
@@ -21,9 +21,10 @@ export function TeacherApiRoomCard({ room, onCloseRoom, onRequestDelete }: Reado
           <Flex align="center" gap={2} wrap="wrap">
             <Text className="font-semibold text-fg-primary">{room.roomName}</Text>
             <Badge tone="info" size="sm" className="font-mono">{room.roomCode}</Badge>
+            <Badge tone={room.mode === 'PRACTICE' ? 'info' : 'neutral'} size="sm">{room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'}</Badge>
             <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status as RoomStatus)}</Badge>
           </Flex>
-          <Text size="xs" tone="muted">{room.totalQuestions} câu · Thời gian: {formatDuration(room.durationSeconds)} · {room.participantsCount} thí sinh · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}</Text>
+          <Text size="xs" tone="muted">{room.totalQuestions} câu · Thời gian: {formatRoomDuration(room.durationSeconds, room.mode)} · {room.participantsCount} thí sinh · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}</Text>
         </VStack>
         <Flex align="center" gap={2} wrap="wrap" className="shrink-0">
           {isRunning ? (<><ButtonLink to={`/teacher/rooms/${room.roomCode}/monitor`} size="sm" variant="primary">Giám sát</ButtonLink><Button type="button" size="sm" variant="danger" onClick={() => onCloseRoom(room.roomCode)}>Đóng</Button></>) : null}

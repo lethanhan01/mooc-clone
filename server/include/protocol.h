@@ -2,13 +2,10 @@
 #define PROTOCOL_H
 
 #include <pthread.h>
-#include <stdint.h>
-#include <stdio.h>
 
 #define MAX_FRAME_SIZE (4 * 1024 * 1024)
 
-/* Opcodes đồng bộ với client/src/api.ts */
-#define OP_SYS_HANDSHAKE      0x00
+/* Mã lệnh (Opcode) đồng bộ với client/src/api.ts */
 #define OP_AUTH_LOGIN_REQ     0x01
 #define OP_AUTH_LOGIN_RESP    0x02
 #define OP_AUTH_REGISTER_REQ  0x03
@@ -35,13 +32,9 @@
 #define OP_PING               0xFE
 #define OP_PONG               0xFF
 
-int send_all(int fd, const void *buf, size_t len);
-int recv_all(int fd, void *buf, size_t len);
-int send_buf(int fd, pthread_mutex_t *send_lock, const char *buf, size_t len);
-char *recv_buf(int fd, size_t *out_len);
-
-/* Tiện ích kiểm tra tham số và chuẩn hóa chuỗi theo chuẩn IT4062 */
-int parse_and_validate_port(const char *str, int *port);
-void trim_newline(char *str);
+int send_all(int fd, const void *buf, int len);
+int recv_all(int fd, void *buf, int len);
+int send_buf(int fd, pthread_mutex_t *send_lock, const char *buf, int len);
+char *recv_buf(int fd, int *out_len);
 
 #endif

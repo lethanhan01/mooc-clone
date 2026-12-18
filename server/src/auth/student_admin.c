@@ -5,144 +5,181 @@
 #include <stdio.h>
 #include <string.h>
 
-static void write_students_array_locked(MsgBuf *out, const char *arr_pfx) {
-    int cnt = 0;
-    sqlite3_stmt *st = db_query(
-        "SELECT id, username, display_name, COALESCE(email, ''), status, "
-        "COALESCE(temp_password, ''), created_at "
+static json_t *build_students_array(void) {
+    json_t *arr = json_array();
+    sqlite3_stmt *stmt = db_query(
+        "SELECT id, username, display_name, email, status, temp_password, created_at "
         "FROM users WHERE system_role='STUDENT' ORDER BY id DESC;", NULL);
-    if (st) {
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            char ipfx[64];
-            msg_idx_pfx(ipfx, sizeof(ipfx), arr_pfx, cnt++);
-            msg_add_long(out, ipfx, "id", (long)sqlite3_column_int64(st, 0));
-            msg_add_str(out, ipfx, "username", stmt_str(st, 1));
-            msg_add_str(out, ipfx, "fullName", stmt_str(st, 2));
-            msg_add_str(out, ipfx, "displayName", stmt_str(st, 2));
-            msg_add_str(out, ipfx, "email", stmt_str(st, 3));
-            msg_add_str(out, ipfx, "status", stmt_str(st, 4));
-            msg_add_str(out, ipfx, "tempPassword", stmt_str(st, 5));
-            msg_add_str(out, ipfx, "createdAt", stmt_str(st, 6));
-        }
-        sqlite3_finalize(st);
+    if (!stmt) return arr;
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char *name = stmt_str(stmt, 2);
+        json_array_append_new(arr, json_pack(
+            "{s:i, s:s, s:s, s:s, s:s, s:s, s:s, s:s}",
+            "id", sqlite3_column_int(stmt, 0),
+            "username", stmt_str(stmt, 1),
+            "fullName", name,
+            "displayName", name,
+            "email", stmt_str(stmt, 3),
+            "status", stmt_str(stmt, 4),
+            "tempPassword", stmt_str(stmt, 5),
+            "createdAt", stmt_str(stmt, 6)));
     }
-    msg_add_arr_len(out, arr_pfx, cnt);
+    sqlite3_finalize(stmt);
+    return arr;
 }
 
-static int import_student_row_locked(const MsgBuf *req, int idx, int *out_created, long *out_uid) {
-    const char *u = msg_arr_str(req, "students", idx, "username", "");
-    const char *fn = msg_arr_str(req, "students", idx, "fullName", "");
-    if (!fn[0]) fn = msg_arr_str(req, "students", idx, "displayName", "");
-    const char *em = msg_arr_str(req, "students", idx, "email", "");
-    if (!u[0] && !em[0]) return 0;
+static int import_one_student(const json_t *row, int *out_is_new, int *out_user_id) {
+    const char *username = jstr(row, "username", "");
+    const char *name = jstr(row, "fullName", "");
+    if (!name[0]) name = jstr(row, "displayName", "");
+    const char *email = jstr(row, "email", "");
+    if (!username[0] && !email[0]) return 0;
 
-    char fb_u[64], fb_e[128];
-    if (!u[0]) { snprintf(fb_u, sizeof(fb_u), "%.63s", em); u = fb_u; }
-    if (!em[0]) { snprintf(fb_e, sizeof(fb_e), "%s@mooc.local", u); em = fb_e; }
+    char fallback_user[64];
+    char fallback_email[128];
+    if (!username[0]) {
+        snprintf(fallback_user, sizeof(fallback_user), "%.63s", email);
+        username = fallback_user;
+    }
+    if (!email[0]) {
+        snprintf(fallback_email, sizeof(fallback_email), "%s@mooc.local", username);
+        email = fallback_email;
+    }
 
-    long found_id = db_scalar_long(
-        "SELECT id FROM users WHERE lower(username)=lower(?) OR lower(email)=lower(?) LIMIT 1;", "ss", u, em);
-    if (found_id > 0) {
-        if (out_created) *out_created = 0;
-        if (out_uid) *out_uid = found_id;
+    int existing_id = db_scalar(
+        "SELECT id FROM users WHERE lower(username)=lower(?) OR lower(email)=lower(?) LIMIT 1;",
+        "ss", username, email);
+    if (existing_id > 0) {
+        if (out_is_new) *out_is_new = 0;
+        if (out_user_id) *out_user_id = existing_id;
         return 1;
     }
 
-    char temp_pw[16], salt[17], hash[65], created_at[32];
+    char temp_pw[16];
+    char salt[17];
+    char hash[65];
+    char created_at[32];
     auth_random_hex(temp_pw, 4);
     auth_random_hex(salt, 8);
     auth_hash_password(salt, temp_pw, hash);
     now_iso_utc(created_at, sizeof(created_at));
 
-    long new_id = db_exec_insert(
+    int new_id = db_exec_insert(
         "INSERT INTO users (username, email, password_hash, salt, display_name, "
         "system_role, status, temp_password, created_at) "
         "VALUES (?, ?, ?, ?, ?, 'STUDENT', 'ACTIVE', ?, ?);",
-        "sssssss", u, em, hash, salt, fn[0] ? fn : u, temp_pw, created_at);
+        "sssssss", username, email, hash, salt, name[0] ? name : username, temp_pw, created_at);
     if (new_id <= 0) return 0;
-    if (out_created) *out_created = 1;
-    if (out_uid) *out_uid = new_id;
+
+    if (out_is_new) *out_is_new = 1;
+    if (out_user_id) *out_user_id = new_id;
     return 1;
 }
 
-int handle_student_admin(ClientSession *cli, const MsgBuf *req,
-                         MsgBuf *out, char *err, size_t err_sz) {
-    const char *action = msg_str(req, "action", "list");
-    int uid = 0;
-    if (!require_teacher(cli, req, &uid, err, err_sz, "Chỉ giáo viên mới có quyền quản lý danh sách sinh viên")) return 0;
+static void add_room_member(int room_id, int sid, const char *now_iso, json_t *ids_arr, int *assigned_cnt) {
+    if (sid <= 0) return;
+    if (db_scalar("SELECT COUNT(*) FROM room_members WHERE room_id=? AND user_id=?;", "ii", room_id, sid) == 0) {
+        if (db_exec("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);",
+                    "iis", room_id, sid, now_iso) < 0) {
+            return;
+        }
+    }
+    json_array_append_new(ids_arr, json_integer(sid));
+    (*assigned_cnt)++;
+}
+
+int handle_student_admin(ClientSession *cli, const json_t *req,
+                         json_t **out, char *err, int err_sz) {
+    const char *action = jstr(req, "action", "list");
+    int teacher_id = 0;
+    if (!require_teacher(cli, req, &teacher_id, err, err_sz,
+                         "Chỉ giáo viên mới có quyền quản lý danh sách sinh viên")) {
+        return 0;
+    }
     const char *ip = cli ? cli->ip_address : "127.0.0.1";
 
     if (strcmp(action, "list") == 0) {
-        write_students_array_locked(out, "");
-        return 1;
+        *out = build_students_array();
+        return *out != NULL;
     }
 
     if (strcmp(action, "import") == 0) {
-        if (!msg_has_ns(req, "students")) { snprintf(err, err_sz, "Thiếu danh sách sinh viên"); return 0; }
-        int total_rows = msg_arr_len(req, "students"), created_cnt = 0, skipped_cnt = 0;
+        json_t *students = json_object_get(req, "students");
+        if (!json_is_array(students)) {
+            snprintf(err, err_sz, "Thiếu danh sách sinh viên");
+            return 0;
+        }
+
+        int created_cnt = 0;
+        int skipped_cnt = 0;
+        int n = json_array_size(students);
+
         sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-        for (int i = 0; i < total_rows; i++) {
+        for (int i = 0; i < n; i++) {
             int is_new = 0;
-            if (!import_student_row_locked(req, i, &is_new, NULL)) continue;
-            if (is_new) created_cnt++; else skipped_cnt++;
+            if (!import_one_student(json_array_get(students, i), &is_new, NULL)) continue;
+            if (is_new) created_cnt++;
+            else skipped_cnt++;
         }
         sqlite3_exec(g_db, "COMMIT;", NULL, NULL, NULL);
 
         char meta[128];
         snprintf(meta, sizeof(meta), "created=%d skipped=%d", created_cnt, skipped_cnt);
-        log_activity_locked(uid, "IMPORT_STUDENTS", "USER", 0, ip, meta);
+        log_activity_locked(teacher_id, "IMPORT_STUDENTS", "USER", 0, ip, meta);
 
-        msg_add_int(out, "", "createdCount", created_cnt);
-        msg_add_int(out, "", "skippedCount", skipped_cnt);
-        write_students_array_locked(out, "students.");
-        return 1;
+        *out = json_pack("{s:i, s:i, s:o}",
+                         "createdCount", created_cnt,
+                         "skippedCount", skipped_cnt,
+                         "students", build_students_array());
+        return *out != NULL;
     }
 
     if (strcmp(action, "delete") == 0) {
-        long sid = msg_long(req, "studentId", 0);
-        if (sid <= 0) { snprintf(err, err_sz, "Thiếu ID sinh viên"); return 0; }
-        db_exec("DELETE FROM users WHERE id=? AND system_role='STUDENT';", "l", sid);
-        log_activity_locked(uid, "DELETE_STUDENT", "USER", sid, ip, "");
-        msg_add_bool(out, "", "deleted", 1);
-        return 1;
+        int student_id = jint(req, "studentId", 0);
+        if (student_id <= 0) {
+            snprintf(err, err_sz, "Thiếu ID sinh viên");
+            return 0;
+        }
+        db_exec("DELETE FROM users WHERE id=? AND system_role='STUDENT';", "i", student_id);
+        log_activity_locked(teacher_id, "DELETE_STUDENT", "USER", student_id, ip, "");
+        *out = json_pack("{s:b}", "deleted", 1);
+        return *out != NULL;
     }
 
-    int is_assign = (strcmp(action, "assign") == 0);
-    int is_import_assign = (strcmp(action, "import-assign") == 0);
-    if (is_assign || is_import_assign) {
-        const char *room_code = msg_str(req, "roomCode", "");
-        long room_id = msg_long(req, "roomId", 0);
+    if (strcmp(action, "assign") == 0 || strcmp(action, "import-assign") == 0) {
+        const char *room_code = jstr(req, "roomCode", "");
+        int room_id = jint(req, "roomId", 0);
         if (room_id <= 0 && room_code[0]) {
-            room_id = db_scalar_long("SELECT id FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", room_code);
+            room_id = db_scalar("SELECT id FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", room_code);
         }
-        if (room_id <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên"); return 0; }
+        if (room_id <= 0) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
+            return 0;
+        }
 
         char now_iso[32];
         now_iso_utc(now_iso, sizeof(now_iso));
-        int assigned_cnt = 0, created_cnt = 0;
+        int assigned_cnt = 0;
+        int created_cnt = 0;
+        json_t *assigned_ids = json_array();
 
         sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-        if (is_assign) {
-            db_exec("DELETE FROM room_members WHERE room_id=?;", "l", room_id);
-            int scnt = msg_arr_len(req, "studentIds");
-            for (int i = 0; i < scnt; i++) {
-                long sid = msg_arr_idx_long(req, "studentIds", i, 0);
-                if (sid > 0 && db_exec("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);",
-                                       "lls", room_id, sid, now_iso) >= 0) {
-                    msg_add_arr_long(out, "assignedStudentIds.", assigned_cnt++, sid);
-                }
+        if (strcmp(action, "assign") == 0) {
+            db_exec("DELETE FROM room_members WHERE room_id=?;", "i", room_id);
+            json_t *ids = json_object_get(req, "studentIds");
+            int n = json_array_size(ids);
+            for (int i = 0; i < n; i++) {
+                add_room_member(room_id, json_integer_value(json_array_get(ids, i)), now_iso, assigned_ids, &assigned_cnt);
             }
         } else {
-            int rcnt = msg_arr_len(req, "students");
-            for (int i = 0; i < rcnt; i++) {
-                int is_new = 0;
-                long sid = 0;
-                if (import_student_row_locked(req, i, &is_new, &sid) && sid > 0) {
+            json_t *rows = json_object_get(req, "students");
+            int n = json_array_size(rows);
+            for (int i = 0; i < n; i++) {
+                int is_new = 0, sid = 0;
+                if (import_one_student(json_array_get(rows, i), &is_new, &sid)) {
                     if (is_new) created_cnt++;
-                    if (db_exec("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);",
-                                "lls", room_id, sid, now_iso) >= 0) {
-                        msg_add_arr_long(out, "assignedStudentIds.", assigned_cnt++, sid);
-                    }
+                    add_room_member(room_id, sid, now_iso, assigned_ids, &assigned_cnt);
                 }
             }
         }
@@ -150,12 +187,13 @@ int handle_student_admin(ClientSession *cli, const MsgBuf *req,
 
         char meta[128];
         snprintf(meta, sizeof(meta), "assigned=%d created=%d", assigned_cnt, created_cnt);
-        log_activity_locked(uid, "ASSIGN_ROOM_STUDENTS", "EXAM_ROOM", room_id, ip, meta);
+        log_activity_locked(teacher_id, "ASSIGN_ROOM_STUDENTS", "EXAM_ROOM", room_id, ip, meta);
 
-        msg_add_arr_len(out, "assignedStudentIds.", assigned_cnt);
-        msg_add_int(out, "", "assignedCount", assigned_cnt);
-        msg_add_int(out, "", "createdCount", created_cnt);
-        return 1;
+        *out = json_pack("{s:o, s:i, s:i}",
+                         "assignedStudentIds", assigned_ids,
+                         "assignedCount", assigned_cnt,
+                         "createdCount", created_cnt);
+        return *out != NULL;
     }
 
     snprintf(err, err_sz, "Hành động quản lý sinh viên không hợp lệ");

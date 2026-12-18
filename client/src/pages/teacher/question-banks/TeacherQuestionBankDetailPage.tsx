@@ -106,7 +106,7 @@ export default function TeacherQuestionBankDetailPage() {
           </Form>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ButtonLink to={`/teacher/question-banks/${bank.id}/import`} variant="outline" size="sm" leftIcon={<FileUp size={14} />}>Nạp CSV</ButtonLink>
+          <ButtonLink to={`/teacher/question-banks/${bank.id}/import`} variant="outline" size="sm" leftIcon={<FileUp size={14} />}>Nạp Excel</ButtonLink>
           <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="outline" size="sm" leftIcon={<Plus size={14} />}>Thêm câu</ButtonLink>
         </div>
       </header>

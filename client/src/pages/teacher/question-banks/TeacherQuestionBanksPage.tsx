@@ -15,6 +15,7 @@ import {
   useBanksListQuery,
   useCloneBankMutation,
   useCreateBankMutation,
+  useCreateSubjectMutation,
   useDeleteBankMutation,
 } from '@/api'
 import { toast } from '@/utils/toast'
@@ -29,12 +30,16 @@ export default function TeacherQuestionBanksPage() {
     filterSubjectNum && Number.isFinite(filterSubjectNum) ? filterSubjectNum : undefined
   )
   const createBankMutation = useCreateBankMutation()
+  const createSubjectMutation = useCreateSubjectMutation()
   const cloneBankMutation = useCloneBankMutation()
   const deleteBankMutation = useDeleteBankMutation()
 
   const subjects = catalog?.subjects ?? []
   const [deleteBankId, setDeleteBankId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [showSubjectForm, setShowSubjectForm] = useState(false)
+  const [subjCode, setSubjCode] = useState('')
+  const [subjName, setSubjName] = useState('')
   const [name, setName] = useState('')
   const [subjectId, setSubjectId] = useState(filterSubjectId || '')
   const [description, setDescription] = useState('')
@@ -44,6 +49,22 @@ export default function TeacherQuestionBanksPage() {
   useEffect(() => {
     if (!subjectId && subjects.length > 0) setSubjectId(filterSubjectId || String(subjects[0].id))
   }, [subjects, subjectId, filterSubjectId])
+
+  async function handleCreateSubject(e: React.FormEvent) {
+    e.preventDefault()
+    if (!subjCode.trim() || !subjName.trim()) {
+      toast.error('Nhập đủ mã môn và tên môn học')
+      return
+    }
+    try {
+      const created = await createSubjectMutation.mutateAsync({ code: subjCode.trim().toUpperCase(), name: subjName.trim() })
+      setSubjectId(String(created.id))
+      setSubjCode(''); setSubjName(''); setShowSubjectForm(false)
+      toast.success(`Đã thêm môn ${created.code} — ${created.name}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể thêm môn học')
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault()
@@ -72,12 +93,31 @@ export default function TeacherQuestionBanksPage() {
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <Heading level={1} className="text-lg font-bold">Ngân hàng câu hỏi</Heading>
-          <Text size="xs" tone="muted">Tạo bộ, nhân bản, nạp câu hỏi CSV — lưu trữ trực tiếp trên máy chủ SQLite</Text>
+          <Text size="xs" tone="muted">Tạo bộ, nhân bản, nạp câu hỏi Excel (.xlsx) — lưu trữ trực tiếp trên máy chủ SQLite</Text>
         </div>
-        <Button type="button" variant="primary" size="sm" leftIcon={<Plus size={14} />} onClick={() => setShowCreate((v) => !v)}>
-          {showCreate ? 'Đóng form' : 'Tạo bộ mới'}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" leftIcon={<Plus size={14} />} onClick={() => setShowSubjectForm((v) => !v)}>
+            {showSubjectForm ? 'Đóng môn' : 'Thêm môn'}
+          </Button>
+          <Button type="button" variant="primary" size="sm" leftIcon={<Plus size={14} />} onClick={() => setShowCreate((v) => !v)}>
+            {showCreate ? 'Đóng form' : 'Tạo bộ mới'}
+          </Button>
+        </div>
       </header>
+
+      {showSubjectForm && (
+        <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
+          <Form onSubmit={(e) => void handleCreateSubject(e)} noValidate className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <FormField id="subj-code" label="Mã môn" required className="sm:w-40">
+              <Input id="subj-code" value={subjCode} onChange={(e) => setSubjCode(e.target.value)} placeholder="Mã môn" />
+            </FormField>
+            <FormField id="subj-name" label="Tên môn học" required className="sm:flex-1">
+              <Input id="subj-name" value={subjName} onChange={(e) => setSubjName(e.target.value)} placeholder="Tên môn học" />
+            </FormField>
+            <Button type="submit" variant="primary" size="sm" className="min-h-11" disabled={createSubjectMutation.isPending}>Lưu môn</Button>
+          </Form>
+        </Card>
+      )}
 
       {showCreate && (
         <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
@@ -99,7 +139,7 @@ export default function TeacherQuestionBanksPage() {
               <Textarea id="bank-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
             </FormField>
             <FormField id="bank-tags" label="Tags" hint="Cách nhau bởi dấu phẩy">
-              <Input id="bank-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="cuối kỳ, IT4062" />
+              <Input id="bank-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="giữa kỳ, cuối kỳ" />
             </FormField>
             <Button type="submit" variant="primary" size="sm" disabled={createBankMutation.isPending}>Lưu bộ câu hỏi</Button>
           </Form>

@@ -23,7 +23,13 @@ export function roomStatusTone(status: RoomStatus): 'accent' | 'warning' | 'neut
 }
 
 export function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  const s = Math.abs(seconds % 60)
+  const safe = Math.max(0, seconds)
+  const m = Math.floor(safe / 60)
+  const s = Math.abs(safe % 60)
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+export function formatRoomDuration(seconds: number, mode?: string | null): string {
+  if (mode?.toUpperCase() === 'PRACTICE' || seconds <= 0) return 'Không giới hạn'
+  return formatDuration(seconds)
 }

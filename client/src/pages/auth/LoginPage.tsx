@@ -1,57 +1,23 @@
-import { useCallback, useEffect, useState, type SyntheticEvent } from 'react'
+import { useCallback, useState, type SyntheticEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Lock, Mail, Server } from 'lucide-react'
+import { Lock, Mail } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Form, FormField } from '@/components/ui/Form'
 import { Input } from '@/components/ui/Input'
-import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { ButtonLink, SubmitButton } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { getHomePathForRoles, mapAuthResponseToUser, useAuthStore, type Role } from '@/store'
-import { authService, gatewayClient } from '@/api'
+import { authService } from '@/api'
 import { toast } from '@/utils/toast'
 
 export default function LoginPage() {
-  const initialTarget = gatewayClient.getServerTarget()
   const [usernameOrEmail, setUsernameOrEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<{ usernameOrEmail?: string; password?: string }>({})
-  const [serverOpen, setServerOpen] = useState(false)
-  const [serverHost, setServerHost] = useState(initialTarget.host)
-  const [serverPort, setServerPort] = useState(String(initialTarget.port))
-  const [serverConnected, setServerConnected] = useState<boolean | null>(null)
-  const [connectingServer, setConnectingServer] = useState(false)
   const setAuth = useAuthStore((s) => s.setAuth)
   const navigate = useNavigate()
   const location = useLocation()
-
-  useEffect(() => {
-    let active = true
-    gatewayClient.getStatus().then((st) => {
-      if (!active) return
-      setServerHost(st.host)
-      setServerPort(String(st.port))
-      setServerConnected(st.connected)
-    }).catch(() => {})
-    return () => { active = false }
-  }, [])
-
-  async function handleApplyServer() {
-    setConnectingServer(true)
-    try {
-      const res = await gatewayClient.configureServer(serverHost, Number(serverPort))
-      setServerHost(res.host)
-      setServerPort(String(res.port))
-      setServerConnected(res.connected)
-      setServerOpen(false)
-      toast.success(`Đã kết nối TCP tới Server C (${res.host}:${res.port})`)
-    } catch (err) {
-      setServerConnected(false)
-      toast.error(err instanceof Error ? err.message : 'Không thể kết nối tới Server C')
-    } finally {
-      setConnectingServer(false)
-    }
-  }
 
   const getDestination = useCallback((roles: Role[] = []) => {
     const from = (location.state as { from?: { pathname?: string; search?: string; hash?: string } | string })?.from
@@ -112,7 +78,7 @@ export default function LoginPage() {
             name="usernameOrEmail"
             aria-label="Tên đăng nhập hoặc Email"
             type="text"
-            placeholder="taikhoan@mooc.edu.vn"
+            placeholder="Nhập tên đăng nhập hoặc email"
             value={usernameOrEmail}
             onChange={(e) => { setUsernameOrEmail(e.target.value); if (errors.usernameOrEmail) setErrors((p) => ({ ...p, usernameOrEmail: undefined })) }}
             leftIcon={<Mail size={16} />}
@@ -139,38 +105,11 @@ export default function LoginPage() {
         </SubmitButton>
       </Form>
 
-      <footer className="mt-6 space-y-3 border-t border-line-subtle pt-4 text-center">
+      <footer className="mt-6 border-t border-line-subtle pt-4 text-center">
         <Text size="sm" tone="muted">
           Bạn chưa có tài khoản?{' '}
           <ButtonLink to="/register" variant="ghost" size="sm" className="inline px-1 text-action-accent">Đăng ký ngay</ButtonLink>
         </Text>
-
-        <div className="rounded-xl border border-line-subtle bg-surface-subtle/50 p-3 text-left">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-medium text-text-secondary">
-              <Server size={14} />
-              <span>TCP Server: <code className="font-mono">{serverHost}:{serverPort}</code></span>
-              {serverConnected !== null && (
-                <span
-                  className={`inline-block h-2 w-2 rounded-full ${serverConnected ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                  title={serverConnected ? 'Đã kết nối TCP' : 'Chưa kết nối TCP'}
-                />
-              )}
-            </span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setServerOpen((o) => !o)}>
-              {serverOpen ? 'Thu gọn' : 'Đổi máy chủ'}
-            </Button>
-          </div>
-          {serverOpen && (
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_92px_auto]">
-              <Input id="tcp-server-host" aria-label="Địa chỉ IP máy chủ" placeholder="192.168.1.10" value={serverHost} onChange={(e) => setServerHost(e.target.value)} />
-              <Input id="tcp-server-port" aria-label="Cổng TCP" type="number" min={1} max={65535} value={serverPort} onChange={(e) => setServerPort(e.target.value)} />
-              <Button type="button" variant="outline" size="md" disabled={connectingServer} onClick={handleApplyServer}>
-                {connectingServer ? 'Đang nối...' : 'Kết nối TCP'}
-              </Button>
-            </div>
-          )}
-        </div>
       </footer>
     </Card>
   )

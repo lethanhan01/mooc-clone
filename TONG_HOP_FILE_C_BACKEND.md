@@ -1,8 +1,8 @@
 # Tổng hợp toàn bộ file thuần C (Server & Client) để học & bảo vệ
 
 Tài liệu này tổng hợp **toàn bộ mã nguồn viết bằng ngôn ngữ C** của dự án ở cả hai đầu kết nối TCP (**100% không dùng HTTP, 100% không dùng `cJSON` — truyền trực tiếp `char buf[]` thuần theo chuẩn IT4062**):
-* **`server/` (17 file `.c`, 3.613 dòng mã nguồn C):** Server xử lý nghiệp vụ, phân quyền, timer, chấm điểm, thống kê KPI, log và SQLite3 qua bộ helper prepared-statement (`db_query`, `db_exec`, `db_exec_insert`, `db_scalar_long`), gom `pthread_mutex_lock/unlock(&g_db_mutex)` về 1 chỗ ở `route_by_opcode()`, băm SHA-256 bằng `popen("sha256sum")` & `/dev/urandom` (chỉ link `-lsqlite3 -pthread`), tổ chức theo 6 thư mục domain dưới `server/src/` và chia gọn theo 3 thành viên.
-* **`client/native/` (4 file `.c`, 442 dòng mã nguồn C):** Lớp Client Native thuần C đặt tại `client/native/` bên trong ứng dụng Desktop Electron + React tại gốc `client/`, dùng **`select()` đơn luồng (0% `pthread`)** kế thừa phong cách IT4062 (`protocol.h` / `protocol.c` chỉ dùng `socket()` + `inet_pton()` + `connect()`, `send_all()`, `recv_all()`, `send_buf()`, `recv_buf()`, `parse_and_validate_ip()`, `parse_and_validate_port()`, `trim_newline()`), giữ 1 `AgentSession` + `PendingReq[32]` + `DynBuf` dùng chung cho `rx` và `stdin`, và chuyển tiếp `char buf[]` trực tiếp qua `stdin`/`stdout` với Electron Desktop (`encodeMsgBuf` / `decodeMsgBuf`).
+* **`server/` (17 file `.c`, 3.572 dòng mã nguồn C):** Server xử lý nghiệp vụ, phân quyền, timer, chấm điểm, thống kê KPI, log và SQLite3 qua bộ helper prepared-statement (`db_query`, `db_exec`, `db_exec_insert`, `db_scalar_long`), gom `pthread_mutex_lock/unlock(&g_db_mutex)` về 1 chỗ ở `route_by_opcode()`, băm SHA-256 bằng `popen("sha256sum")` & `/dev/urandom` (chỉ link `-lsqlite3 -pthread`), tổ chức theo 6 thư mục domain dưới `server/src/` và chia gọn theo 3 thành viên.
+* **`client/native/` (4 file `.c`, 389 dòng mã nguồn C):** Lớp Client Native thuần C đặt tại `client/native/` bên trong ứng dụng Desktop Electron + React tại gốc `client/`, dùng **`select()` đơn luồng (0% `pthread`)** tối giản (`protocol.h` / `protocol.c` chỉ dùng `socket()` + `inet_pton()` + `connect()`, `send_all()`, `recv_all()`, `send_buf()`, `recv_buf()`, `DynBuf`), giữ 1 `AgentSession` duy nhất (dùng thẳng `req_id` của Electron làm `@seq=`, không lưu hàng đợi yêu cầu hay timer polling ở C) và chuyển tiếp `char buf[]` trực tiếp qua `stdin`/`stdout` với Electron Desktop (`encodeMsgBuf` / `decodeMsgBuf`).
 
 ---
 
@@ -11,11 +11,11 @@ Tài liệu này tổng hợp **toàn bộ mã nguồn viết bằng ngôn ngữ
 ```text
 mooc-clone/
 |-- Makefile                         # (21 dòng)  Điều phối all/server/client-native/test/clean cho 2 khối C
-|-- server/                          # === ĐẦU SERVER THUẦN C (17 file .c, 3.613 dòng) ===
+|-- server/                          # === ĐẦU SERVER THUẦN C (17 file .c, 3.572 dòng) ===
 |   |-- Makefile                     # (57 dòng)  Biên dịch GCC (-std=c11 -Wall -Wextra -Werror, -lsqlite3 -pthread) -> server/build/
 |   |-- build/                       # [ignored]  exam_server, unit_tests, obj/...
-|   |-- include/                     # Các file header (.h, 274 dòng — giữ phẳng)
-|   |   |-- protocol.h               # (47 dòng)  Đóng khung TCP 4-byte + send_all/recv_all/send_buf/recv_buf
+|   |-- include/                     # Các file header (.h, 272 dòng — giữ phẳng)
+|   |   |-- protocol.h               # (45 dòng)  Đóng khung TCP 4-byte + send_all/recv_all/send_buf/recv_buf
 |   |   |-- msg_buf.h                # (56 dòng)  Cấu trúc & API parser/builder buffer text MsgBuf (key=type:val)
 |   |   |-- server.h                 # (55 dòng)  Struct ClientSession, AuthSession, mutex toàn cục & helper quyền/broadcast
 |   |   |-- db.h                     # (26 dòng)  SQLite3 (g_db), helper prepared statements, UTC & round2() số nguyên
@@ -23,14 +23,14 @@ mooc-clone/
 |   |   |-- handlers.h               # (65 dòng)  Khai báo các hàm xử lý nghiệp vụ 3 phân hệ & grade_attempt_summary_locked()
 |   |-- sql/
 |   |   |-- schema.sql               # (405 dòng) 11 bảng SQLite3 + dữ liệu mẫu khởi tạo
-|   |-- src/                         # (17 file .c chia 6 thư mục domain, 3.613 dòng)
-|   |   |-- core/                    # [CHUNG] (6 file .c, 1.006 dòng)
-|   |   |   |-- main.c               # (175 dòng) Mở socket TCP, signal(), pthread per-client & timer 1s
-|   |   |   |-- protocol.c           # (94 dòng)  Gửi/nhận đủ byte chống dính/cắt gói TCP + parser IT4062
+|   |-- src/                         # (17 file .c chia 6 thư mục domain, 3.572 dòng)
+|   |   |-- core/                    # [CHUNG] (6 file .c, 965 dòng)
+|   |   |   |-- main.c               # (164 dòng) Mở socket TCP, signal(), pthread per-client & timer 1s
+|   |   |   |-- protocol.c           # (69 dòng)  Gửi/nhận đủ byte chống dính/cắt gói TCP + parse_and_validate_port
 |   |   |   |-- msg_buf.c            # (195 dòng) Đọc/ghi khung văn bản key=type:val\n & mảng phân cấp (0% cJSON)
 |   |   |   |-- db.c                 # (169 dòng) Mở SQLite WAL + schema.sql + helper va_list & round2()
 |   |   |   |-- session.c            # (176 dòng) Token session, require_uid/require_teacher, hàng đợi broadcast & PING stats
-|   |   |   |-- router.c             # (197 dòng) Khóa/mở g_db_mutex tập trung, flush broadcast & điều phối opcode 3 phân hệ
+|   |   |   |-- router.c             # (192 dòng) Khóa/mở g_db_mutex tập trung, flush broadcast & điều phối opcode 3 phân hệ
 |   |   |-- auth/                    # [HƯNG]  (3 file .c, 471 dòng)
 |   |   |   |-- auth_crypto.c        # (86 dòng)  Sinh salt từ /dev/urandom & băm SHA-256 qua popen("sha256sum")
 |   |   |   |-- auth_account.c       # (222 dòng) Đăng ký, đăng nhập, hồ sơ, đổi mật khẩu, đăng xuất thu hồi token
@@ -50,34 +50,34 @@ mooc-clone/
 |   |-- tests/
 |       |-- test_server.c            # (507 dòng) Bộ unit test C phía Server
 |
-|-- client/native/                   # === ĐẦU CLIENT NATIVE THUẦN C (4 file .c, 442 dòng; select() 0% pthread, 0% cJSON) ===
+|-- client/native/                   # === ĐẦU CLIENT NATIVE THUẦN C (4 file .c, 389 dòng; select() 0% pthread, 0% cJSON) ===
     |-- Makefile                     # (41 dòng)  Biên dịch GCC (-std=c11 -Wall -Wextra -Werror, 0 thư viện ngoài) -> client/native/build/
     |-- build/                       # [ignored]  exam_client, client_unit_tests, obj/...
     |-- include/
-    |   |-- protocol.h               # (33 dòng)  send_all/recv_all/send_buf/recv_buf, tcp_connect_host(), IP/Port validator, trim_newline
-    |   |-- client_agent.h           # (69 dòng)  Struct DynBuf, PendingReq[32], AgentSession duy nhất & API select()
+    |   |-- protocol.h               # (27 dòng)  DynBuf, tcp_connect_host(), send_all/recv_all/send_buf/recv_buf
+    |   |-- client_agent.h           # (40 dòng)  AgentSession tối giản & API agent_send()/agent_step_select()
     |-- src/
-    |   |-- main.c                   # [CHUNG] (37 dòng)  Kiểm tra IP/Port IT4062 và chạy stdio_bridge_run()
-    |   |-- protocol.c               # [CHUNG] (89 dòng)  socket() + inet_pton() + connect() + send_all/recv_all + IT4062 helpers
-    |   |-- tcp_session.c            # [CHUNG] (206 dòng) DynBuf dùng chung, 1 AgentSession, khớp @msg/@seq & timeout trong select()
-    |   |-- stdio_bridge.c           # [CHUNG] (110 dòng) Vòng lặp select() trên STDIN_FILENO + socket, đọc CFG/STS/RPC & xuất RES/PUSH
+    |   |-- main.c                   # [CHUNG] (28 dòng)  Kiểm tra port (1..65535) và chạy stdio_bridge_run()
+    |   |-- protocol.c               # [CHUNG] (87 dòng)  DynBuf + socket() + inet_pton() + connect() + send_all/recv_all
+    |   |-- tcp_session.c            # [CHUNG] (165 dòng) 1 AgentSession, gắn @msg/@seq thẳng từ req_id & tách frame trong select()
+    |   |-- stdio_bridge.c           # [CHUNG] (109 dòng) Vòng lặp select() chặn trên STDIN_FILENO + socket, đọc CFG/STS/RPC & xuất RES/PUSH
     |-- tests/
-        |-- test_client_backend.c    # (144 dòng) Unit test C (framing, fork mock server + agent_send_async()/agent_step_select() + Push 0x80)
+        |-- test_client_backend.c    # (150 dòng) Unit test C (framing, fork mock server + agent_send()/agent_step_select() + Push 0x80)
 ```
 
 ---
 
-## Phần 0 — Khung lõi dùng chung (6 file `.c` hạ tầng, 1.006 dòng)
+## Phần 0 — Khung lõi dùng chung (6 file `.c` hạ tầng, 965 dòng)
 
 Mỗi thành viên chỉ cần nắm luồng đi của 6 file hạ tầng sau để trả lời câu hỏi *"Gói tin TCP từ Client đi qua Socket và CSDL ở Server như thế nào?"*:
 
-1. [server/src/core/main.c](server/src/core/main.c) *(175 dòng)*
-   * Mở TCP Socket bằng `socket()`, `bind()`, `listen()` (kiểm tra port qua `parse_and_validate_port()`), bắt tín hiệu dừng gọn bằng `signal()`.
+1. [server/src/core/main.c](server/src/core/main.c) *(164 dòng)*
+   * Mở TCP Socket bằng `socket()`, `bind()`, `listen()` (kiểm tra port qua `parse_and_validate_port()`), bắt tín hiệu dừng gọn bằng `signal()` và dọn slot qua `reset_client_slot()`.
    * Vòng lặp `accept()` tạo 1 thread riêng (`pthread_create`) chạy `server_handle_client()` cho mỗi kết nối.
    * Tạo thêm 1 background timer thread chạy chu kỳ `1 giây/lần` gọi `auto_finish_expired_rooms()` để tự động đóng và thu bài phòng thi hết giờ.
-2. [server/src/core/protocol.c](server/src/core/protocol.c) *(94 dòng)* & [server/include/protocol.h](server/include/protocol.h) *(47 dòng)*
+2. [server/src/core/protocol.c](server/src/core/protocol.c) *(69 dòng)* & [server/include/protocol.h](server/include/protocol.h) *(45 dòng)*
    * Quy tắc khung gói tin: `[4 byte độ dài Big-Endian][chuỗi char buf[] UTF-8]` (chỉ giữ `<stdint.h>` cho `uint32_t` để cố định đúng 4 byte mạng).
-   * Hàm `send_all()` (`MSG_NOSIGNAL`), `recv_all()`, `parse_and_validate_port()` và `trim_newline()` kế thừa chuẩn môn **IT4062**.
+   * Hàm `send_all()` (`MSG_NOSIGNAL`), `recv_all()` và `parse_and_validate_port()` tối giản (chỉ kiểm tra ký tự số `0..9` trong `1..65535`).
    * Hàm `send_buf()` khóa `send_lock` trước khi ghi để các thread không ghi đè lên cùng 1 socket.
 3. [server/src/core/msg_buf.c](server/src/core/msg_buf.c) *(195 dòng)* & [server/include/msg_buf.h](server/include/msg_buf.h) *(56 dòng)*
    * Định dạng gói văn bản siêu gọn tự viết bằng C thuần (không thư viện ngoài): tiêu đề `@msg=<opcode>\n@seq=<seqId>\n`, theo sau bởi từng dòng `key=<type>:<giá trị>\n` (trong đó `type` là `s` chuỗi đã escape `\n`/`\r`/`\\`, `i` số nguyên, `f` số thực, `b` boolean, `z` null, `#` độ dài mảng, hỗ trợ mảng rỗng `#=0`).
@@ -90,7 +90,7 @@ Mỗi thành viên chỉ cần nắm luồng đi của 6 file hạ tầng sau đ
    * `session_save()`, `session_lookup()`, `session_remove()`, `resolve_actor_user_locked()`, `require_uid()`, `require_teacher()`: quản lý `session_token` trong bộ nhớ và xác thực nhanh danh tính/vai trò (`TEACHER` / `STUDENT`).
    * `push_broadcast_all()`, `session_queue_broadcast()`, `session_flush_broadcasts()`: xếp hàng và phát sự kiện Push Broadcast realtime (`ROOM_CREATED`, `PARTICIPANT_JOINED`, `STUDENT_LEFT`, `ANSWER_PROGRESS`, `STUDENT_SUBMITTED`, `TAB_SWITCH`, `EXAM_STARTED`, `EXAM_ENDED`, `FORCE_SUBMIT`) sau khi đã mở khóa `g_db_mutex`.
    * `handle_server_stats()`: xử lý lệnh thống kê nhanh (`PING` + `action="stats"`), trả về số socket TCP đang mở (`onlineSockets`), số phiên đăng nhập (`activeSessions`) và tổng bản ghi log (`totalAuditLogs`).
-6. [server/src/core/router.c](server/src/core/router.c) *(197 dòng)* & [server/include/handlers.h](server/include/handlers.h) *(65 dòng)*
+6. [server/src/core/router.c](server/src/core/router.c) *(192 dòng)* & [server/include/handlers.h](server/include/handlers.h) *(65 dòng)*
    * `server_handle_client()`: vòng lặp đọc liên tục từ socket của 1 client qua `recv_buf()`, parse bằng `msg_parse()` và gọi `route_by_opcode()`.
    * `route_by_opcode()` gom `pthread_mutex_lock/unlock(&g_db_mutex)` về đúng 1 chỗ quanh `dispatch_opcode()`, rồi gọi `session_flush_broadcasts()` khi đã nhả mutex để đẩy gói tới 3 phân hệ của Hưng, An và Kiên.
 
@@ -185,17 +185,17 @@ Mỗi thành viên chỉ cần nắm luồng đi của 6 file hạ tầng sau đ
 
 ---
 
-## Phần 4 — Client Native thuần C (`client/native/`, `select()` đơn luồng, chuẩn IT4062, 0% `cJSON`)
+## Phần 4 — Client Native thuần C (`client/native/`, `select()` đơn luồng, tối giản 0% `cJSON`)
 
-Phía Client trên máy trạm kế thừa trọn vẹn style môn **IT4062** (`protocol.h`/`protocol.c`, kiểm tra IP/Port, `send_all`/`recv_all`, `send_buf`/`recv_buf`, **`select()` I/O multiplexing**, 0% `pthread`, 0 thư viện ngoài), gọn trong `client/native/` gồm 4 file `.c` (**442 dòng**):
+Phía Client trên máy trạm kế thừa style môn **IT4062** (`protocol.h`/`protocol.c`, `send_all`/`recv_all`, `send_buf`/`recv_buf`, **`select()` I/O multiplexing**, 0% `pthread`, 0 thư viện ngoài, không lưu hàng đợi yêu cầu hay bộ đếm timeout trùng với Electron), gọn trong `client/native/` gồm 4 file `.c` (**389 dòng**):
 
 | File C phía Client Native | Độ dài | Chức năng chính |
 | :--- | :---: | :--- |
-| [client/native/include/protocol.h](client/native/include/protocol.h), [client/native/src/protocol.c](client/native/src/protocol.c) | 33 + 89 dòng | `tcp_connect_host()` dùng thuần `socket()` + `inet_pton()` + `connect()`, `send_all()`, `recv_all()`, `send_buf()`, `recv_buf()`, `parse_and_validate_port()`, `parse_and_validate_ip()`, `trim_newline()`. |
-| [client/native/include/client_agent.h](client/native/include/client_agent.h), [client/native/src/tcp_session.c](client/native/src/tcp_session.c) | 69 + 206 dòng | 1 kết nối `AgentSession` duy nhất (giữ `session_id` để xuất `PUSH <session> ...`), `PendingReq[32]`, bộ đệm động `DynBuf` dùng chung (`dynbuf_append`/`dynbuf_consume`/`dynbuf_free`), đóng gói `@msg=`/`@seq=`, tách khung phi-chặn trong `select()`, timeout 10s và Push `0x80`. |
-| [client/native/src/stdio_bridge.c](client/native/src/stdio_bridge.c) | 110 dòng | Vòng lặp `select()` giám sát đồng thời `STDIN_FILENO` và socket TCP; dùng chung `DynBuf` đọc thô `CFG`/`STS`/`RPC ... <byteLen>`, đẩy thẳng qua `agent_send_async()` và xuất `READY`/`RES`/`PUSH` ra `stdout`. |
-| [client/native/src/main.c](client/native/src/main.c) | 37 dòng | Kiểm tra tham số IP/Port kiểu IT4062 và chạy `stdio_bridge_run()`. |
-| [client/native/tests/test_client_backend.c](client/native/tests/test_client_backend.c) | 144 dòng | Unit test C với `socketpair` + `fork()` mock server (0% `pthread`): framing phân mảnh/dính gói `send_buf`/`recv_buf`, RPC bất đồng bộ qua `agent_send_async()` + `agent_step_select()`, Push `0x80` và `stdio_bridge_process_command`. |
+| [client/native/include/protocol.h](client/native/include/protocol.h), [client/native/src/protocol.c](client/native/src/protocol.c) | 27 + 87 dòng | Bộ đệm động `DynBuf` (`dynbuf_append`/`dynbuf_consume`/`dynbuf_free`), `tcp_connect_host()` dùng thuần `socket()` + `inet_pton()` + `connect()`, `send_all()`, `recv_all()`, `send_buf()`, `recv_buf()`. |
+| [client/native/include/client_agent.h](client/native/include/client_agent.h), [client/native/src/tcp_session.c](client/native/src/tcp_session.c) | 40 + 165 dòng | 1 `AgentSession` duy nhất (giữ `session_id` để xuất `PUSH <session> ...`), dùng thẳng `req_id` từ Electron làm `@seq=` và `@msg=`, tách frame phi-chặn trong `select()`, trích lỗi nhanh qua `extract_err_msg()` và chuyển tiếp Push `0x80`. |
+| [client/native/src/stdio_bridge.c](client/native/src/stdio_bridge.c) | 109 dòng | Vòng lặp `select()` chờ chặn (`NULL` timeout) đồng thời trên `STDIN_FILENO` và socket TCP; `parse_cmd()`/`dispatch_cmd()` đọc `CFG`/`STS`/`RPC ... <byteLen>`, đẩy thẳng qua `agent_send()` và xuất `READY`/`RES`/`PUSH` ra `stdout`. |
+| [client/native/src/main.c](client/native/src/main.c) | 28 dòng | Kiểm tra tham số port (`1..65535`) và chạy `stdio_bridge_run()`. |
+| [client/native/tests/test_client_backend.c](client/native/tests/test_client_backend.c) | 150 dòng | Unit test C với `socketpair` + `fork()` mock server (0% `pthread`): framing phân mảnh/dính gói `send_buf`/`recv_buf`, RPC qua `agent_send()` + `agent_step_select()`, Push `0x80` và `stdio_bridge_process_command`. |
 
 ---
 
