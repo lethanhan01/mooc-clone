@@ -93,14 +93,12 @@ export function ExamRunner({
     currentIndex,
     answers,
     multiAnswers,
-    textAnswers,
     flaggedQuestionIds: flagged,
     remainingSeconds,
     pendingSubmitAttemptId,
     startSession,
     selectAnswer: selectAnswerInStore,
     toggleMultiAnswer,
-    setTextAnswer,
     toggleFlag,
     setCurrentIndex,
     decrementTimer,
@@ -266,14 +264,14 @@ export function ExamRunner({
 
   const currentQuestion = questions[currentIndex] ?? questions[0]
   const answeredCount = questions.filter((q) =>
-    isQuestionAnswered(q.id, q.questionType, answers, multiAnswers, textAnswers)
+    isQuestionAnswered(q.id, q.questionType, answers, multiAnswers)
   ).length
 
   function navStatus(index: number, questionId: number, qtype?: string): QuestionNavStatus {
     if (index === currentIndex) return 'current'
     if (flagged.includes(questionId)) return 'flagged'
     if (trackConfirmed && confirmedIds.includes(questionId)) return 'confirmed'
-    if (isQuestionAnswered(questionId, qtype, answers, multiAnswers, textAnswers)) return 'answered'
+    if (isQuestionAnswered(questionId, qtype, answers, multiAnswers)) return 'answered'
     return 'unanswered'
   }
 
@@ -281,7 +279,6 @@ export function ExamRunner({
     questionId: number
     selectedOptionId?: number | null
     selectedOptionIds?: number[]
-    answerText?: string
   }) {
     if (!attemptId) return
     queuePendingAnswer(payload)
@@ -374,7 +371,6 @@ export function ExamRunner({
         totalQuestions={questions.length}
         selectedOptionId={answers[currentQuestion.id]}
         selectedOptionIds={multiAnswers[currentQuestion.id] ?? []}
-        answerText={textAnswers[currentQuestion.id] ?? ''}
         isFlagged={flagged.includes(currentQuestion.id)}
         allowRevealAnswer={allowRevealAnswer}
         isAnswerRevealed={Boolean(allowRevealAnswer && revealedIds.includes(currentQuestion.id))}
@@ -395,11 +391,6 @@ export function ExamRunner({
           toggleMultiAnswer(currentQuestion.id, optionId)
           persistAnswer({ questionId: currentQuestion.id, selectedOptionIds: nextIds })
         }}
-        onChangeText={(txt) => {
-          setTextAnswer(currentQuestion.id, txt)
-          queuePendingAnswer({ questionId: currentQuestion.id, answerText: txt })
-        }}
-        onSubmitText={() => persistAnswer({ questionId: currentQuestion.id, answerText: textAnswers[currentQuestion.id] ?? '' })}
         onPrev={() => setCurrentIndex(currentIndex - 1)}
         onNext={() => setCurrentIndex(currentIndex + 1)}
         onToggleFlag={() => {

@@ -135,6 +135,9 @@ void server_handle_client(ClientSession *cli) {
         int ok = dispatch_opcode(cli, msg_type, req, &out, err_buf, sizeof(err_buf));
         pthread_mutex_unlock(&g_db_mutex);
 
+        /* Bước 4.5: Gửi toàn bộ sự kiện broadcast đã xếp hàng ngoài khóa DB */
+        session_flush_broadcasts(cli);
+
         /* Bước 5: Gửi kết quả (resp_type luôn = msg_type + 1) hoặc thông báo lỗi về đúng client */
         if (ok) {
             send_json_reply(cli, msg_type + 1, seq_id, out);

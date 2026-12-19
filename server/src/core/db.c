@@ -71,6 +71,11 @@ void db_set_int_or_null(sqlite3_stmt *st, int pos, int val) {
     else sqlite3_bind_null(st, pos);
 }
 
+/* Điền số thực vào dấu ? thứ pos */
+void db_set_double(sqlite3_stmt *st, int pos, double val) {
+    if (st) sqlite3_bind_double(st, pos, val);
+}
+
 /* Điền chuỗi vào dấu ? thứ pos (SQLITE_TRANSIENT bảo SQLite tự copy chuỗi cho an toàn) */
 void db_set_text(sqlite3_stmt *st, int pos, const char *val) {
     if (!st) return;
@@ -82,6 +87,12 @@ void db_set_text(sqlite3_stmt *st, int pos, const char *val) {
 long long db_read_int(sqlite3_stmt *st, int col) {
     if (st) return sqlite3_column_int64(st, col);
     return 0;
+}
+
+/* Đọc cột thứ col dạng số thực */
+double db_read_double(sqlite3_stmt *st, int col) {
+    if (st) return sqlite3_column_double(st, col);
+    return 0.0;
 }
 
 /* Kiểm tra cột thứ col có đang mang giá trị NULL trong DB hay không */
@@ -114,6 +125,11 @@ static char *read_file_text(const char *path) {
     return buf;
 }
 
+/* Đọc PRAGMA user_version hiện tại của file SQLite */
+int db_get_user_version(void) {
+    return db_get_int_and_close(db_prepare("PRAGMA user_version;"));
+}
+
 /* Mở file SQLite và tạo bảng từ schema.sql nếu chưa có bảng users */
 int db_init(const char *db_path, const char *schema_path) {
     mkdir("data", 0755);
@@ -128,7 +144,10 @@ int db_init(const char *db_path, const char *schema_path) {
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users';"));
     if (has_users == 0) {
         char *sql = read_file_text(schema_path);
-        if (!sql) return -1;
+        if (!sql) {
+            db_close();
+            return -1;
+        }
         char *errmsg = NULL;
         int rc = sqlite3_exec(g_db, sql, NULL, NULL, &errmsg);
         free(sql);
@@ -137,9 +156,20 @@ int db_init(const char *db_path, const char *schema_path) {
             if (errmsg) msg = errmsg;
             fprintf(stderr, "[DB] Lỗi schema.sql: %s\n", msg);
             sqlite3_free(errmsg);
+            db_close();
             return -1;
         }
-        printf("[DB] Đã khởi tạo SQLite WAL & dữ liệu mẫu từ %s\n", schema_path);
+        printf("[DB] Đã khởi tạo SQLite WAL (v%d) từ %s\n", DB_SCHEMA_VERSION, schema_path);
+    } else {
+        int ver = db_get_user_version();
+        if (ver != DB_SCHEMA_VERSION) {
+            fprintf(stderr,
+                    "[DB] Phiên bản CSDL không khớp (file: v%d, yêu cầu: v%d). "
+                    "Hãy xóa %s (cùng -wal/-shm) rồi khởi động lại server.\n",
+                    ver, DB_SCHEMA_VERSION, db_path);
+            db_close();
+            return -1;
+        }
     }
     return 0;
 }

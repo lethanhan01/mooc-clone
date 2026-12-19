@@ -4,10 +4,13 @@
 #include <sqlite3.h>
 #include <time.h>
 
+#define DB_SCHEMA_VERSION 1
+
 extern sqlite3 *g_db;
 
 int db_init(const char *db_path, const char *schema_path);
 void db_close(void);
+int db_get_user_version(void);
 
 /* ==== Bộ hàm SQLite tối giản (giống đọc file: mở -> đọc từng dòng -> đóng) ====
  *   1. sqlite3_stmt *st = db_prepare(sql);   // mở câu SQL (giống fopen)
@@ -29,10 +32,12 @@ int db_get_int_and_close(sqlite3_stmt *st); /* chạy SELECT lấy 1 số nguyê
 /* Điền giá trị vào dấu ? thứ pos (đếm từ 1) */
 void db_set_int(sqlite3_stmt *st, int pos, long long val);      /* nhận cả int lẫn long */
 void db_set_int_or_null(sqlite3_stmt *st, int pos, int val);    /* val <= 0 -> lưu NULL */
+void db_set_double(sqlite3_stmt *st, int pos, double val);      /* điền số thực (ví dụ score10) */
 void db_set_text(sqlite3_stmt *st, int pos, const char *val);   /* NULL -> lưu "" */
 
 /* Đọc cột thứ col (đếm từ 0) của dòng kết quả hiện tại */
 long long db_read_int(sqlite3_stmt *st, int col);               /* dùng cho cả int lẫn long */
+double db_read_double(sqlite3_stmt *st, int col);               /* đọc số thực */
 const char *db_read_text(sqlite3_stmt *st, int col);            /* NULL -> trả "" */
 int db_is_null(sqlite3_stmt *st, int col);                      /* kiểm tra ô có phải NULL không */
 

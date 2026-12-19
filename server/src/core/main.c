@@ -21,6 +21,13 @@ pthread_mutex_t g_db_mutex = PTHREAD_MUTEX_INITIALIZER;      /* khóa để ch�
 
 /* Xóa trắng 1 ô trong mảng g_clients khi mở kết nối mới hoặc khi client ngắt kết nối */
 static void reset_client_slot(ClientSession *cli, int fd, int active, const char *ip) {
+    for (int i = 0; i < cli->pending_broadcast_count; i++) {
+        if (cli->pending_broadcasts[i]) {
+            json_decref(cli->pending_broadcasts[i]);
+            cli->pending_broadcasts[i] = NULL;
+        }
+    }
+    cli->pending_broadcast_count = 0;
     cli->fd = fd;
     cli->active = active;
     cli->user_id = 0;
@@ -43,15 +50,16 @@ static void *client_thread_fn(void *arg) {
         sqlite3_stmt *st = db_prepare(
             "SELECT ea.id, ea.room_id, r.room_code "
             "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
-            "WHERE ea.user_id = ? AND ea.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
+            "WHERE ea.user_id = ? AND r.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
             "ORDER BY ea.id DESC LIMIT 1;");
         db_set_int(st, 1, cli->user_id);
         if (db_next_row(st)) {
+            int att_id = (int)db_read_int(st, 0);
+            int r_id = (int)db_read_int(st, 1);
             char meta[128];
             snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d",
-                     db_read_text(st, 2), (int)db_read_int(st, 0));
-            log_activity(cli->user_id, "OFFLINE", "EXAM_ROOM",
-                         (int)db_read_int(st, 1), cli->ip_address, meta);
+                     db_read_text(st, 2), att_id);
+            log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
         }
         db_close_stmt(st);
         pthread_mutex_unlock(&g_db_mutex);

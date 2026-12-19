@@ -17,7 +17,7 @@ import {
   changeQuestionTypeState,
   createOptionDrafts,
   getAvailableTopics,
-  parseTopicList,
+  normalizeSingleTopic,
   toEditorDifficulty,
   toEditorQuestionType,
   toggleOptionCorrectState,
@@ -52,16 +52,16 @@ export function QuestionEditorForm({
   const [autoPromotedMulti, setAutoPromotedMulti] = useState(false)
   const [content, setContent] = useState(initialQuestion?.content ?? '')
   const [difficulty, setDifficulty] = useState<EditorDifficulty>(() => toEditorDifficulty(initialQuestion?.difficulty))
-  const [topics, setTopics] = useState<string[]>(() => (initialQuestion?.topic ? parseTopicList(initialQuestion.topic) : []))
-  const [options, setOptions] = useState(() => createOptionDrafts(initialQuestion?.options, initType))
+  const [topic, setTopic] = useState<string>(() => normalizeSingleTopic(initialQuestion?.topic))
+  const [options, setOptions] = useState(() => createOptionDrafts(initialQuestion?.options))
   const [errors, setErrors] = useState<QuestionFormErrors>({})
 
-  const availableTopics = getAvailableTopics(allQuestions, topics)
+  const availableTopics = getAvailableTopics(allQuestions, topic)
   const idPrefix = isEdit ? 'edit-q' : 'create-q'
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
-    const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({ type, content, difficulty, topics, options })
+    const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({ type, content, difficulty, topic, options })
     setErrors(nextErrors)
     if (!payload) return
 
@@ -136,21 +136,16 @@ export function QuestionEditorForm({
           <QuestionTopicFieldset
             idPrefix={idPrefix}
             availableTopics={availableTopics}
-            selectedTopics={topics}
+            selectedTopic={topic}
             error={errors.topic}
-            onToggleTopic={(name, checked) => {
-              setTopics((prev) => (checked ? (prev.includes(name) ? prev : [...prev, name]) : prev.filter((t) => t !== name)))
-              setErrors((p) => ({ ...p, topic: undefined }))
-            }}
-            onAddTopic={(newTopic) => {
-              setTopics((prev) => (prev.includes(newTopic) ? prev : [...prev, newTopic]))
+            onSelectTopic={(selected) => {
+              setTopic(selected)
               setErrors((p) => ({ ...p, topic: undefined }))
             }}
           />
 
           <QuestionOptionsFieldset
             idPrefix={idPrefix}
-            type={type}
             options={options}
             error={errors.options}
             onContentChange={(index, value) => {

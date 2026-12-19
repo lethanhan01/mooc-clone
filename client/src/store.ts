@@ -73,7 +73,6 @@ export interface ExamSessionState {
   currentIndex: number
   answers: Record<number, number>
   multiAnswers: Record<number, number[]>
-  textAnswers: Record<number, string>
   flaggedQuestionIds: number[]
   remainingSeconds: number
   endsAtMs: number | null
@@ -86,7 +85,7 @@ export interface ExamSessionState {
     attemptId: number; roomCode?: string | null; durationSeconds: number; remainingSeconds?: number
     endsAt?: string | null; serverNow?: string | null; cachedAttempt?: AttemptResultResponse | null
     initialAnswers?: Record<number, number>; initialMultiAnswers?: Record<number, number[]>
-    initialTextAnswers?: Record<number, string>; initialFlags?: Record<number, boolean>
+    initialFlags?: Record<number, boolean>
   }) => void
   setCachedAttempt: (attempt: AttemptResultResponse | null) => void
   queuePendingAnswer: (payload: SubmitAnswerRequest) => void
@@ -97,7 +96,6 @@ export interface ExamSessionState {
   syncServerClock: (params: { endsAt?: string | null; serverNow?: string | null; clientNowMs?: number }) => void
   selectAnswer: (questionId: number, optionId: number) => void
   toggleMultiAnswer: (questionId: number, optionId: number) => void
-  setTextAnswer: (questionId: number, text: string) => void
   toggleFlag: (questionId: number) => void
   setCurrentIndex: (index: number) => void
   decrementTimer: (clientNowMs?: number) => void
@@ -138,7 +136,7 @@ export const useExamStore = create<ExamSessionState>()(
   persist(
     (set) => ({
       activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
-      answers: {}, multiAnswers: {}, textAnswers: {}, flaggedQuestionIds: [],
+      answers: {}, multiAnswers: {}, flaggedQuestionIds: [],
       remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
       cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
 
@@ -146,7 +144,7 @@ export const useExamStore = create<ExamSessionState>()(
         attemptId, roomCode = null, durationSeconds, remainingSeconds: serverRemaining,
         endsAt = null, serverNow = null, cachedAttempt = undefined,
         initialAnswers = {}, initialMultiAnswers = {},
-        initialTextAnswers = {}, initialFlags = {},
+        initialFlags = {},
       }) => set((state) => {
         const nowMs = Date.now()
         const parsedEndsAt = endsAt ? Date.parse(endsAt) : Number.NaN
@@ -168,7 +166,6 @@ export const useExamStore = create<ExamSessionState>()(
 
         const mergedAnswers = sameAttempt ? { ...initialAnswers, ...state.answers } : initialAnswers
         const mergedMulti = sameAttempt ? { ...initialMultiAnswers, ...state.multiAnswers } : initialMultiAnswers
-        const mergedText = sameAttempt ? { ...initialTextAnswers, ...state.textAnswers } : initialTextAnswers
         const mergedFlags = sameAttempt
           ? Array.from(new Set([...serverFlags.filter((id) => !(id in pendingFl)), ...state.flaggedQuestionIds.filter((id) => pendingFl[id] !== false)]))
           : serverFlags
@@ -179,7 +176,6 @@ export const useExamStore = create<ExamSessionState>()(
           currentIndex: sameAttempt ? state.currentIndex : 0,
           answers: mergedAnswers,
           multiAnswers: mergedMulti,
-          textAnswers: mergedText,
           flaggedQuestionIds: mergedFlags,
           remainingSeconds,
           endsAtMs: hasEnds ? parsedEndsAt : null,
@@ -227,7 +223,6 @@ export const useExamStore = create<ExamSessionState>()(
         const next = cur.includes(optionId) ? cur.filter((id) => id !== optionId) : [...cur, optionId]
         return { multiAnswers: { ...s.multiAnswers, [questionId]: next } }
       }),
-      setTextAnswer: (questionId, text) => set((s) => ({ textAnswers: { ...s.textAnswers, [questionId]: text } })),
       toggleFlag: (questionId) => set((s) => ({
         flaggedQuestionIds: s.flaggedQuestionIds.includes(questionId)
           ? s.flaggedQuestionIds.filter((id) => id !== questionId)
@@ -243,7 +238,7 @@ export const useExamStore = create<ExamSessionState>()(
         try { examDiskStorage.removeItem('mooc_exam_active_session') } catch { /* ignore */ }
         set({
           activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
-          answers: {}, multiAnswers: {}, textAnswers: {}, flaggedQuestionIds: [],
+          answers: {}, multiAnswers: {}, flaggedQuestionIds: [],
           remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
           cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
         })

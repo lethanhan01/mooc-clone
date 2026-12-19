@@ -31,7 +31,7 @@ export interface StudentAccountDto {
 export interface ImportStudentsResponse { createdCount: number; skippedCount: number; students: StudentAccountDto[] }
 
 export type DifficultyLevel = 'EASY' | 'MEDIUM' | 'HARD' | 'easy' | 'medium' | 'hard'
-export type QuestionType = 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE' | 'TRUE_FALSE' | 'SINGLE' | 'MULTI' | 'FILL'
+export type QuestionType = 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE'
 export type QuestionStatus = 'ACTIVE' | 'DRAFT' | 'ARCHIVED'
 
 export interface QuestionOptionResponse { id: number; content: string; position: number; isCorrect?: boolean | null }
@@ -87,7 +87,7 @@ export interface RoomDetailResponse {
 }
 
 export interface CreateRoomRequest {
-  roomCode: string; name: string; description?: string; topic?: string; subjectId?: number; bankId?: number
+  roomCode: string; name: string; description?: string; topic?: string; bankId: number
   mode?: RoomMode; totalQuestions?: number; questionCount?: number
   easyCount?: number; mediumCount?: number; hardCount?: number; visibility: RoomVisibility
   durationSeconds: number; maxParticipants?: number | null; roomCount?: number
@@ -95,7 +95,7 @@ export interface CreateRoomRequest {
 }
 export interface UpdateRoomRequest {
   name?: string; description?: string; topic?: string; visibility?: RoomVisibility; mode?: RoomMode
-  subjectId?: number; bankId?: number; totalQuestions?: number; questionCount?: number
+  bankId?: number; totalQuestions?: number; questionCount?: number
   easyCount?: number; mediumCount?: number; hardCount?: number
   durationSeconds?: number; maxParticipants?: number | null
 }
@@ -119,11 +119,11 @@ export interface StartAttemptRequest {
   questionCount?: number; bankId?: number; durationSeconds?: number
 }
 export interface SubmitAnswerRequest {
-  questionId: number; selectedOptionId?: number | null; selectedOptionIds?: number[]; answerText?: string
+  questionId: number; selectedOptionId?: number | null; selectedOptionIds?: number[]
 }
 export interface AttemptAnswerResponse {
   questionId: number; position: number; selectedOptionId?: number | null; selectedOptionIds?: number[]
-  answerText?: string; answeredAt?: string | null; isCorrect?: boolean; isFlagged?: boolean
+  answeredAt?: string | null; isCorrect?: boolean; isFlagged?: boolean
 }
 export interface ServerStatsDto { status: string; onlineSockets: number; activeSessions: number; totalAuditLogs: number }
 export interface AttemptTopicBreakdown {

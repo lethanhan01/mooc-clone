@@ -246,7 +246,7 @@ static void test_business_modules_and_timer(void) {
 
     req = json_pack("{s:i}", "attemptId", exp_attempt_id);
     ASSERT_TRUE(handle_attempt_get_result(&student_cli, req, &out, err, sizeof(err)) == 1, "get auto result");
-    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "SUBMITTED") == 0, "auto submitted on timeout");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "AUTO_SUBMITTED") == 0, "auto submitted on timeout");
     json_decref(req); json_decref(out); out = NULL;
 
     /* 5. Semesters/subjects, bank CRUD, student import, MULTI/FILL grading, room results & logs */
@@ -296,13 +296,16 @@ static void test_business_modules_and_timer(void) {
     int mopt2 = jint(json_array_get(json_object_get(out, "options"), 1), "id", 0);
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}}",
+    req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b}]}}",
                     "question",
-                    "bankId", new_bid, "topic", "Mạng điền từ", "difficulty", "MEDIUM",
-                    "questionType", "FILL", "content", "Cổng mặc định HTTP là số mấy?",
-                    "options", "content", "80", "isCorrect", 1);
-    ASSERT_TRUE(handle_question_create(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create FILL question");
+                    "bankId", new_bid, "topic", "Mạng cơ bản", "difficulty", "MEDIUM",
+                    "questionType", "SINGLE_CHOICE", "content", "Cổng mặc định HTTP là số mấy?",
+                    "options",
+                        "content", "80", "isCorrect", 1,
+                        "content", "443", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create SINGLE question");
     int fqid = jint(out, "id", 0);
+    int fopt1 = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
     json_decref(req); json_decref(out); out = NULL;
 
     /* Reject question with bad difficulty or empty option content */
@@ -363,8 +366,8 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, req, &out, err, sizeof(err)) == 1, "save MULTI");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i, s:i, s:s}", "attemptId", mf_aid, "questionId", fqid, "answerText", "  80 ");
-    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, req, &out, err, sizeof(err)) == 1, "save FILL");
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", mf_aid, "questionId", fqid, "selectedOptionId", fopt1);
+    ASSERT_TRUE(handle_attempt_submit_answer(&student_cli, req, &out, err, sizeof(err)) == 1, "save SINGLE");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:i, s:i, s:b}", "attemptId", mf_aid, "questionId", fqid, "isFlagged", 1);
@@ -607,7 +610,7 @@ static void test_business_modules_and_timer(void) {
             ASSERT_TRUE(handle_room_list(&teacher_cli, rreq, &rout, err, sizeof(err)) == 1, "EQ06 id lookup");
             eq_rid = jint(rout, "id", 0);
             json_decref(rreq); json_decref(rout);
-            log_activity(student_cli.user_id, "OFFLINE", "EXAM_ROOM", eq_rid, "127.0.0.1", "roomCode=EQ06");
+            log_activity(student_cli.user_id, "OFFLINE", eq_rid, eq_aid, "127.0.0.1", "roomCode=EQ06");
             json_t *greq = json_pack("{s:i}", "attemptId", eq_aid);
             json_t *gout = NULL;
             ASSERT_TRUE(handle_attempt_get_result(&student_cli, greq, &gout, err, sizeof(err)) == 1, "resume after offline");
@@ -650,9 +653,549 @@ static void test_business_modules_and_timer(void) {
     printf("[PASS] test_business_modules_and_timer\n");
 }
 
+static void cleanup_tmp_db(const char *path) {
+    char wal[256], shm[256];
+    snprintf(wal, sizeof(wal), "%s-wal", path);
+    snprintf(shm, sizeof(shm), "%s-shm", path);
+    unlink(path);
+    unlink(wal);
+    unlink(shm);
+}
+
+static void test_db_schema_v1_constraints_and_version(void) {
+    const char *tmp_db = "/tmp/mooc_test_schema_v1.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init v1");
+    ASSERT_TRUE(db_get_user_version() == DB_SCHEMA_VERSION, "user_version == 1");
+
+    /* CHECK constraints & NOT NULL */
+    ASSERT_TRUE(db_run_sql(
+        "INSERT INTO users (username, email, password_hash, salt, display_name, system_role) "
+        "VALUES ('badrole', 'bad@mooc.local', 'h', 's', 'Bad', 'HACKER');") != 0,
+        "CHECK rejects invalid system_role");
+    ASSERT_TRUE(db_run_sql(
+        "INSERT INTO users (username, email, password_hash, salt, display_name, system_role) "
+        "VALUES ('ADMIN', 'admin2@mooc.local', 'h', 's', 'Dup', 'STUDENT');") != 0,
+        "COLLATE NOCASE rejects duplicate username");
+    ASSERT_TRUE(db_run_sql(
+        "INSERT INTO questions (topic, difficulty, question_type, content) "
+        "VALUES ('T', 'EASY', 'FILL', 'No fill');") != 0,
+        "CHECK rejects FILL question_type");
+    ASSERT_TRUE(db_run_sql(
+        "INSERT INTO exam_rooms (room_code, owner_id, bank_id, name, duration_seconds) "
+        "VALUES ('NULLBK', 1, NULL, 'No bank', 60);") != 0,
+        "NOT NULL rejects exam_rooms.bank_id = NULL");
+    ASSERT_TRUE(db_run_sql(
+        "INSERT INTO exam_attempts (user_id, room_id) VALUES (1, NULL);") != 0,
+        "NOT NULL rejects exam_attempts.room_id = NULL");
+
+    /* Seed subject + bank + 2 questions + options + room + attempt to test composite FK & trigger */
+    ASSERT_TRUE(db_run_sql("INSERT INTO semesters (id, code, label, is_current) VALUES (1, 'HK1', 'HK1', 1);") == 0, "seed sem");
+    ASSERT_TRUE(db_run_sql("INSERT INTO subjects (id, code, name, semester_id) VALUES (1, 'S1', 'Sub1', 1);") == 0, "seed sub");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, name, subject_id, owner_id) VALUES (1, 'B1', 1, 1);") == 0, "seed bank");
+    ASSERT_TRUE(db_run_sql("INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content) VALUES (1, 1, 'T1', 'EASY', 'SINGLE_CHOICE', 'Q1');") == 0, "seed q1");
+    ASSERT_TRUE(db_run_sql("INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content) VALUES (2, 1, 'T1', 'EASY', 'SINGLE_CHOICE', 'Q2');") == 0, "seed q2");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_options (id, question_id, content, position, is_correct) VALUES (10, 1, 'A', 1, 1);") == 0, "seed opt10");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_options (id, question_id, content, position, is_correct) VALUES (11, 1, 'B', 1, 0);") != 0, "UNIQUE(question_id, position)");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_options (id, question_id, content, position, is_correct) VALUES (20, 2, 'C', 1, 1);") == 0, "seed opt20");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_rooms (id, room_code, owner_id, bank_id, mode, name, duration_seconds) VALUES (1, 'EX1', 1, 1, 'EXAM', 'Exam 1', 600);") == 0, "seed exam room");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_rooms (id, room_code, owner_id, bank_id, mode, name, duration_seconds) VALUES (2, 'ex1', 1, 1, 'EXAM', 'Dup', 600);") != 0, "COLLATE NOCASE rejects duplicate room_code");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_rooms (id, room_code, owner_id, bank_id, mode, name, duration_seconds) VALUES (2, 'PR1', 1, 1, 'PRACTICE', 'Prac 1', 0);") == 0, "seed prac room");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_attempts (id, user_id, room_id) VALUES (1, 1, 1);") == 0, "first exam attempt");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_attempts (id, user_id, room_id) VALUES (2, 1, 1);") != 0, "trigger blocks second EXAM attempt");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_attempts (id, user_id, room_id) VALUES (3, 1, 2);") == 0, "first practice attempt");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_attempts (id, user_id, room_id) VALUES (4, 1, 2);") == 0, "trigger allows multiple PRACTICE attempts");
+
+    ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answers (attempt_id, question_id, position) VALUES (1, 1, 1);") == 0, "seed aa");
+    ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answers (attempt_id, question_id, position) VALUES (1, 2, 1);") != 0, "UNIQUE(attempt_id, position)");
+    ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES (1, 1, 20);") != 0, "composite FK blocks option from another question");
+    ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES (1, 1, 10);") == 0, "composite FK allows valid option");
+
+    /* Version mismatch check (user_version = 0) */
+    ASSERT_TRUE(db_run_sql("PRAGMA user_version = 0;") == 0, "downgrade version to 0");
+    db_close();
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == -1, "db_init rejects user_version = 0");
+    ASSERT_TRUE(g_db == NULL, "db_init closes g_db on mismatch");
+    cleanup_tmp_db(tmp_db);
+
+    g_pass++;
+    printf("[PASS] test_db_schema_v1_constraints_and_version\n");
+}
+
+static void test_question_clone_on_edit_and_validation(void) {
+    const char *tmp_db = "/tmp/mooc_test_clone_edit.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init clone");
+
+    ClientSession tcli, scli;
+    init_client(&tcli); init_client(&scli);
+    char err[256] = {0};
+    json_t *req = NULL, *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:s}", "username", "sv_clone", "email", "sv_clone@mooc.local",
+                    "password", "pass123", "displayName", "SV Clone");
+    ASSERT_TRUE(handle_auth_register(&scli, req, &out, err, sizeof(err)) == 1, "reg sv");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "CS1", "name", "CS");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sub");
+    int sid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank Clone", "subjectId", sid);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create bank");
+    int bid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Reject FILL, TRUE_FALSE, 0 correct, SINGLE with 2 correct */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "FILL", "content", "Bad",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 0, "reject FILL");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Two correct",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 1);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 0, "reject SINGLE with 2 correct");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "MULTIPLE_CHOICE", "content", "Zero correct",
+                    "options", "content", "A", "isCorrect", 0, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 0, "reject MULTI with 0 correct");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Create valid question & edit in-place before any attempt */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T1", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Orig Q",
+                    "options", "content", "Right", "isCorrect", 1, "content", "Wrong", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create valid Q");
+    int qid1 = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "id", qid1, "topic", "T1", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Edited In-Place",
+                    "options", "content", "Right", "isCorrect", 1, "content", "Wrong", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "edit unused Q");
+    ASSERT_TRUE(jint(out, "id", 0) == qid1, "unused Q keeps same id");
+    int opt_right = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Create room attached to bank -> delete-bank must be blocked */
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i}", "roomCode", "CLN1", "name", "Room Clone",
+                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 600);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "delete-bank", "id", bid);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 0, "block delete-bank when room attached");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Student takes exam and submits */
+    req = json_pack("{s:s}", "roomCode", "CLN1");
+    ASSERT_TRUE(handle_room_start(&tcli, req, &out, err, sizeof(err)) == 1, "start CLN1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s}", "mode", "EXAM", "roomCode", "CLN1");
+    ASSERT_TRUE(handle_attempt_start(&scli, req, &out, err, sizeof(err)) == 1, "start attempt");
+    int aid = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", aid, "questionId", qid1, "selectedOptionId", opt_right);
+    ASSERT_TRUE(handle_attempt_submit_answer(&scli, req, &out, err, sizeof(err)) == 1, "answer Q");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "attemptId", aid);
+    ASSERT_TRUE(handle_attempt_submit_exam(&scli, req, &out, err, sizeof(err)) == 1, "submit exam");
+    ASSERT_TRUE(jint(out, "score10", 0) == 10, "score 10 before edit");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Teacher edits used question WITHOUT passing bankId -> Clone-on-Edit! */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "id", qid1, "topic", "T1", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "New Version Q",
+                    "options", "content", "New Wrong", "isCorrect", 0, "content", "New Right", "isCorrect", 1);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "clone-on-edit");
+    int qid2 = jint(out, "id", 0);
+    ASSERT_TRUE(qid2 != qid1 && jint(out, "bankId", 0) == bid, "new qid created & bank_id preserved");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Old attempt result must remain 100% intact */
+    req = json_pack("{s:i}", "attemptId", aid);
+    ASSERT_TRUE(handle_attempt_get_result(&scli, req, &out, err, sizeof(err)) == 1, "get old result");
+    ASSERT_TRUE(jint(out, "score10", 0) == 10, "old score preserved");
+    ASSERT_TRUE(strcmp(jstr(json_array_get(json_object_get(out, "questions"), 0), "content", ""), "Edited In-Place") == 0,
+                "old question content preserved");
+    json_decref(req); json_decref(out); out = NULL;
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_question_clone_on_edit_and_validation\n");
+}
+
+static void test_room_transactions_security_and_members(void) {
+    const char *tmp_db = "/tmp/mooc_test_room_sec.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init room_sec");
+
+    ClientSession tcli, s1, s2, s3;
+    init_client(&tcli); init_client(&s1); init_client(&s2); init_client(&s3);
+    char err[256] = {0};
+    json_t *req = NULL, *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req); json_decref(out); out = NULL;
+
+    ClientSession *stus[3] = {&s1, &s2, &s3};
+    const char *unames[3] = {"st1", "st2", "st3"};
+    const char *emails[3] = {"st1@mooc.local", "st2@mooc.local", "st3@mooc.local"};
+    for (int i = 0; i < 3; i++) {
+        req = json_pack("{s:s,s:s,s:s,s:s}", "username", unames[i], "email", emails[i],
+                        "password", "pass123", "displayName", unames[i]);
+        ASSERT_TRUE(handle_auth_register(stus[i], req, &out, err, sizeof(err)) == 1, "reg stu");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "NET", "name", "Net");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub");
+    int sid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank Net", "subjectId", sid);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "bank");
+    int bid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "q1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Reject room without bankId */
+    req = json_pack("{s:s, s:s, s:i, s:i}", "roomCode", "NOBK", "name", "No Bank",
+                    "totalQuestions", 1, "durationSeconds", 300);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 0, "reject room without bankId");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Batch create collision rollback: pre-create BAT-02, then batch create 3 -> BAT-01 must NOT remain */
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i}", "roomCode", "BAT-02", "name", "Existing",
+                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 300);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create BAT-02");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i, s:i}", "roomCode", "BAT", "name", "Batch",
+                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 300, "roomCount", 3);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 0, "batch fails on BAT-02");
+    json_decref(req); json_decref(out); out = NULL;
+
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE room_code = 'BAT-01';")) == 0,
+                "BAT-01 rolled back cleanly");
+
+    /* PRIVATE room + max_participants=2 + assign + join + leave */
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i, s:s, s:i, s:[i,i]}",
+                    "roomCode", "PV2", "name", "Private Max 2", "bankId", bid,
+                    "totalQuestions", 1, "durationSeconds", 300, "visibility", "PRIVATE",
+                    "maxParticipants", 2, "assignedStudentIds", s1.user_id, s2.user_id);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create PV2");
+    int pv2_id = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Unassigned s3 blocked from viewing PV2 by id and roomCode */
+    req = json_pack("{s:i}", "id", pv2_id);
+    ASSERT_TRUE(handle_room_list(&s3, req, &out, err, sizeof(err)) == 0, "block unassigned view PRIVATE by id");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "roomCode", "PV2");
+    ASSERT_TRUE(handle_room_list(&s3, req, &out, err, sizeof(err)) == 0, "block unassigned view PRIVATE by code");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Assigning 3rd student exceeds max_participants=2 */
+    req = json_pack("{s:s, s:s, s:[i,i,i]}", "action", "assign", "roomCode", "PV2",
+                    "studentIds", s1.user_id, s2.user_id, s3.user_id);
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 0, "block assign > max_participants");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Assigned s1 & s2 can both join waiting room despite max_participants=2 */
+    req = json_pack("{s:s}", "roomCode", "PV2");
+    ASSERT_TRUE(handle_room_join_or_leave(&s1, req, &out, err, sizeof(err)) == 1, "s1 joins PV2");
+    ASSERT_TRUE(jint(out, "participantsCount", 0) == 1, "participantsCount == 1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "roomCode", "PV2");
+    ASSERT_TRUE(handle_room_join_or_leave(&s2, req, &out, err, sizeof(err)) == 1, "s2 joins PV2");
+    ASSERT_TRUE(jint(out, "participantsCount", 0) == 2, "participantsCount == 2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Re-assigning [s1, s2] preserves s1's joined_at */
+    req = json_pack("{s:s, s:s, s:[i,i]}", "action", "assign", "roomCode", "PV2",
+                    "studentIds", s1.user_id, s2.user_id);
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 1, "re-assign preserves joined_at");
+    json_decref(req); json_decref(out); out = NULL;
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = (SELECT id FROM exam_rooms WHERE room_code='PV2') AND joined_at IS NOT NULL;")) == 2,
+                "joined_at preserved after assign");
+
+    /* s1 leaves waiting room -> joined_at NULL but is_assigned stays 1 */
+    req = json_pack("{s:s, s:s}", "roomCode", "PV2", "action", "leave");
+    ASSERT_TRUE(handle_room_join_or_leave(&s1, req, &out, err, sizeof(err)) == 1, "s1 leaves PV2");
+    json_decref(req); json_decref(out); out = NULL;
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT is_assigned FROM room_members WHERE room_id = (SELECT id FROM exam_rooms WHERE room_code='PV2') AND joined_at IS NULL LIMIT 1;")) == 1,
+                "is_assigned preserved after leave");
+
+    /* Start PV2, s1 starts attempt -> deleting room or s1 must be blocked */
+    req = json_pack("{s:s}", "roomCode", "PV2");
+    ASSERT_TRUE(handle_room_start(&tcli, req, &out, err, sizeof(err)) == 1, "start PV2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s}", "mode", "EXAM", "roomCode", "PV2");
+    ASSERT_TRUE(handle_attempt_start(&s1, req, &out, err, sizeof(err)) == 1, "s1 attempt PV2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "delete", "id", pv2_id);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 0, "block delete room with attempts");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "delete", "studentId", s1.user_id);
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 0, "block delete student with attempts");
+    json_decref(req); json_decref(out); out = NULL;
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_room_transactions_security_and_members\n");
+}
+
+static void test_attempt_options_snapshot_and_auto_submit(void) {
+    const char *tmp_db = "/tmp/mooc_test_attempt_snap.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init snap");
+
+    ClientSession tcli, scli;
+    init_client(&tcli); init_client(&scli);
+    char err[256] = {0};
+    json_t *req = NULL, *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s,s:s,s:s}", "username", "sv_snap", "email", "sv_snap@mooc.local",
+                    "password", "pass123", "displayName", "SV Snap");
+    ASSERT_TRUE(handle_auth_register(&scli, req, &out, err, sizeof(err)) == 1, "reg sv");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s,s:s}", "action", "create-subject", "code", "DB1", "name", "DB");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub");
+    int sid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s,s:i}", "action", "create-bank", "name", "Bank Snap", "subjectId", sid);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "bank");
+    int bid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Create Q1 (SINGLE) and Q2 (outside bank/room) */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "q1");
+    int q1 = jint(out, "id", 0);
+    int q1_o1 = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+    int q1_o2 = jint(json_array_get(json_object_get(out, "options"), 1), "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "topic", "Other", "difficulty", "HARD",
+                    "questionType", "SINGLE_CHOICE", "content", "Foreign Q",
+                    "options", "content", "X", "isCorrect", 1, "content", "Y", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "q_foreign");
+    int q_foreign = jint(out, "id", 0);
+    int q_foreign_o1 = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s,s:i,s:i,s:i}", "roomCode", "SNP1", "name", "Snap Room",
+                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 600);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "room");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "roomCode", "SNP1");
+    ASSERT_TRUE(handle_room_start(&tcli, req, &out, err, sizeof(err)) == 1, "start");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s}", "mode", "EXAM", "roomCode", "SNP1");
+    ASSERT_TRUE(handle_attempt_start(&scli, req, &out, err, sizeof(err)) == 1, "attempt");
+    int aid = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Reject foreign questionId, foreign optionId, and >1 options for SINGLE_CHOICE */
+    req = json_pack("{s:i,s:i,s:i}", "attemptId", aid, "questionId", q_foreign, "selectedOptionId", q_foreign_o1);
+    ASSERT_TRUE(handle_attempt_submit_answer(&scli, req, &out, err, sizeof(err)) == 0, "reject foreign questionId");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i,s:i,s:i}", "attemptId", aid, "questionId", q1, "selectedOptionId", q_foreign_o1);
+    ASSERT_TRUE(handle_attempt_submit_answer(&scli, req, &out, err, sizeof(err)) == 0, "reject foreign optionId");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i,s:i,s:[i,i]}", "attemptId", aid, "questionId", q1, "selectedOptionIds", q1_o1, q1_o2);
+    ASSERT_TRUE(handle_attempt_submit_answer(&scli, req, &out, err, sizeof(err)) == 0, "reject >1 option on SINGLE_CHOICE");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Valid answer then finish_room_by_code -> AUTO_SUBMITTED + snapshot populated */
+    req = json_pack("{s:i,s:i,s:i}", "attemptId", aid, "questionId", q1, "selectedOptionId", q1_o1);
+    ASSERT_TRUE(handle_attempt_submit_answer(&scli, req, &out, err, sizeof(err)) == 1, "valid answer");
+    json_decref(req); json_decref(out); out = NULL;
+
+    ASSERT_TRUE(finish_room_by_code("SNP1", 1) == 1, "finish_room_by_code");
+    req = json_pack("{s:i}", "attemptId", aid);
+    ASSERT_TRUE(handle_attempt_get_result(&scli, req, &out, err, sizeof(err)) == 1, "get auto result");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "AUTO_SUBMITTED") == 0, "status AUTO_SUBMITTED");
+    ASSERT_TRUE(jint(out, "score10", 0) == 10 && jint(out, "correctCount", 0) == 1, "snapshot score10 == 10");
+    json_decref(req); json_decref(out); out = NULL;
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_attempt_options_snapshot_and_auto_submit\n");
+}
+
+static void test_audit_logs_and_no_n_plus_1_consistency(void) {
+    const char *tmp_db = "/tmp/mooc_test_nplus1.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init nplus1");
+
+    ClientSession tcli, s[4];
+    init_client(&tcli);
+    char err[256] = {0};
+    json_t *req = NULL, *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req); json_decref(out); out = NULL;
+
+    for (int i = 0; i < 4; i++) {
+        init_client(&s[i]);
+        char u[32], e[64];
+        snprintf(u, sizeof(u), "sv_n%d", i + 1);
+        snprintf(e, sizeof(e), "sv_n%d@mooc.local", i + 1);
+        req = json_pack("{s:s,s:s,s:s,s:s}", "username", u, "email", e, "password", "pass123", "displayName", u);
+        ASSERT_TRUE(handle_auth_register(&s[i], req, &out, err, sizeof(err)) == 1, "reg sv");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    req = json_pack("{s:s,s:s,s:s}", "action", "create-subject", "code", "NP1", "name", "NP");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub");
+    int sid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s,s:i}", "action", "create-bank", "name", "Bank NP", "subjectId", sid);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "bank");
+    int bid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "q1");
+    int q1 = jint(out, "id", 0);
+    int q1_ok = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s,s:i,s:i,s:i,s:[i,i,i,i]}", "roomCode", "NP100", "name", "NP Room",
+                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 600,
+                    "assignedStudentIds", s[0].user_id, s[1].user_id, s[2].user_id, s[3].user_id);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "room");
+    int rid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "roomCode", "NP100");
+    ASSERT_TRUE(handle_room_start(&tcli, req, &out, err, sizeof(err)) == 1, "start");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* s0: submitted correct; s1: IN_PROGRESS + TAB_SWITCH; s2: submitted empty; s3: NOT_STARTED */
+    int aids[3] = {0};
+    for (int i = 0; i < 3; i++) {
+        req = json_pack("{s:s,s:s}", "mode", "EXAM", "roomCode", "NP100");
+        ASSERT_TRUE(handle_attempt_start(&s[i], req, &out, err, sizeof(err)) == 1, "start attempt");
+        aids[i] = jint(out, "attemptId", 0);
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    req = json_pack("{s:i,s:i,s:i}", "attemptId", aids[0], "questionId", q1, "selectedOptionId", q1_ok);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s[0], req, &out, err, sizeof(err)) == 1, "s0 ans");
+    json_decref(req); json_decref(out); out = NULL;
+    req = json_pack("{s:i}", "attemptId", aids[0]);
+    ASSERT_TRUE(handle_attempt_submit_exam(&s[0], req, &out, err, sizeof(err)) == 1, "s0 submit");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "attemptId", aids[1]);
+    ASSERT_TRUE(handle_attempt_tab_switch(&s[1], req, &out, err, sizeof(err)) == 1, "s1 tab switch");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "attemptId", aids[2]);
+    ASSERT_TRUE(handle_attempt_submit_exam(&s[2], req, &out, err, sizeof(err)) == 1, "s2 submit empty");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Verify room-results, monitorRows, my-attempts, audit-logs consistency */
+    req = json_pack("{s:s,s:s}", "action", "results", "roomCode", "NP100");
+    ASSERT_TRUE(handle_room_results(&tcli, req, &out, err, sizeof(err)) == 1, "room results");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "rows")) == 4, "4 participant rows");
+    ASSERT_TRUE(jint(json_object_get(out, "summary"), "submittedCount", 0) == 2, "2 submitted");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "roomCode", "NP100");
+    ASSERT_TRUE(handle_room_list(&tcli, req, &out, err, sizeof(err)) == 1, "room detail");
+    json_t *mrows = json_object_get(out, "monitorRows");
+    ASSERT_TRUE(json_array_size(mrows) == 4, "4 monitorRows");
+    ASSERT_TRUE(jint(json_array_get(mrows, 1), "tabSwitchCount", 0) == 1, "s1 tabSwitchCount == 1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s,s:s}", "action", "logs", "roomCode", "NP100");
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "logs by roomCode");
+    ASSERT_TRUE(json_array_size(out) >= 5, "logs returned");
+    ASSERT_TRUE(strcmp(jstr(json_array_get(out, 0), "entityType", ""), "EXAM_ROOM") == 0, "derived entityType");
+    ASSERT_TRUE(jint(json_array_get(out, 0), "entityId", 0) == rid, "derived entityId == rid");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Check EXPLAIN QUERY PLAN uses ix_audit_logs_room_id */
+    sqlite3_stmt *eqp = db_prepare(
+        "EXPLAIN QUERY PLAN SELECT id FROM audit_logs WHERE room_id = 1 ORDER BY id DESC LIMIT 200;");
+    int used_idx = 0;
+    while (db_next_row(eqp)) {
+        const char *detail = db_read_text(eqp, 3);
+        if (strstr(detail, "ix_audit_logs_room_id") != NULL) used_idx = 1;
+    }
+    db_close_stmt(eqp);
+    ASSERT_TRUE(used_idx == 1, "audit_logs query uses ix_audit_logs_room_id");
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_audit_logs_and_no_n_plus_1_consistency\n");
+}
+
 int main(void) {
     test_protocol_framing_and_sticky_stream();
     test_sha256_hashing();
+    test_db_schema_v1_constraints_and_version();
+    test_question_clone_on_edit_and_validation();
+    test_room_transactions_security_and_members();
+    test_attempt_options_snapshot_and_auto_submit();
+    test_audit_logs_and_no_n_plus_1_consistency();
     test_business_modules_and_timer();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;

@@ -42,25 +42,22 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     ])
   })
 
-  it('round-trips valid .xlsx question workbook (SINGLE, MULTI, FILL & Vietnamese difficulty)', async () => {
+  it('round-trips valid .xlsx question workbook (SINGLE_CHOICE, MULTIPLE_CHOICE & Vietnamese difficulty)', async () => {
     const buf = await buildExcelBuffer(
       ['Nội dung câu hỏi', 'Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D', 'Đáp án đúng', 'Độ khó', 'Chủ đề'],
       [
         ['HTTP dùng cổng nào?', '80', '21', '22', '53', 'A', 'EASY', 'Mạng máy tính'],
-        ['Chọn hàm đồng bộ', 'pthread_create', 'pthread_mutex_lock', 'printf', 'strlen', 'A,B', 'MEDIUM', 'C11'],
-        ['Điền cổng HTTPS', '', '', '', '', '443', 'Khó', 'An toàn'],
+        ['Chọn hàm đồng bộ', 'pthread_create', 'pthread_mutex_lock', 'printf', 'strlen', 'A,B', 'Khó', 'C11'],
       ]
     )
     const matrix = await readExcelMatrix(buf)
     const parsed = parseQuestionExcelMatrix(matrix, 7)
-    expect(parsed).toHaveLength(3)
+    expect(parsed).toHaveLength(2)
     expect(parsed[0].questionType).toBe('SINGLE_CHOICE')
     expect(parsed[0].difficulty).toBe('EASY')
-    expect(parsed[1].questionType).toBe('MULTI')
+    expect(parsed[1].questionType).toBe('MULTIPLE_CHOICE')
+    expect(parsed[1].difficulty).toBe('HARD')
     expect(parsed[1].options.filter((o) => o.isCorrect).map((o) => o.position)).toEqual([1, 2])
-    expect(parsed[2].questionType).toBe('FILL')
-    expect(parsed[2].difficulty).toBe('HARD')
-    expect(parsed[2].options[0]?.content).toBe('443')
   })
 
   it('throws clear errors instead of auto-filling invalid student or question rows', () => {
@@ -77,6 +74,16 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
         ['', 'Nguyễn Văn A', 'a@b.c'],
       ])
     ).toThrow(/Dòng 2/)
+
+    expect(() =>
+      parseQuestionExcelMatrix(
+        [
+          ['Nội dung', 'A', 'B', 'C', 'D', 'Đáp án', 'Độ khó', 'Chủ đề'],
+          ['Câu thiếu phương án', 'Chỉ 1 đáp án', '', '', '', 'A', 'EASY', 'Toán'],
+        ],
+        1
+      )
+    ).toThrow(/ít nhất 2 phương án/)
 
     expect(() =>
       parseQuestionExcelMatrix(

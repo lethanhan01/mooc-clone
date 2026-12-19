@@ -108,7 +108,6 @@ export default function TeacherRoomCreatePage() {
     const diffSplit = splitEqualDifficulty(totalQuestions)
     const sharedPayload = {
       name: name.trim(),
-      subjectId: Number(subjectId),
       bankId: Number(questionBankId),
       topic: selectedSubject?.name ?? selectedBank?.subjectName ?? existing?.topic ?? 'Tổng hợp',
       mode,

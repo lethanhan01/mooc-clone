@@ -79,19 +79,8 @@ export function parseQuestionExcelMatrix(matrix: string[][], bankId: number): Cr
       throw new Error(`Dòng ${rowNum} trong file Excel bị trống cột Chủ đề.`)
     }
 
-    if (rawOpts.length === 0) {
-      if (!answerCell) {
-        throw new Error(`Dòng ${rowNum} trong file Excel thiếu đáp án đúng.`)
-      }
-      out.push({
-        bankId,
-        content,
-        topic,
-        difficulty,
-        questionType: 'FILL',
-        options: [{ content: answerCell, position: 1, isCorrect: true }],
-      })
-      continue
+    if (rawOpts.length < 2) {
+      throw new Error(`Dòng ${rowNum} trong file Excel cần ít nhất 2 phương án trả lời.`)
     }
 
     if (!answerCell) {
@@ -113,7 +102,7 @@ export function parseQuestionExcelMatrix(matrix: string[][], bankId: number): Cr
       content,
       topic,
       difficulty,
-      questionType: correct.size > 1 ? 'MULTI' : 'SINGLE_CHOICE',
+      questionType: correct.size > 1 ? 'MULTIPLE_CHOICE' : 'SINGLE_CHOICE',
       options: rawOpts.map((c, idx) => ({ content: c, position: idx + 1, isCorrect: correct.has(idx) })),
     })
   }

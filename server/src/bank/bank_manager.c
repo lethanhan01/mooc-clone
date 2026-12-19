@@ -272,30 +272,45 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             eff_tags = tags_buf;
         }
 
+        db_run_sql("BEGIN IMMEDIATE;");
+        int ok = 1;
         sqlite3_stmt *st = NULL;
-        if (name && name[0]) {
+        if (ok && name && name[0]) {
             st = db_prepare("UPDATE question_banks SET name = ? WHERE id = ?;");
-            db_set_text(st, 1, name); db_set_int(st, 2, bank_id); db_run_and_close(st);
+            db_set_text(st, 1, name); db_set_int(st, 2, bank_id);
+            if (db_run_and_close(st) < 0) ok = 0;
         }
-        if (desc) {
+        if (ok && desc) {
             st = db_prepare("UPDATE question_banks SET description = ? WHERE id = ?;");
-            db_set_text(st, 1, desc); db_set_int(st, 2, bank_id); db_run_and_close(st);
+            db_set_text(st, 1, desc); db_set_int(st, 2, bank_id);
+            if (db_run_and_close(st) < 0) ok = 0;
         }
-        if (eff_tags) {
+        if (ok && eff_tags) {
             st = db_prepare("UPDATE question_banks SET tags = ? WHERE id = ?;");
-            db_set_text(st, 1, eff_tags); db_set_int(st, 2, bank_id); db_run_and_close(st);
+            db_set_text(st, 1, eff_tags); db_set_int(st, 2, bank_id);
+            if (db_run_and_close(st) < 0) ok = 0;
         }
-        st = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
-        db_set_text(st, 1, now_iso); db_set_int(st, 2, bank_id); db_run_and_close(st);
-        if (sub_name && sub_name[0]) {
+        if (ok) {
+            st = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
+            db_set_text(st, 1, now_iso); db_set_int(st, 2, bank_id);
+            if (db_run_and_close(st) < 0) ok = 0;
+        }
+        if (ok && sub_name && sub_name[0]) {
             st = db_prepare("SELECT subject_id FROM question_banks WHERE id = ? LIMIT 1;");
             db_set_int(st, 1, bank_id);
             int sid = db_get_int_and_close(st);
             if (sid > 0) {
                 st = db_prepare("UPDATE subjects SET name = ? WHERE id = ?;");
-                db_set_text(st, 1, sub_name); db_set_int(st, 2, sid); db_run_and_close(st);
+                db_set_text(st, 1, sub_name); db_set_int(st, 2, sid);
+                if (db_run_and_close(st) < 0) ok = 0;
             }
         }
+        if (!ok) {
+            db_run_sql("ROLLBACK;");
+            snprintf(err, err_sz, "Không thể cập nhật bộ đề");
+            return 0;
+        }
+        db_run_sql("COMMIT;");
         *out = build_bank_json(bank_id);
         return *out != NULL;
     }
@@ -353,12 +368,27 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         return *out != NULL;
     }
 
-    /* Xóa bộ đề: giữ lại câu hỏi cũ dưới dạng ARCHIVED để không hỏng lịch sử bài thi đã nộp */
+    /* Xóa bộ đề: chặn nếu còn phòng thi gắn vào bộ đề; nếu không thì giữ lại câu hỏi cũ dưới dạng ARCHIVED */
     if (strcmp(action, "delete-bank") == 0) {
+        sqlite3_stmt *chk_room = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE bank_id = ?;");
+        db_set_int(chk_room, 1, bank_id);
+        if (db_get_int_and_close(chk_room) > 0) {
+            snprintf(err, err_sz, "Không thể xóa bộ đề đang được gắn với phòng thi");
+            return 0;
+        }
+        db_run_sql("BEGIN IMMEDIATE;");
         sqlite3_stmt *st = db_prepare("UPDATE questions SET status = 'ARCHIVED', bank_id = NULL WHERE bank_id = ?;");
-        db_set_int(st, 1, bank_id); db_run_and_close(st);
+        db_set_int(st, 1, bank_id);
+        int rc1 = db_run_and_close(st);
         st = db_prepare("DELETE FROM question_banks WHERE id = ?;");
-        db_set_int(st, 1, bank_id); db_run_and_close(st);
+        db_set_int(st, 1, bank_id);
+        int rc2 = db_run_and_close(st);
+        if (rc1 < 0 || rc2 < 0) {
+            db_run_sql("ROLLBACK;");
+            snprintf(err, err_sz, "Không thể xóa bộ đề");
+            return 0;
+        }
+        db_run_sql("COMMIT;");
         *out = json_object();
         jset_bool(*out, "deleted", 1);
         return *out != NULL;

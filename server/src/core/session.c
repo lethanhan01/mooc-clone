@@ -147,6 +147,32 @@ void broadcast_all(json_t *event_payload) {
     free(msg);
 }
 
+/* Đưa sự kiện broadcast vào hàng đợi của phiên hiện tại để gửi ra ngoài g_db_mutex */
+void session_queue_broadcast(ClientSession *cli, json_t *event_payload) {
+    if (!event_payload) return;
+    if (!cli) {
+        broadcast_all(event_payload);
+        return;
+    }
+    if (cli->pending_broadcast_count < MAX_PENDING_BROADCASTS) {
+        cli->pending_broadcasts[cli->pending_broadcast_count++] = event_payload;
+    } else {
+        json_decref(event_payload);
+    }
+}
+
+/* Gửi toàn bộ sự kiện broadcast đã xếp hàng sau khi đã nhả g_db_mutex */
+void session_flush_broadcasts(ClientSession *cli) {
+    if (!cli || cli->pending_broadcast_count <= 0) return;
+    int cnt = cli->pending_broadcast_count;
+    cli->pending_broadcast_count = 0;
+    for (int i = 0; i < cnt; i++) {
+        json_t *ev = cli->pending_broadcasts[i];
+        cli->pending_broadcasts[i] = NULL;
+        if (ev) broadcast_all(ev);
+    }
+}
+
 /* Đếm số socket đang mở, số phiên đăng nhập và tổng số dòng log để hiển thị ở trang giáo viên */
 int handle_server_stats(ClientSession *cli, const json_t *req, json_t **out) {
     (void)cli;

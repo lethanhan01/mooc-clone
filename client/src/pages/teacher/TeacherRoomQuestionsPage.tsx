@@ -45,9 +45,9 @@ const emptyDraft = (topic = 'Mạng máy tính'): RoomQuestionDraft => ({
   content: '',
   topic,
   difficulty: 'EASY',
-  type: 'SINGLE',
+  type: 'SINGLE_CHOICE',
   autoPromotedMulti: false,
-  options: createOptionDrafts(undefined, 'SINGLE'),
+  options: createOptionDrafts(undefined),
 })
 
 function toDraft(q: QuestionResponse): RoomQuestionDraft {
@@ -59,7 +59,7 @@ function toDraft(q: QuestionResponse): RoomQuestionDraft {
     difficulty: toEditorDifficulty(q.difficulty),
     type,
     autoPromotedMulti: false,
-    options: createOptionDrafts(q.options, type),
+    options: createOptionDrafts(q.options),
   }
 }
 
@@ -182,7 +182,6 @@ export default function TeacherRoomQuestionsPage() {
               </div>
               <QuestionOptionsFieldset
                 idPrefix="room-q"
-                type={selected.type}
                 options={selected.options}
                 onContentChange={(index, value) => patchDraft({ options: selected.options.map((o, i) => (i === index ? { ...o, content: value } : o)) })}
                 onToggleCorrect={(index, checked) => {

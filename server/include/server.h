@@ -6,6 +6,7 @@
 
 #define MAX_CLIENTS 256
 #define MAX_SESSIONS 512
+#define MAX_PENDING_BROADCASTS 32
 
 typedef struct {
     int fd;
@@ -17,6 +18,8 @@ typedef struct {
     char token[65];
     char ip_address[64];
     pthread_mutex_t send_lock;
+    json_t *pending_broadcasts[MAX_PENDING_BROADCASTS];
+    int pending_broadcast_count;
 } ClientSession;
 
 typedef struct {
@@ -40,6 +43,8 @@ void session_save(int user_id, const char *username, const char *display_name,
 int session_lookup(const char *token, AuthSession *out);
 void session_remove(const char *token);
 void broadcast_all(json_t *event_payload);
+void session_queue_broadcast(ClientSession *cli, json_t *event_payload);
+void session_flush_broadcasts(ClientSession *cli);
 
 /* ==== Hàm đọc JSON đơn giản ==== */
 static inline const char *jstr(const json_t *obj, const char *key, const char *def) {
