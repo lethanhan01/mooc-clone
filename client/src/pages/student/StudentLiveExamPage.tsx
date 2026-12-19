@@ -127,7 +127,6 @@ export default function StudentLiveExamPage() {
       title={room?.name ?? attemptData?.roomName ?? (isPractice ? 'Phòng luyện tập' : 'Bài thi trực tuyến')}
       badgeLabel={isPractice ? `Luyện tập · ${resolvedCode}` : `Phiên trực tuyến · ${resolvedCode}`}
       badgeTone={isPractice ? 'info' : 'accent'}
-      badgeHint={isPractice ? 'Không giới hạn thời gian · Làm vô số lần · Có nút Xem đáp án' : 'Đáp án được tự động đồng bộ về máy chủ'}
       loadingMessage="Đang đồng bộ đề thi từ máy chủ…"
       errorMessage="Không thể tải đề thi từ máy chủ"
       backTo={`/student/rooms/${roomId}/waiting`}
@@ -142,7 +141,6 @@ export default function StudentLiveExamPage() {
       forceEnded={isRoomEnded}
       unlimitedTime={isPractice}
       allowRevealAnswer={isPractice}
-      trackConfirmed
       onAnswerError={(msg) => toast.error(msg)}
       hydratedRef={hydratedRef}
       autoSubmittedRef={autoSubmittedRef}

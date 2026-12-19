@@ -365,6 +365,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    int has_answer = (selected_opt_id > 0 || ans_text_buf[0] != '\0');
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
     sqlite3_stmt *upd = db_prepare(
@@ -372,7 +373,8 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
         "WHERE attempt_id = ? AND question_id = ?;");
     db_set_int_or_null(upd, 1, selected_opt_id);
     db_set_text(upd, 2, ans_text_buf);
-    db_set_text(upd, 3, now_iso);
+    if (has_answer) db_set_text(upd, 3, now_iso);
+    else if (upd) sqlite3_bind_null(upd, 3);
     db_set_int(upd, 4, attempt_id);
     db_set_int(upd, 5, question_id);
     int changed = db_run_and_close(upd);
@@ -389,7 +391,8 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
         db_set_int(ins, 3, next_pos);
         db_set_int_or_null(ins, 4, selected_opt_id);
         db_set_text(ins, 5, ans_text_buf);
-        db_set_text(ins, 6, now_iso);
+        if (has_answer) db_set_text(ins, 6, now_iso);
+        else if (ins) sqlite3_bind_null(ins, 6);
         db_run_and_close(ins);
     }
 
@@ -434,6 +437,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
 
     *out = json_object();
     jset_bool(*out, "saved", 1);
+    jset_str(*out, "answeredAt", has_answer ? now_iso : NULL);
     return *out != NULL;
 }
 
