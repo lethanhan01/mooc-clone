@@ -194,6 +194,66 @@ void now_iso_utc(char *buf, int sz) {
     format_iso_utc(time(NULL), buf, sz);
 }
 
+/* Đổi ngày dương lịch (UTC) sang số ngày kể từ 1970-01-01 không phụ thuộc TZ */
+static long long days_from_civil(int y, int m, int d) {
+    y -= (m <= 2) ? 1 : 0;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned int yoe = (unsigned int)(y - era * 400);
+    unsigned int doy = (153U * (unsigned int)(m + (m > 2 ? -3 : 9)) + 2U) / 5U + (unsigned int)d - 1U;
+    unsigned int doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    return (long long)era * 146097LL + (long long)doe - 719468LL;
+}
+
+/* Phân tích chuỗi ISO-8601 UTC ("YYYY-MM-DDTHH:MM:SS[.sss]Z") sang epoch giây; trả 1 nếu hợp lệ */
+int parse_iso_utc(const char *iso, time_t *out_epoch) {
+    if (iso == NULL || out_epoch == NULL) {
+        return 0;
+    }
+    int y = 0;
+    int mo = 0;
+    int d = 0;
+    int h = 0;
+    int mi = 0;
+    int s = 0;
+    int consumed = 0;
+    if (sscanf(iso, "%4d-%2d-%2dT%2d:%2d:%2d%n", &y, &mo, &d, &h, &mi, &s, &consumed) != 6) {
+        return 0;
+    }
+    if (consumed != 19 || y < 1970 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > 31 ||
+        h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59) {
+        return 0;
+    }
+    const char *tail = iso + consumed;
+    if (*tail == '.') {
+        tail++;
+        int frac_digits = 0;
+        while (*tail >= '0' && *tail <= '9') {
+            tail++;
+            frac_digits++;
+        }
+        if (frac_digits == 0) {
+            return 0;
+        }
+    }
+    if (*tail != 'Z' || tail[1] != '\0') {
+        return 0;
+    }
+
+    long long days = days_from_civil(y, mo, d);
+    long long epoch = days * 86400LL + (long long)h * 3600LL + (long long)mi * 60LL + (long long)s;
+    time_t t = (time_t)epoch;
+    struct tm chk;
+    if (gmtime_r(&t, &chk) == NULL) {
+        return 0;
+    }
+    if (chk.tm_year + 1900 != y || chk.tm_mon + 1 != mo || chk.tm_mday != d ||
+        chk.tm_hour != h || chk.tm_min != mi || chk.tm_sec != s) {
+        return 0;
+    }
+    *out_epoch = t;
+    return 1;
+}
+
 /* Làm tròn 2 chữ số thập phân (ví dụ 8.666 -> 8.67) */
 double round2(double val) {
     if (val < 0) return -round2(-val);

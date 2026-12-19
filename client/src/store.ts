@@ -69,7 +69,7 @@ export function computeRemainingSecondsFromClockOffset(endsAtMs: number, clockOf
 
 export interface ExamSessionState {
   activeAttemptId: number | null
-  activeRoomCode: string | null
+  activeRoomId: number | null
   currentIndex: number
   answers: Record<number, number>
   multiAnswers: Record<number, number[]>
@@ -82,7 +82,7 @@ export interface ExamSessionState {
   pendingSyncFlags: Record<number, boolean>
   pendingSubmitAttemptId: number | null
   startSession: (params: {
-    attemptId: number; roomCode?: string | null; durationSeconds: number; remainingSeconds?: number
+    attemptId: number; roomId?: number | null; durationSeconds: number; remainingSeconds?: number
     endsAt?: string | null; serverNow?: string | null; cachedAttempt?: AttemptResultResponse | null
     initialAnswers?: Record<number, number>; initialMultiAnswers?: Record<number, number[]>
     initialFlags?: Record<number, boolean>
@@ -135,13 +135,13 @@ const examDiskStorage = {
 export const useExamStore = create<ExamSessionState>()(
   persist(
     (set) => ({
-      activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
+      activeAttemptId: null, activeRoomId: null, currentIndex: 0,
       answers: {}, multiAnswers: {}, flaggedQuestionIds: [],
       remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
       cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
 
       startSession: ({
-        attemptId, roomCode = null, durationSeconds, remainingSeconds: serverRemaining,
+        attemptId, roomId = null, durationSeconds, remainingSeconds: serverRemaining,
         endsAt = null, serverNow = null, cachedAttempt = undefined,
         initialAnswers = {}, initialMultiAnswers = {},
         initialFlags = {},
@@ -172,7 +172,7 @@ export const useExamStore = create<ExamSessionState>()(
 
         return {
           activeAttemptId: attemptId,
-          activeRoomCode: roomCode,
+          activeRoomId: roomId,
           currentIndex: sameAttempt ? state.currentIndex : 0,
           answers: mergedAnswers,
           multiAnswers: mergedMulti,
@@ -237,7 +237,7 @@ export const useExamStore = create<ExamSessionState>()(
       clearSession: () => {
         try { examDiskStorage.removeItem('mooc_exam_active_session') } catch { /* ignore */ }
         set({
-          activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
+          activeAttemptId: null, activeRoomId: null, currentIndex: 0,
           answers: {}, multiAnswers: {}, flaggedQuestionIds: [],
           remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
           cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,

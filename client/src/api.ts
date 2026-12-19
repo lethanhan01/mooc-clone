@@ -6,7 +6,6 @@ import type {
   AttemptResultResponse,
   AuditLogResponse,
   AuthResponse,
-  BatchCreateRoomsResponse,
   ChangePasswordRequest,
   CreateBankRequest,
   CreateQuestionRequest,
@@ -98,9 +97,9 @@ export const queryKeys = {
   rooms: {
     all: ['rooms'] as const,
     list: () => ['rooms', 'list'] as const,
-    detail: (id: string) => ['rooms', 'detail', id] as const,
-    results: (roomCode: string) => ['rooms', 'results', roomCode] as const,
-    logs: (roomCode: string) => ['rooms', 'logs', roomCode] as const,
+    detail: (id: number | string) => ['rooms', 'detail', String(id)] as const,
+    results: (roomId: number | string) => ['rooms', 'results', String(roomId)] as const,
+    logs: (roomId: number | string) => ['rooms', 'logs', String(roomId)] as const,
   },
   academic: { all: ['academic'] as const, catalog: () => ['academic', 'catalog'] as const },
   banks: {
@@ -154,20 +153,19 @@ export const authService = {
 
 export const roomService = {
   getRooms: () => gatewayClient.request<RoomSummaryDto[]>(GATEWAY_OPCODES.ROOM_LIST_REQ),
-  getRoomDetail: (roomCode: string) => gatewayClient.request<RoomDetailResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { roomCode, detail: true }),
-  createRoom: (p: CreateRoomRequest) => gatewayClient.request<RoomSummaryDto | BatchCreateRoomsResponse>(GATEWAY_OPCODES.ROOM_CREATE_REQ, p),
+  getRoomDetail: (roomId: number | string) => gatewayClient.request<RoomDetailResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { roomId: Number(roomId), detail: true }),
+  createRoom: (p: CreateRoomRequest) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, p),
   updateRoom: (id: number, p: UpdateRoomRequest) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, ...p }),
   deleteRoom: (id: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, action: 'delete' }),
-  joinRoom: (roomCode: string) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomCode }),
-  leaveRoom: (roomCode: string) => gatewayClient.request(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomCode, action: 'leave' }),
-  startRoom: (roomCode: string) => gatewayClient.request(GATEWAY_OPCODES.EXAM_START_REQ, { roomCode }),
-  finishRoom: (roomCode: string) => gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomCode }),
-  getRoomResults: (roomCode: string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomCode }),
-  getRoomLogs: (roomCode: string) => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'logs', roomCode }),
-  assignStudentsToRoom: (roomCode: string, studentIds: number[]) =>
-    gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomCode, studentIds }),
-  importAssignStudentsToRoom: (roomCode: string, students: StudentExcelRow[]) =>
-    gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'import-assign', roomCode, students }),
+  joinRoom: (roomId: number) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId }),
+  leaveRoom: (roomId: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId, action: 'leave' }),
+  finishRoom: (roomId: number) => gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId }),
+  getRoomResults: (roomId: number | string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomId: Number(roomId) }),
+  getRoomLogs: (roomId: number | string) => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'logs', roomId: Number(roomId) }),
+  assignStudentsToRoom: (roomId: number, studentIds: number[]) =>
+    gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomId, studentIds }),
+  importAssignStudentsToRoom: (roomId: number, students: StudentExcelRow[]) =>
+    gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'import-assign', roomId, students }),
 }
 
 export const attemptService = {
@@ -230,28 +228,33 @@ export function computeAdaptiveRoomPollingInterval(status?: RoomStatus | string 
 }
 
 export const useRoomsListQuery = () => useQuery({ queryKey: queryKeys.rooms.list(), queryFn: roomService.getRooms })
-export const useRoomDetailQuery = (roomCode: string, options?: { polling?: boolean }) =>
-  useQuery({
-    queryKey: queryKeys.rooms.detail(roomCode),
-    queryFn: () => roomService.getRoomDetail(roomCode),
-    enabled: Boolean(roomCode),
+export const useRoomDetailQuery = (roomId: number | string, options?: { polling?: boolean }) => {
+  const numId = Number(roomId)
+  return useQuery({
+    queryKey: queryKeys.rooms.detail(roomId),
+    queryFn: () => roomService.getRoomDetail(numId),
+    enabled: Number.isInteger(numId) && numId > 0,
     refetchInterval: (options?.polling ?? true) ? (q) => computeAdaptiveRoomPollingInterval(q.state.data?.status) : false,
     refetchIntervalInBackground: false,
   })
-export const useRoomResultsQuery = (roomCode: string) =>
-  useQuery({ queryKey: queryKeys.rooms.results(roomCode), queryFn: () => roomService.getRoomResults(roomCode), enabled: Boolean(roomCode) })
-export const useRoomLogsQuery = (roomCode: string, options?: { polling?: boolean }) =>
-  useQuery({ queryKey: queryKeys.rooms.logs(roomCode), queryFn: () => roomService.getRoomLogs(roomCode), enabled: Boolean(roomCode), refetchInterval: options?.polling ? 3000 : false, refetchIntervalInBackground: false })
+}
+export const useRoomResultsQuery = (roomId: number | string) => {
+  const numId = Number(roomId)
+  return useQuery({ queryKey: queryKeys.rooms.results(roomId), queryFn: () => roomService.getRoomResults(numId), enabled: Number.isInteger(numId) && numId > 0 })
+}
+export const useRoomLogsQuery = (roomId: number | string, options?: { polling?: boolean }) => {
+  const numId = Number(roomId)
+  return useQuery({ queryKey: queryKeys.rooms.logs(roomId), queryFn: () => roomService.getRoomLogs(numId), enabled: Number.isInteger(numId) && numId > 0, refetchInterval: options?.polling ? 3000 : false, refetchIntervalInBackground: false })
+}
 
 export const useCreateRoomMutation = () => useMut(roomService.createRoom, [queryKeys.rooms.all])
 export const useUpdateRoomMutation = () => useMut(({ id, payload }: { id: number; payload: UpdateRoomRequest }) => roomService.updateRoom(id, payload), [queryKeys.rooms.all])
 export const useDeleteRoomMutation = () => useMut(roomService.deleteRoom, [queryKeys.rooms.all])
 export const useJoinRoomMutation = () => useMut(roomService.joinRoom, [queryKeys.rooms.all])
 export const useLeaveRoomMutation = () => useMut(roomService.leaveRoom, [queryKeys.rooms.all])
-export const useStartRoomMutation = () => useMut(roomService.startRoom, [queryKeys.rooms.all])
 export const useFinishRoomMutation = () => useMut(roomService.finishRoom, [queryKeys.rooms.all])
-export const useAssignRoomStudentsMutation = () => useMut(({ roomCode, studentIds }: { roomCode: string; studentIds: number[] }) => roomService.assignStudentsToRoom(roomCode, studentIds), [queryKeys.rooms.all])
-export const useImportAssignRoomMutation = () => useMut(({ roomCode, students }: { roomCode: string; students: StudentExcelRow[] }) => roomService.importAssignStudentsToRoom(roomCode, students), [queryKeys.rooms.all, queryKeys.students.all])
+export const useAssignRoomStudentsMutation = () => useMut(({ roomId, studentIds }: { roomId: number; studentIds: number[] }) => roomService.assignStudentsToRoom(roomId, studentIds), [queryKeys.rooms.all])
+export const useImportAssignRoomMutation = () => useMut(({ roomId, students }: { roomId: number; students: StudentExcelRow[] }) => roomService.importAssignStudentsToRoom(roomId, students), [queryKeys.rooms.all, queryKeys.students.all])
 
 export const useAcademicCatalogQuery = () => useQuery({ queryKey: queryKeys.academic.catalog(), queryFn: academicService.getCatalog })
 export const useBanksListQuery = (filter?: { subjectId?: number; semesterId?: number }) =>

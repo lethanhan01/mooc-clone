@@ -68,8 +68,8 @@ static void shuffle_qids(int *qids, int n) {
 /* Bắt đầu lượt làm bài (hoặc tiếp tục lượt đang làm dở nếu sinh viên bấm F5) */
 int handle_attempt_start(ClientSession *cli, const json_t *req,
                          json_t **out, char *err, int err_sz) {
-    const char *room_code = jstr(req, "roomCode", "");
-    if (!room_code[0]) {
+    int room_id = jint(req, "roomId", 0);
+    if (room_id <= 0) {
         snprintf(err, err_sz, "Vui lòng vào phòng do giáo viên tạo để làm bài hoặc luyện tập");
         return 0;
     }
@@ -79,29 +79,37 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    int room_id = 0;
+    sync_room_schedule_by_id(room_id);
+
     int bank_id = 0;
-    int easy_cnt = 0, med_cnt = 0, hard_cnt = 0, dur_sec = 1800;
-    int has_max = 0, max_part = 0;
+    int easy_cnt = 0;
+    int med_cnt = 0;
+    int hard_cnt = 0;
+    int dur_sec = 1800;
+    int has_max = 0;
+    int max_part = 0;
+    long starts_epoch = 0;
     long ends_epoch = 0;
     long deadline_epoch = 0;
-    long now_t = time(NULL);
+    long now_t = (long)time(NULL);
+    int found = 0;
     char status[32] = {0};
     char visibility[16] = {0};
     char room_mode[16] = "EXAM";
     char room_topic[128] = {0};
 
-    /* Bước 1: Đọc cấu hình phòng thi (trạng thái, chế độ EXAM/PRACTICE, số câu từng mức độ) */
+    /* Bước 1: Đọc cấu hình phòng thi (trạng thái, chế độ EXAM/PRACTICE, lịch mở/đóng) */
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT id, status, visibility, duration_seconds, ends_epoch, "
+        "SELECT status, visibility, duration_seconds, starts_epoch, ends_epoch, "
         "       bank_id, topic, easy_count, medium_count, hard_count, mode, max_participants "
-        "FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-    db_set_text(stmt, 1, room_code);
+        "FROM exam_rooms WHERE id = ? LIMIT 1;");
+    db_set_int(stmt, 1, room_id);
     if (db_next_row(stmt)) {
-        room_id = db_read_int(stmt, 0);
-        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 1));
-        snprintf(visibility, sizeof(visibility), "%s", db_read_text(stmt, 2));
-        dur_sec = db_read_int(stmt, 3);
+        found = 1;
+        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 0));
+        snprintf(visibility, sizeof(visibility), "%s", db_read_text(stmt, 1));
+        dur_sec = db_read_int(stmt, 2);
+        starts_epoch = db_read_int(stmt, 3);
         ends_epoch = db_read_int(stmt, 4);
         bank_id = db_read_int(stmt, 5);
         snprintf(room_topic, sizeof(room_topic), "%s", db_read_text(stmt, 6));
@@ -109,7 +117,9 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         med_cnt = db_read_int(stmt, 8);
         hard_cnt = db_read_int(stmt, 9);
         const char *m = db_read_text(stmt, 10);
-        if (m[0]) snprintf(room_mode, sizeof(room_mode), "%s", m);
+        if (m[0]) {
+            snprintf(room_mode, sizeof(room_mode), "%s", m);
+        }
         if (!db_is_null(stmt, 11)) {
             has_max = 1;
             max_part = db_read_int(stmt, 11);
@@ -117,16 +127,16 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     }
     db_close_stmt(stmt);
 
-    if (room_id <= 0) {
-        snprintf(err, err_sz, "Không tìm thấy phòng: %s", room_code);
+    if (!found) {
+        snprintf(err, err_sz, "Không tìm thấy phòng #%d", room_id);
         return 0;
     }
 
-    /* Bước 2: Chặn nếu phòng đã hết giờ hoặc đã kết thúc */
+    /* Bước 2: Chặn nếu phòng chưa mở (WAITING) hoặc đã kết thúc */
     int is_practice = (strcmp(room_mode, "PRACTICE") == 0);
-    if (!is_practice && strcmp(status, "RUNNING") == 0 && ends_epoch > 0 && now_t >= ends_epoch) {
-        finish_room_by_code(room_code, 1);
-        snprintf(status, sizeof(status), "ENDED");
+    if (strcmp(status, "WAITING") == 0) {
+        snprintf(err, err_sz, "Phòng thi chưa mở, vui lòng chờ đến giờ bắt đầu");
+        return 0;
     }
     if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) {
         snprintf(err, err_sz, "Phòng thi đã kết thúc");
@@ -190,6 +200,13 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         return *out != NULL;
     }
 
+    /* Bước 4.5: Chặn tạo lượt thi EXAM mới nếu vào muộn quá 0,5 lần thời lượng làm bài */
+    if (!is_practice && dur_sec > 0 && starts_epoch > 0 &&
+        2LL * ((long long)now_t - (long long)starts_epoch) > (long long)dur_sec) {
+        snprintf(err, err_sz, "Đã quá thời gian cho phép vào thi (vào muộn quá 50%% thời lượng bài thi)");
+        return 0;
+    }
+
     /* Bước 5: Chưa có bài -> bốc câu hỏi theo 3 mức EASY / MEDIUM / HARD rồi bù nếu còn thiếu */
     int qids[MAX_PICK_QUESTIONS];
     int qcnt = 0;
@@ -199,7 +216,9 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         return 0;
     }
     const char *eff_topic = "";
-    if (bank_id <= 0) eff_topic = room_topic;
+    if (bank_id <= 0) {
+        eff_topic = room_topic;
+    }
     if (bank_id > 0 || eff_topic[0]) {
         pick_questions(bank_id, eff_topic, "EASY", easy_cnt, target, qids, &qcnt);
         pick_questions(bank_id, eff_topic, "MEDIUM", med_cnt, target, qids, &qcnt);
@@ -216,8 +235,8 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     char deadline_iso[32] = "";
     format_iso_utc(now_t, started_iso, sizeof(started_iso));
     if (!is_practice && dur_sec > 0) {
-        if (ends_epoch > 0) deadline_epoch = ends_epoch;
-        else deadline_epoch = now_t + dur_sec;
+        long personal_end = now_t + dur_sec;
+        deadline_epoch = (ends_epoch > 0 && ends_epoch < personal_end) ? ends_epoch : personal_end;
         format_iso_utc(deadline_epoch, deadline_iso, sizeof(deadline_iso));
     }
 
@@ -254,9 +273,11 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     /* Chỉ ghi log bắt đầu thi cho bài thi chính thức (EXAM); luyện tập không lưu log */
     if (!is_practice) {
         char meta[128];
-        snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+        snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
         const char *ip = "127.0.0.1";
-        if (cli) ip = cli->ip_address;
+        if (cli) {
+            ip = cli->ip_address;
+        }
         log_activity(user_id, "START_EXAM", room_id, attempt_id, ip, meta);
     }
     *out = build_attempt_result(attempt_id);
@@ -265,15 +286,16 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
 
 /* Kiểm tra lượt thi có còn hợp lệ để lưu đáp án / cắm cờ / ghi log chuyển tab hay không */
 static int check_active_attempt(ClientSession *cli, const json_t *req, int attempt_id,
-                                int *out_owner_uid, int *out_room_id, char *out_rcode,
-                                int rcode_sz, char *out_mode, int mode_sz,
+                                int *out_owner_uid, int *out_room_id,
+                                char *out_mode, int mode_sz,
                                 char *err, int err_sz) {
     int user_id = 0, owner_uid = 0, room_id = 0;
     long deadline_epoch = 0;
     char status[32] = {0};
     char mode[16] = "EXAM";
-    char room_code[32] = {0};
-    if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) return 0;
+    if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) {
+        return 0;
+    }
 
     sqlite3_stmt *stmt = db_prepare(
         "SELECT ea.user_id, ea.room_id, ea.status, ea.deadline_epoch, r.mode "
@@ -286,7 +308,9 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
         snprintf(status, sizeof(status), "%s", db_read_text(stmt, 2));
         deadline_epoch = db_read_int(stmt, 3);
         const char *m = db_read_text(stmt, 4);
-        if (m[0]) snprintf(mode, sizeof(mode), "%s", m);
+        if (m[0]) {
+            snprintf(mode, sizeof(mode), "%s", m);
+        }
     }
     db_close_stmt(stmt);
     if (owner_uid <= 0) {
@@ -303,20 +327,19 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
     }
 
     /* Kiểm tra phòng thi và hạn nộp bài (có cộng 2 giây bù trễ mạng SUBMIT_GRACE_PERIOD_SEC) */
-    long now_epoch = time(NULL);
+    long now_epoch = (long)time(NULL);
     if (room_id > 0) {
         char rstatus[32] = {0};
         long rends = 0;
-        stmt = db_prepare("SELECT room_code, status, ends_epoch FROM exam_rooms WHERE id = ? LIMIT 1;");
+        stmt = db_prepare("SELECT status, ends_epoch FROM exam_rooms WHERE id = ? LIMIT 1;");
         db_set_int(stmt, 1, room_id);
         if (db_next_row(stmt)) {
-            snprintf(room_code, sizeof(room_code), "%s", db_read_text(stmt, 0));
-            snprintf(rstatus, sizeof(rstatus), "%s", db_read_text(stmt, 1));
-            rends = db_read_int(stmt, 2);
+            snprintf(rstatus, sizeof(rstatus), "%s", db_read_text(stmt, 0));
+            rends = db_read_int(stmt, 1);
         }
         db_close_stmt(stmt);
         if (strcmp(rstatus, "RUNNING") == 0 && rends > 0 && now_epoch > rends + SUBMIT_GRACE_PERIOD_SEC) {
-            finish_room_by_code(room_code, 1);
+            finish_room_by_id(room_id, 1);
             snprintf(err, err_sz, "Phòng thi đã kết thúc, không thể nộp thêm đáp án");
             return 0;
         }
@@ -330,10 +353,15 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
         return 0;
     }
 
-    if (out_owner_uid) *out_owner_uid = owner_uid;
-    if (out_room_id) *out_room_id = room_id;
-    if (out_rcode) snprintf(out_rcode, rcode_sz, "%s", room_code);
-    if (out_mode) snprintf(out_mode, mode_sz, "%s", mode);
+    if (out_owner_uid) {
+        *out_owner_uid = owner_uid;
+    }
+    if (out_room_id) {
+        *out_room_id = room_id;
+    }
+    if (out_mode) {
+        snprintf(out_mode, mode_sz, "%s", mode);
+    }
     return 1;
 }
 
@@ -372,9 +400,8 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
 
     int owner_uid = 0;
     int room_id = 0;
-    char room_code[32] = {0};
     char attempt_mode[16] = "EXAM";
-    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id, room_code, sizeof(room_code),
+    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id,
                               attempt_mode, sizeof(attempt_mode), err, err_sz)) {
         return 0;
     }
@@ -470,8 +497,8 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
             }
 
             char meta[256];
-            snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d questionId=%d answer=%s",
-                     room_code, attempt_id, question_id, ans_detail);
+            snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d questionId=%d answer=%s",
+                     room_id, attempt_id, question_id, ans_detail);
             log_activity(owner_uid, "ANSWER_CHANGE", room_id, attempt_id, ip, meta);
         }
 
@@ -484,15 +511,13 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
         db_set_int(a_st, 1, attempt_id);
         int answered_q = db_get_int_and_close(a_st);
 
-        if (room_code[0]) {
-            json_t *ev = json_object();
-            jset_str(ev, "eventType", "ANSWER_PROGRESS");
-            jset_str(ev, "roomCode", room_code);
-            jset_int(ev, "userId", owner_uid);
-            jset_int(ev, "answeredCount", answered_q);
-            jset_int(ev, "totalQuestions", total_q);
-            session_queue_broadcast(cli, ev);
-        }
+        json_t *ev = json_object();
+        jset_str(ev, "eventType", "ANSWER_PROGRESS");
+        jset_int(ev, "roomId", room_id);
+        jset_int(ev, "userId", owner_uid);
+        jset_int(ev, "answeredCount", answered_q);
+        jset_int(ev, "totalQuestions", total_q);
+        session_queue_broadcast(cli, ev);
     }
 
     *out = json_object();
@@ -510,7 +535,9 @@ int handle_attempt_toggle_flag(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Thiếu attemptId hoặc questionId");
         return 0;
     }
-    if (!check_active_attempt(cli, req, attempt_id, NULL, NULL, NULL, 0, NULL, 0, err, err_sz)) return 0;
+    if (!check_active_attempt(cli, req, attempt_id, NULL, NULL, NULL, 0, err, err_sz)) {
+        return 0;
+    }
 
     sqlite3_stmt *upd = db_prepare("UPDATE attempt_answers SET is_flagged = ? WHERE attempt_id = ? AND question_id = ?;");
     db_set_int(upd, 1, flagged);
@@ -533,31 +560,34 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
 
     int owner_uid = 0;
     int room_id = 0;
-    char room_code[32] = {0};
     char attempt_mode[16] = "EXAM";
     char disp[128] = {0};
-    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id, room_code, sizeof(room_code),
+    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id,
                               attempt_mode, sizeof(attempt_mode), err, err_sz)) {
         return 0;
     }
 
     /* Chỉ ghi log và cảnh báo rời cửa sổ cho bài thi chính thức (EXAM) */
-    if (room_id > 0 && room_code[0] && strcmp(attempt_mode, "EXAM") == 0) {
+    if (room_id > 0 && strcmp(attempt_mode, "EXAM") == 0) {
         sqlite3_stmt *stmt = db_prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1;");
         db_set_int(stmt, 1, owner_uid);
-        if (db_next_row(stmt)) snprintf(disp, sizeof(disp), "%s", db_read_text(stmt, 0));
+        if (db_next_row(stmt)) {
+            snprintf(disp, sizeof(disp), "%s", db_read_text(stmt, 0));
+        }
         db_close_stmt(stmt);
 
         const char *ip = "127.0.0.1";
-        if (cli) ip = cli->ip_address;
+        if (cli) {
+            ip = cli->ip_address;
+        }
         log_student_online_if_needed(owner_uid, ip);
         char meta[128];
-        snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+        snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
         log_activity(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta);
 
         json_t *ev = json_object();
         jset_str(ev, "eventType", "TAB_SWITCH");
-        jset_str(ev, "roomCode", room_code);
+        jset_int(ev, "roomId", room_id);
         jset_int(ev, "userId", owner_uid);
         jset_str(ev, "displayName", disp);
         session_queue_broadcast(cli, ev);

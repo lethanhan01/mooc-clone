@@ -65,7 +65,6 @@ CREATE TABLE IF NOT EXISTS question_options (
 
 CREATE TABLE IF NOT EXISTS exam_rooms (
     id               INTEGER PRIMARY KEY,
-    room_code        TEXT NOT NULL UNIQUE COLLATE NOCASE,
     owner_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     bank_id          INTEGER NOT NULL REFERENCES question_banks(id) ON DELETE RESTRICT,
     mode             TEXT NOT NULL DEFAULT 'EXAM'    CHECK (mode IN ('EXAM', 'PRACTICE')),
@@ -79,11 +78,13 @@ CREATE TABLE IF NOT EXISTS exam_rooms (
     status           TEXT NOT NULL DEFAULT 'WAITING' CHECK (status IN ('WAITING', 'RUNNING', 'ENDED', 'CANCELLED')),
     duration_seconds INTEGER NOT NULL DEFAULT 1800   CHECK (duration_seconds >= 0),
     max_participants INTEGER CHECK (max_participants IS NULL OR max_participants >= 1),
-    started_at       TEXT,
-    ends_at          TEXT,
+    starts_at        TEXT NOT NULL,
+    ends_at          TEXT NOT NULL,
+    starts_epoch     INTEGER NOT NULL,
+    ends_epoch       INTEGER NOT NULL,
     ended_at         TEXT,
-    ends_epoch       INTEGER NOT NULL DEFAULT 0,
-    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    CHECK (ends_epoch > starts_epoch AND 2 * (ends_epoch - starts_epoch) > 3 * duration_seconds)
 );
 
 CREATE TABLE IF NOT EXISTS room_members (
@@ -148,6 +149,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS ix_subjects_semester ON subjects (semester_id);
 CREATE INDEX IF NOT EXISTS ix_questions_bank_status ON questions (bank_id, status);
 CREATE INDEX IF NOT EXISTS ix_exam_rooms_bank ON exam_rooms (bank_id);
+CREATE INDEX IF NOT EXISTS ix_exam_rooms_status_starts ON exam_rooms (status, starts_epoch);
 CREATE INDEX IF NOT EXISTS ix_exam_rooms_status_ends ON exam_rooms (status, ends_epoch);
 CREATE INDEX IF NOT EXISTS ix_room_members_user ON room_members (user_id);
 CREATE INDEX IF NOT EXISTS ix_exam_attempts_room_status ON exam_attempts (room_id, status);
@@ -169,4 +171,4 @@ END;
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

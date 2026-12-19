@@ -12,35 +12,29 @@ static void split_equal_counts(int total, int *easy, int *med, int *hard) {
     *easy = base;
     *med = base;
     *hard = base;
-    if (rem >= 1) (*easy)++;
-    if (rem >= 2) (*med)++;
+    if (rem >= 1) {
+        (*easy)++;
+    }
+    if (rem >= 2) {
+        (*med)++;
+    }
 }
 
 /* Lấy thông tin tóm tắt 1 phòng thi (dùng khi trả danh sách phòng hoặc sau khi tạo/sửa) */
 json_t *build_room_summary_by_id(int room_id) {
-    sqlite3_stmt *st = db_prepare("SELECT room_code, status, ends_epoch FROM exam_rooms WHERE id = ? LIMIT 1;");
-    db_set_int(st, 1, room_id);
-    if (!st) return NULL;
-
-    if (db_next_row(st)) {
-        char code[32], status[32];
-        snprintf(code, sizeof(code), "%s", db_read_text(st, 0));
-        snprintf(status, sizeof(status), "%s", db_read_text(st, 1));
-        long ends_epoch = db_read_int(st, 2);
-        db_close_stmt(st);
-        if (strcmp(status, "RUNNING") == 0 && ends_epoch > 0 && time(NULL) >= ends_epoch) {
-            finish_room_by_code(code, 1);
-        }
-    } else {
-        db_close_stmt(st);
+    if (room_id <= 0) {
         return NULL;
     }
+    sync_room_schedule_by_id(room_id);
 
-    st = db_prepare(
-        "SELECT r.id, r.room_code, r.name, r.status, r.duration_seconds, "
+    char server_now[32];
+    now_iso_utc(server_now, sizeof(server_now));
+
+    sqlite3_stmt *st = db_prepare(
+        "SELECT r.id, r.name, r.status, r.duration_seconds, "
         "       r.easy_count + r.medium_count + r.hard_count, "
         "       r.owner_id, u.display_name, qb.subject_id, r.bank_id, "
-        "       r.mode, r.topic, s.name, r.visibility "
+        "       r.mode, r.topic, s.name, r.visibility, r.starts_at, r.ends_at "
         "FROM exam_rooms r "
         "LEFT JOIN users u ON u.id = r.owner_id "
         "JOIN question_banks qb ON qb.id = r.bank_id "
@@ -50,34 +44,37 @@ json_t *build_room_summary_by_id(int room_id) {
 
     json_t *room = NULL;
     if (db_next_row(st)) {
-        const char *owner = db_read_text(st, 7);
-        const char *mode = db_read_text(st, 10);
-        const char *vis = db_read_text(st, 13);
-
         room = json_object();
         jset_int(room, "id", db_read_int(st, 0));
-        jset_str(room, "roomCode", db_read_text(st, 1));
-        jset_str(room, "roomName", db_read_text(st, 2));
-        jset_str(room, "status", db_read_text(st, 3));
-        jset_int(room, "durationSeconds", db_read_int(st, 4));
-        jset_int(room, "totalQuestions", db_read_int(st, 5));
-        jset_int(room, "ownerId", db_read_int(st, 6));
-        jset_str(room, "ownerDisplayName", owner);
-        int sid = db_read_int(st, 8);
-        int bid = db_read_int(st, 9);
-        if (sid > 0) jset_int(room, "subjectId", sid);
-        else jset_str(room, "subjectId", NULL);
-        if (bid > 0) jset_int(room, "bankId", bid);
-        else jset_str(room, "bankId", NULL);
-        jset_str(room, "mode", mode);
-        jset_str(room, "topic", db_read_text(st, 11));
-        jset_str(room, "subjectName", db_read_text(st, 12));
-        jset_str(room, "visibility", vis);
+        jset_str(room, "roomName", db_read_text(st, 1));
+        jset_str(room, "status", db_read_text(st, 2));
+        jset_int(room, "durationSeconds", db_read_int(st, 3));
+        jset_int(room, "totalQuestions", db_read_int(st, 4));
+        jset_int(room, "ownerId", db_read_int(st, 5));
+        jset_str(room, "ownerDisplayName", db_read_text(st, 6));
+        int sid = db_read_int(st, 7);
+        int bid = db_read_int(st, 8);
+        if (sid > 0) {
+            jset_int(room, "subjectId", sid);
+        } else {
+            jset_str(room, "subjectId", NULL);
+        }
+        if (bid > 0) {
+            jset_int(room, "bankId", bid);
+        } else {
+            jset_str(room, "bankId", NULL);
+        }
+        jset_str(room, "mode", db_read_text(st, 9));
+        jset_str(room, "topic", db_read_text(st, 10));
+        jset_str(room, "subjectName", db_read_text(st, 11));
+        jset_str(room, "visibility", db_read_text(st, 12));
+        jset_str(room, "startsAt", db_read_text(st, 13));
+        jset_str(room, "endsAt", db_read_text(st, 14));
+        jset_str(room, "serverNow", server_now);
     }
     db_close_stmt(st);
 
-    /* Đếm số sinh viên thực sự đã vào phòng chờ (joined_at IS NOT NULL) */
-    if (room) {
+    if (room != NULL) {
         sqlite3_stmt *cnt = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ? AND joined_at IS NOT NULL;");
         db_set_int(cnt, 1, room_id);
         jset_int(room, "participantsCount", db_get_int_and_close(cnt));
@@ -100,7 +97,7 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u) {
     return cnt;
 }
 
-/* Tạo bảng theo dõi tiến độ từng thí sinh trong phòng bằng 1 truy vấn SQL (không N+1, ăn index audit_logs) */
+/* Tạo bảng theo dõi tiến độ từng thí sinh trong phòng bằng 1 truy vấn SQL */
 static json_t *build_monitor_rows(int room_id) {
     json_t *rows = json_array();
     sqlite3_stmt *st = db_prepare(
@@ -150,33 +147,21 @@ static json_t *build_monitor_rows(int room_id) {
     return rows;
 }
 
-/* Lấy chi tiết đầy đủ 1 phòng thi theo mã phòng (gồm danh sách sinh viên và bảng giám sát) */
-static json_t *build_room_detail_by_code(const char *room_code) {
-    char status[32] = {0};
-    int room_id = 0;
-    long ends_epoch = 0;
-
-    sqlite3_stmt *st = db_prepare("SELECT id, status, ends_epoch FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-    db_set_text(st, 1, room_code);
-    if (db_next_row(st)) {
-        room_id = db_read_int(st, 0);
-        snprintf(status, sizeof(status), "%s", db_read_text(st, 1));
-        ends_epoch = db_read_int(st, 2);
+/* Lấy chi tiết đầy đủ 1 phòng thi theo id (gồm danh sách sinh viên và bảng giám sát) */
+static json_t *build_room_detail_by_id(int room_id) {
+    if (room_id <= 0) {
+        return NULL;
     }
-    db_close_stmt(st);
-    if (room_id <= 0) return NULL;
-    if (strcmp(status, "RUNNING") == 0 && ends_epoch > 0 && time(NULL) >= ends_epoch) {
-        finish_room_by_code(room_code, 1);
-    }
+    sync_room_schedule_by_id(room_id);
 
     char server_now[32];
     now_iso_utc(server_now, sizeof(server_now));
 
-    st = db_prepare(
-        "SELECT r.id, r.room_code, r.name, r.description, r.topic, "
+    sqlite3_stmt *st = db_prepare(
+        "SELECT r.id, r.name, r.description, r.topic, "
         "       r.easy_count, r.medium_count, r.hard_count, "
         "       r.visibility, r.status, r.duration_seconds, r.max_participants, "
-        "       r.started_at, r.ends_at, r.owner_id, u.display_name, "
+        "       r.starts_at, r.ends_at, r.owner_id, u.display_name, "
         "       qb.subject_id, r.bank_id, r.mode, s.name, s.code "
         "FROM exam_rooms r "
         "LEFT JOIN users u ON u.id = r.owner_id "
@@ -184,48 +169,54 @@ static json_t *build_room_detail_by_code(const char *room_code) {
         "JOIN subjects s ON s.id = qb.subject_id "
         "WHERE r.id = ? LIMIT 1;");
     db_set_int(st, 1, room_id);
-    if (!st) return NULL;
+    if (st == NULL) {
+        return NULL;
+    }
 
     json_t *detail = NULL;
     if (db_next_row(st)) {
-        const char *owner = db_read_text(st, 15);
-        const char *mode = db_read_text(st, 18);
-
         detail = json_object();
         jset_int(detail, "id", db_read_int(st, 0));
-        jset_str(detail, "roomCode", db_read_text(st, 1));
-        jset_str(detail, "name", db_read_text(st, 2));
-        jset_str(detail, "description", db_read_text(st, 3));
-        jset_str(detail, "topic", db_read_text(st, 4));
-        jset_int(detail, "easyCount", db_read_int(st, 5));
-        jset_int(detail, "mediumCount", db_read_int(st, 6));
-        jset_int(detail, "hardCount", db_read_int(st, 7));
-        jset_str(detail, "visibility", db_read_text(st, 8));
-        jset_str(detail, "status", db_read_text(st, 9));
-        jset_int(detail, "durationSeconds", db_read_int(st, 10));
-        if (db_is_null(st, 11)) jset_str(detail, "maxParticipants", NULL);
-        else jset_int(detail, "maxParticipants", db_read_int(st, 11));
-        if (db_is_null(st, 12)) jset_str(detail, "startedAt", NULL);
-        else jset_str(detail, "startedAt", db_read_text(st, 12));
-        if (db_is_null(st, 13)) jset_str(detail, "endsAt", NULL);
-        else jset_str(detail, "endsAt", db_read_text(st, 13));
+        jset_str(detail, "name", db_read_text(st, 1));
+        jset_str(detail, "description", db_read_text(st, 2));
+        jset_str(detail, "topic", db_read_text(st, 3));
+        jset_int(detail, "easyCount", db_read_int(st, 4));
+        jset_int(detail, "mediumCount", db_read_int(st, 5));
+        jset_int(detail, "hardCount", db_read_int(st, 6));
+        jset_str(detail, "visibility", db_read_text(st, 7));
+        jset_str(detail, "status", db_read_text(st, 8));
+        jset_int(detail, "durationSeconds", db_read_int(st, 9));
+        if (db_is_null(st, 10)) {
+            jset_str(detail, "maxParticipants", NULL);
+        } else {
+            jset_int(detail, "maxParticipants", db_read_int(st, 10));
+        }
+        jset_str(detail, "startsAt", db_read_text(st, 11));
+        jset_str(detail, "endsAt", db_read_text(st, 12));
         jset_str(detail, "serverNow", server_now);
-        jset_int(detail, "ownerId", db_read_int(st, 14));
-        jset_str(detail, "ownerDisplayName", owner);
-        int sid = db_read_int(st, 16);
-        int bid = db_read_int(st, 17);
-        if (sid > 0) jset_int(detail, "subjectId", sid);
-        else jset_str(detail, "subjectId", NULL);
-        if (bid > 0) jset_int(detail, "bankId", bid);
-        else jset_str(detail, "bankId", NULL);
-        jset_str(detail, "mode", mode);
-        jset_str(detail, "subjectName", db_read_text(st, 19));
-        jset_str(detail, "subjectCode", db_read_text(st, 20));
+        jset_int(detail, "ownerId", db_read_int(st, 13));
+        jset_str(detail, "ownerDisplayName", db_read_text(st, 14));
+        int sid = db_read_int(st, 15);
+        int bid = db_read_int(st, 16);
+        if (sid > 0) {
+            jset_int(detail, "subjectId", sid);
+        } else {
+            jset_str(detail, "subjectId", NULL);
+        }
+        if (bid > 0) {
+            jset_int(detail, "bankId", bid);
+        } else {
+            jset_str(detail, "bankId", NULL);
+        }
+        jset_str(detail, "mode", db_read_text(st, 17));
+        jset_str(detail, "subjectName", db_read_text(st, 18));
+        jset_str(detail, "subjectCode", db_read_text(st, 19));
     }
     db_close_stmt(st);
-    if (!detail) return NULL;
+    if (detail == NULL) {
+        return NULL;
+    }
 
-    /* Tách rạch ròi: danh sách SV đang ở phòng chờ (joined_at IS NOT NULL) vs danh sách SV được phân công (is_assigned = 1) */
     json_t *p_unames = json_array();
     sqlite3_stmt *p_st = db_prepare(
         "SELECT u.username "
@@ -267,14 +258,22 @@ static json_t *build_room_detail_by_code(const char *room_code) {
 
 /* Kiểm tra quyền xem phòng PRIVATE của sinh viên */
 static int student_can_access_room(int room_id, int user_id, const char *role) {
-    if (strcmp(role, "TEACHER") == 0) return 1;
+    if (strcmp(role, "TEACHER") == 0) {
+        return 1;
+    }
     sqlite3_stmt *st = db_prepare("SELECT visibility FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(st, 1, room_id);
     char vis[16] = {0};
-    if (db_next_row(st)) snprintf(vis, sizeof(vis), "%s", db_read_text(st, 0));
+    if (db_next_row(st)) {
+        snprintf(vis, sizeof(vis), "%s", db_read_text(st, 0));
+    }
     db_close_stmt(st);
-    if (strcmp(vis, "PRIVATE") != 0) return 1;
-    if (user_id <= 0) return 0;
+    if (strcmp(vis, "PRIVATE") != 0) {
+        return 1;
+    }
+    if (user_id <= 0) {
+        return 0;
+    }
     sqlite3_stmt *chk = db_prepare(
         "SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ? AND is_assigned = 1 LIMIT 1;");
     db_set_int(chk, 1, room_id);
@@ -282,57 +281,55 @@ static int student_can_access_room(int room_id, int user_id, const char *role) {
     return db_get_int_and_close(chk) > 0;
 }
 
-/* Xử lý OP_ROOM_LIST_REQ: trả chi tiết theo id / roomCode, hoặc trả danh sách phòng phù hợp với vai trò */
+/* Xử lý OP_ROOM_LIST_REQ: trả chi tiết theo roomId, tóm tắt theo id, hoặc danh sách phòng */
 int handle_room_list(ClientSession *cli, const json_t *req,
                      json_t **out, char *err, int err_sz) {
+    int req_room_id = jint(req, "roomId", 0);
     int req_id = jint(req, "id", 0);
-    const char *req_code = jstr(req, "roomCode", "");
+    int want_detail = jint(req, "detail", 0) != 0;
 
     int user_id = 0;
     char role[16] = {0};
     resolve_actor_user(cli, req, &user_id, role, sizeof(role), NULL, 0);
 
-    /* Nếu có truyền id -> trả tóm tắt của 1 phòng */
+    if (jhas(req, "roomId") || (jhas(req, "id") && want_detail)) {
+        int target_id = req_room_id > 0 ? req_room_id : req_id;
+        if (target_id <= 0) {
+            snprintf(err, err_sz, "Mã phòng thi không hợp lệ");
+            return 0;
+        }
+        sqlite3_stmt *chk = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE id = ?;");
+        db_set_int(chk, 1, target_id);
+        if (db_get_int_and_close(chk) == 0) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", target_id);
+            return 0;
+        }
+        if (!student_can_access_room(target_id, user_id, role)) {
+            snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
+            return 0;
+        }
+        *out = build_room_detail_by_id(target_id);
+        if (*out == NULL) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", target_id);
+            return 0;
+        }
+        return 1;
+    }
+
     if (jhas(req, "id") && req_id > 0) {
         if (!student_can_access_room(req_id, user_id, role)) {
             snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
             return 0;
         }
         *out = build_room_summary_by_id(req_id);
-        if (!*out) {
+        if (*out == NULL) {
             snprintf(err, err_sz, "Không tìm thấy phòng thi với ID: %d", req_id);
             return 0;
         }
         return 1;
     }
-    /* Nếu có truyền roomCode -> trả chi tiết đầy đủ của 1 phòng */
-    if (req_code[0]) {
-        if (strlen(req_code) > 12) {
-            snprintf(err, err_sz, "Mã phòng tối đa 12 ký tự");
-            return 0;
-        }
-        sqlite3_stmt *rid_st = db_prepare("SELECT id FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-        db_set_text(rid_st, 1, req_code);
-        int found_rid = db_get_int_and_close(rid_st);
-        if (found_rid <= 0) {
-            snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", req_code);
-            return 0;
-        }
-        if (!student_can_access_room(found_rid, user_id, role)) {
-            snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
-            return 0;
-        }
-        *out = build_room_detail_by_code(req_code);
-        if (!*out) {
-            snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", req_code);
-            return 0;
-        }
-        return 1;
-    }
 
-    /* Sinh viên chỉ nhìn thấy phòng PUBLIC hoặc phòng PRIVATE mà mình đã được phân công */
     int only_visible = (strcmp(role, "STUDENT") == 0 && user_id > 0);
-
     sqlite3_stmt *stmt = db_prepare("SELECT id, visibility FROM exam_rooms ORDER BY id DESC LIMIT 256;");
     int ids[256];
     int count = 0;
@@ -347,20 +344,234 @@ int handle_room_list(ClientSession *cli, const json_t *req,
             db_set_int(chk, 2, user_id);
             is_member = db_get_int_and_close(chk) > 0;
         }
-        if (is_member) ids[count++] = rid;
+        if (is_member) {
+            ids[count++] = rid;
+        }
     }
     db_close_stmt(stmt);
 
     json_t *arr = json_array();
     for (int i = 0; i < count; i++) {
         json_t *room = build_room_summary_by_id(ids[i]);
-        if (room) json_array_append_new(arr, room);
+        if (room != NULL) {
+            json_array_append_new(arr, room);
+        }
     }
     *out = arr;
     return *out != NULL;
 }
 
-/* Tạo mới, cập nhật hoặc xóa phòng thi (hỗ trợ tạo hàng loạt nhiều phòng bằng roomCount) */
+/* Kiểm tra ràng buộc khoảng mở phòng > 1,5 lần thời lượng làm bài bằng phép nhân số nguyên */
+static int validate_room_window(long long starts_epoch, long long ends_epoch,
+                                int duration_sec, const char *mode,
+                                char *err, int err_sz) {
+    if (ends_epoch <= starts_epoch) {
+        snprintf(err, err_sz, "Thời gian kết thúc phải sau thời gian bắt đầu");
+        return 0;
+    }
+    if (2LL * (ends_epoch - starts_epoch) <= 3LL * (long long)duration_sec) {
+        if (strcmp(mode, "EXAM") == 0) {
+            snprintf(err, err_sz, "Khoảng thời gian mở phòng phải lớn hơn 1,5 lần thời lượng làm bài");
+        } else {
+            snprintf(err, err_sz, "Thời gian kết thúc phải sau thời gian bắt đầu");
+        }
+        return 0;
+    }
+    return 1;
+}
+
+/* Cập nhật cấu hình phòng thi trong 1 câu UPDATE nguyên tử để không vi phạm CHECK trung gian */
+static int handle_room_update(int req_id, const json_t *req, json_t **out, char *err, int err_sz) {
+    sync_room_schedule_by_id(req_id);
+
+    char cur_name[256] = {0};
+    char cur_desc[512] = {0};
+    char cur_topic[128] = {0};
+    char cur_vis[16] = {0};
+    char cur_status[32] = {0};
+    char cur_mode[16] = {0};
+    char cur_starts_at[32] = {0};
+    char cur_ends_at[32] = {0};
+    int cur_bank_id = 0;
+    int cur_easy = 0;
+    int cur_med = 0;
+    int cur_hard = 0;
+    int cur_dur = 0;
+    int cur_max_part = 0;
+    long cur_starts_epoch = 0;
+    long cur_ends_epoch = 0;
+
+    sqlite3_stmt *cur = db_prepare(
+        "SELECT name, description, topic, visibility, status, mode, bank_id, "
+        "       easy_count, medium_count, hard_count, duration_seconds, max_participants, "
+        "       starts_at, ends_at, starts_epoch, ends_epoch "
+        "FROM exam_rooms WHERE id = ? LIMIT 1;");
+    db_set_int(cur, 1, req_id);
+    int found = 0;
+    if (db_next_row(cur)) {
+        found = 1;
+        snprintf(cur_name, sizeof(cur_name), "%s", db_read_text(cur, 0));
+        snprintf(cur_desc, sizeof(cur_desc), "%s", db_read_text(cur, 1));
+        snprintf(cur_topic, sizeof(cur_topic), "%s", db_read_text(cur, 2));
+        snprintf(cur_vis, sizeof(cur_vis), "%s", db_read_text(cur, 3));
+        snprintf(cur_status, sizeof(cur_status), "%s", db_read_text(cur, 4));
+        snprintf(cur_mode, sizeof(cur_mode), "%s", db_read_text(cur, 5));
+        cur_bank_id = db_read_int(cur, 6);
+        cur_easy = db_read_int(cur, 7);
+        cur_med = db_read_int(cur, 8);
+        cur_hard = db_read_int(cur, 9);
+        cur_dur = db_read_int(cur, 10);
+        if (!db_is_null(cur, 11)) {
+            cur_max_part = db_read_int(cur, 11);
+        }
+        snprintf(cur_starts_at, sizeof(cur_starts_at), "%s", db_read_text(cur, 12));
+        snprintf(cur_ends_at, sizeof(cur_ends_at), "%s", db_read_text(cur, 13));
+        cur_starts_epoch = db_read_int(cur, 14);
+        cur_ends_epoch = db_read_int(cur, 15);
+    }
+    db_close_stmt(cur);
+    if (!found) {
+        snprintf(err, err_sz, "Không tìm thấy phòng thi ID: %d", req_id);
+        return 0;
+    }
+
+    const char *eff_name = jstr(req, "name", cur_name);
+    const char *eff_desc = jstr(req, "description", cur_desc);
+    const char *eff_topic = jstr(req, "topic", cur_topic);
+    const char *eff_vis = jstr(req, "visibility", cur_vis);
+    const char *eff_status = jstr(req, "status", cur_status);
+    const char *eff_mode = jstr(req, "mode", cur_mode);
+    int eff_bank_id = jhas(req, "bankId") ? jint(req, "bankId", 0) : cur_bank_id;
+    int eff_max_part = jhas(req, "maxParticipants") ? jint(req, "maxParticipants", 0) : cur_max_part;
+    int eff_dur = jhas(req, "durationSeconds") ? jint(req, "durationSeconds", 0) : cur_dur;
+
+    if (!eff_name[0]) {
+        snprintf(err, err_sz, "Tên phòng thi không được để trống");
+        return 0;
+    }
+    if (strcmp(eff_vis, "PUBLIC") != 0 && strcmp(eff_vis, "PRIVATE") != 0) {
+        snprintf(err, err_sz, "Quyền truy cập phòng phải là PUBLIC hoặc PRIVATE");
+        return 0;
+    }
+    if (strcmp(eff_mode, "EXAM") != 0 && strcmp(eff_mode, "PRACTICE") != 0) {
+        snprintf(err, err_sz, "Chế độ phòng phải là EXAM hoặc PRACTICE");
+        return 0;
+    }
+    if (jhas(req, "bankId")) {
+        sqlite3_stmt *bchk = db_prepare("SELECT COUNT(*) FROM question_banks WHERE id = ?;");
+        db_set_int(bchk, 1, eff_bank_id);
+        if (eff_bank_id <= 0 || db_get_int_and_close(bchk) == 0) {
+            snprintf(err, err_sz, "Bộ đề không tồn tại hoặc không hợp lệ");
+            return 0;
+        }
+    }
+
+    if (strcmp(eff_mode, "PRACTICE") == 0) {
+        eff_dur = 0;
+    } else if (eff_dur < 60 || eff_dur > 7200) {
+        snprintf(err, err_sz, "Thời gian làm bài từ 60 đến 7200 giây");
+        return 0;
+    }
+
+    int eff_easy = cur_easy;
+    int eff_med = cur_med;
+    int eff_hard = cur_hard;
+    if (jhas(req, "totalQuestions")) {
+        int upd_tot = jint(req, "totalQuestions", 0);
+        if (upd_tot <= 0 || upd_tot > 64) {
+            snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
+            return 0;
+        }
+        split_equal_counts(upd_tot, &eff_easy, &eff_med, &eff_hard);
+    } else if (jhas(req, "easyCount") || jhas(req, "mediumCount") || jhas(req, "hardCount")) {
+        eff_easy = jint(req, "easyCount", 0);
+        eff_med = jint(req, "mediumCount", 0);
+        eff_hard = jint(req, "hardCount", 0);
+        if (eff_easy < 0 || eff_med < 0 || eff_hard < 0 ||
+            (eff_easy + eff_med + eff_hard) <= 0 || (eff_easy + eff_med + eff_hard) > 64) {
+            snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
+            return 0;
+        }
+    }
+
+    long now_t = (long)time(NULL);
+    long eff_starts_epoch = cur_starts_epoch;
+    long eff_ends_epoch = cur_ends_epoch;
+    char eff_starts_at[32];
+    char eff_ends_at[32];
+    snprintf(eff_starts_at, sizeof(eff_starts_at), "%s", cur_starts_at);
+    snprintf(eff_ends_at, sizeof(eff_ends_at), "%s", cur_ends_at);
+
+    if (jhas(req, "startsAt")) {
+        time_t parsed_s = 0;
+        if (!parse_iso_utc(jstr(req, "startsAt", ""), &parsed_s)) {
+            snprintf(err, err_sz, "Thời gian bắt đầu không hợp lệ");
+            return 0;
+        }
+        eff_starts_epoch = (long)parsed_s;
+        format_iso_utc(parsed_s, eff_starts_at, sizeof(eff_starts_at));
+        if (strcmp(cur_status, "WAITING") == 0 && eff_starts_epoch != cur_starts_epoch &&
+            eff_starts_epoch <= now_t) {
+            snprintf(err, err_sz, "Thời gian bắt đầu phải lớn hơn thời điểm hiện tại");
+            return 0;
+        }
+    }
+    if (jhas(req, "endsAt")) {
+        time_t parsed_e = 0;
+        if (!parse_iso_utc(jstr(req, "endsAt", ""), &parsed_e)) {
+            snprintf(err, err_sz, "Thời gian kết thúc không hợp lệ");
+            return 0;
+        }
+        eff_ends_epoch = (long)parsed_e;
+        format_iso_utc(parsed_e, eff_ends_at, sizeof(eff_ends_at));
+        if (strcmp(cur_status, "RUNNING") == 0 && eff_ends_epoch != cur_ends_epoch &&
+            eff_ends_epoch <= now_t) {
+            snprintf(err, err_sz, "Thời gian kết thúc phải lớn hơn thời điểm hiện tại");
+            return 0;
+        }
+    }
+    if (!validate_room_window(eff_starts_epoch, eff_ends_epoch, eff_dur, eff_mode, err, err_sz)) {
+        return 0;
+    }
+
+    sqlite3_stmt *upd = db_prepare(
+        "UPDATE exam_rooms "
+        "SET name = ?, description = ?, topic = ?, visibility = ?, status = ?, mode = ?, "
+        "    bank_id = ?, easy_count = ?, medium_count = ?, hard_count = ?, "
+        "    duration_seconds = ?, max_participants = ?, "
+        "    starts_at = ?, ends_at = ?, starts_epoch = ?, ends_epoch = ? "
+        "WHERE id = ?;");
+    db_set_text(upd, 1, eff_name);
+    db_set_text(upd, 2, eff_desc);
+    db_set_text(upd, 3, eff_topic);
+    db_set_text(upd, 4, eff_vis);
+    db_set_text(upd, 5, eff_status);
+    db_set_text(upd, 6, eff_mode);
+    db_set_int(upd, 7, eff_bank_id);
+    db_set_int(upd, 8, eff_easy);
+    db_set_int(upd, 9, eff_med);
+    db_set_int(upd, 10, eff_hard);
+    db_set_int(upd, 11, eff_dur);
+    db_set_int_or_null(upd, 12, eff_max_part);
+    db_set_text(upd, 13, eff_starts_at);
+    db_set_text(upd, 14, eff_ends_at);
+    db_set_int(upd, 15, eff_starts_epoch);
+    db_set_int(upd, 16, eff_ends_epoch);
+    db_set_int(upd, 17, req_id);
+    if (db_run_and_close(upd) < 0) {
+        snprintf(err, err_sz, "Không thể cập nhật thông tin phòng thi");
+        return 0;
+    }
+
+    *out = build_room_summary_by_id(req_id);
+    if (*out == NULL) {
+        snprintf(err, err_sz, "Không tìm thấy phòng thi ID: %d", req_id);
+        return 0;
+    }
+    return 1;
+}
+
+/* Tạo mới, cập nhật hoặc xóa phòng thi */
 int handle_room_create_or_update(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
     const char *action = jstr(req, "action", "");
@@ -373,7 +584,6 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    /* Nhánh xóa phòng: chặn nếu đã có lượt làm bài */
     if (has_id && strcmp(action, "delete") == 0) {
         sqlite3_stmt *chk_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE room_id = ?;");
         db_set_int(chk_att, 1, req_id);
@@ -392,117 +602,32 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         return *out != NULL;
     }
 
-    /* Cập nhật nhanh 1 cột chữ hoặc số của bảng exam_rooms */
-    #define UPD_TEXT(col, val) do { \
-        if (val) { \
-            sqlite3_stmt *u = db_prepare("UPDATE exam_rooms SET " col " = ? WHERE id = ?;"); \
-            db_set_text(u, 1, val); db_set_int(u, 2, req_id); db_run_and_close(u); \
-        } \
-    } while (0)
-    #define UPD_INT_OPT(key, col, nullable) do { \
-        if (jhas(req, key)) { \
-            sqlite3_stmt *u = db_prepare("UPDATE exam_rooms SET " col " = ? WHERE id = ?;"); \
-            if (nullable) db_set_int_or_null(u, 1, jint(req, key, 0)); \
-            else db_set_int(u, 1, jint(req, key, 1800)); \
-            db_set_int(u, 2, req_id); db_run_and_close(u); \
-        } \
-    } while (0)
-
-    /* Nhánh cập nhật phòng: chỉ sửa những trường mà client gửi lên */
     if (has_id) {
-        const char *vis = jstr(req, "visibility", NULL);
-        if (vis && strcmp(vis, "PUBLIC") != 0 && strcmp(vis, "PRIVATE") != 0) {
-            snprintf(err, err_sz, "Quyền truy cập phòng phải là PUBLIC hoặc PRIVATE");
-            return 0;
-        }
-        const char *upd_mode = jstr(req, "mode", NULL);
-        if (upd_mode && strcmp(upd_mode, "EXAM") != 0 && strcmp(upd_mode, "PRACTICE") != 0) {
-            snprintf(err, err_sz, "Chế độ phòng phải là EXAM hoặc PRACTICE");
-            return 0;
-        }
-        if (jhas(req, "bankId")) {
-            int upd_bid = jint(req, "bankId", 0);
-            sqlite3_stmt *bchk = db_prepare("SELECT COUNT(*) FROM question_banks WHERE id = ?;");
-            db_set_int(bchk, 1, upd_bid);
-            if (upd_bid <= 0 || db_get_int_and_close(bchk) == 0) {
-                snprintf(err, err_sz, "Bộ đề không tồn tại hoặc không hợp lệ");
-                return 0;
-            }
-        }
-        UPD_TEXT("name", jstr(req, "name", NULL));
-        UPD_TEXT("description", jstr(req, "description", NULL));
-        UPD_TEXT("topic", jstr(req, "topic", NULL));
-        UPD_TEXT("visibility", vis);
-        UPD_TEXT("status", jstr(req, "status", NULL));
-        UPD_TEXT("mode", upd_mode);
-        UPD_INT_OPT("durationSeconds", "duration_seconds", 0);
-        UPD_INT_OPT("maxParticipants", "max_participants", 1);
-        if (jhas(req, "bankId")) {
-            sqlite3_stmt *u = db_prepare("UPDATE exam_rooms SET bank_id = ? WHERE id = ?;");
-            db_set_int(u, 1, jint(req, "bankId", 0));
-            db_set_int(u, 2, req_id);
-            db_run_and_close(u);
-        }
-        if (upd_mode && strcmp(upd_mode, "PRACTICE") == 0) {
-            sqlite3_stmt *st = db_prepare("UPDATE exam_rooms SET duration_seconds = 0, ends_at = NULL, ends_epoch = 0 WHERE id = ?;");
-            db_set_int(st, 1, req_id);
-            db_run_and_close(st);
-        }
-        if (jhas(req, "totalQuestions")) {
-            int upd_tot = jint(req, "totalQuestions", 0);
-            if (upd_tot <= 0 || upd_tot > 64) {
-                snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
-                return 0;
-            }
-            int ue = 0, um = 0, uh = 0;
-            split_equal_counts(upd_tot, &ue, &um, &uh);
-            sqlite3_stmt *st = db_prepare("UPDATE exam_rooms SET easy_count = ?, medium_count = ?, hard_count = ? WHERE id = ?;");
-            db_set_int(st, 1, ue); db_set_int(st, 2, um); db_set_int(st, 3, uh); db_set_int(st, 4, req_id);
-            db_run_and_close(st);
-        } else if (jhas(req, "easyCount") || jhas(req, "mediumCount") || jhas(req, "hardCount")) {
-            sqlite3_stmt *st = db_prepare("UPDATE exam_rooms SET easy_count = ?, medium_count = ?, hard_count = ? WHERE id = ?;");
-            db_set_int(st, 1, jint(req, "easyCount", 0));
-            db_set_int(st, 2, jint(req, "mediumCount", 0));
-            db_set_int(st, 3, jint(req, "hardCount", 0));
-            db_set_int(st, 4, req_id);
-            db_run_and_close(st);
-        }
-        *out = build_room_summary_by_id(req_id);
-        if (!*out) {
-            snprintf(err, err_sz, "Không tìm thấy phòng thi ID: %d", req_id);
-            return 0;
-        }
-        return 1;
+        return handle_room_update(req_id, req, out, err, err_sz);
     }
-    #undef UPD_TEXT
-    #undef UPD_INT_OPT
 
-    /* Nhánh tạo phòng mới: đọc thông tin và kiểm tra hợp lệ */
-    const char *room_code = jstr(req, "roomCode", "");
+    /* Nhánh tạo phòng mới: đọc thông tin và xác thực đầy đủ */
     const char *name = jstr(req, "name", "");
     const char *desc = jstr(req, "description", "");
     const char *topic = jstr(req, "topic", "");
     const char *vis = jstr(req, "visibility", "PUBLIC");
     const char *mode = jstr(req, "mode", "EXAM");
+    const char *starts_raw = jstr(req, "startsAt", "");
+    const char *ends_raw = jstr(req, "endsAt", "");
     int bank_id = jint(req, "bankId", 0);
     int total_q = jint(req, "totalQuestions", 0);
     int easy_cnt = jint(req, "easyCount", 0);
     int med_cnt = jint(req, "mediumCount", 0);
     int hard_cnt = jint(req, "hardCount", 0);
     int duration_sec = jint(req, "durationSeconds", 0);
-    int room_count = jint(req, "roomCount", 1);
     int max_part = jint(req, "maxParticipants", 0);
 
-    if (!room_code[0] || !name[0]) {
-        snprintf(err, err_sz, "Mã phòng và tên phòng không được để trống");
-        return 0;
-    }
-    if (strlen(room_code) > 12) {
-        snprintf(err, err_sz, "Mã phòng tối đa 12 ký tự");
+    if (!name[0]) {
+        snprintf(err, err_sz, "Tên phòng thi không được để trống");
         return 0;
     }
     if (bank_id <= 0) {
-        snprintf(err, err_sz, "Vui lòng chọn bộ đề cho phòng thi");
+        snprintf(err, err_sz, "Vui lòng chọn ngân hàng câu hỏi cho phòng thi");
         return 0;
     }
     sqlite3_stmt *bchk = db_prepare("SELECT COUNT(*) FROM question_banks WHERE id = ?;");
@@ -519,12 +644,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Chế độ phòng phải là EXAM hoặc PRACTICE");
         return 0;
     }
-    if (room_count < 1 || room_count > 20) {
-        snprintf(err, err_sz, "Số lượng phòng tạo phải từ 1 đến 20");
-        return 0;
-    }
 
-    /* Nếu chỉ nhập tổng số câu hỏi (totalQuestions) thì tự chia đều EASY / MEDIUM / HARD */
     if (total_q > 0 && (easy_cnt + med_cnt + hard_cnt) == 0) {
         split_equal_counts(total_q, &easy_cnt, &med_cnt, &hard_cnt);
     }
@@ -533,7 +653,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
         return 0;
     }
-    /* Nếu chế độ PRACTICE (luyện tập) thì không giới hạn thời gian (duration = 0) */
+
     if (strcmp(mode, "PRACTICE") == 0) {
         duration_sec = 0;
     } else if (duration_sec < 60 || duration_sec > 7200) {
@@ -541,95 +661,93 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    time_t starts_t = 0;
+    time_t ends_t = 0;
+    if (!parse_iso_utc(starts_raw, &starts_t) || !parse_iso_utc(ends_raw, &ends_t)) {
+        snprintf(err, err_sz, "Vui lòng nhập đầy đủ thời gian bắt đầu và kết thúc hợp lệ");
+        return 0;
+    }
+    long now_t = (long)time(NULL);
+    if ((long)starts_t <= now_t) {
+        snprintf(err, err_sz, "Thời gian bắt đầu phải lớn hơn thời điểm hiện tại");
+        return 0;
+    }
+    if (!validate_room_window((long long)starts_t, (long long)ends_t, duration_sec, mode, err, err_sz)) {
+        return 0;
+    }
+
+    char starts_iso[32];
+    char ends_iso[32];
     char created_at[32];
-    now_iso_utc(created_at, sizeof(created_at));
+    format_iso_utc(starts_t, starts_iso, sizeof(starts_iso));
+    format_iso_utc(ends_t, ends_iso, sizeof(ends_iso));
+    format_iso_utc((time_t)now_t, created_at, sizeof(created_at));
+
     json_t *assign_arr = json_object_get(req, "assignedStudentIds");
     if (max_part > 0 && json_is_array(assign_arr) && (int)json_array_size(assign_arr) > max_part) {
         snprintf(err, err_sz, "Số sinh viên phân công vượt quá giới hạn tối đa của phòng (%d)", max_part);
         return 0;
     }
 
-    /* Vòng lặp tạo 1 phòng hoặc nhiều phòng nối tiếp trong 1 transaction (lỗi thì rollback sạch) */
-    int created_ids[20];
-    int total_created = 0;
     db_run_sql("BEGIN IMMEDIATE;");
-    for (int i = 0; i < room_count; i++) {
-        char cur_code[16];
-        char cur_name[256];
-        if (room_count == 1) {
-            snprintf(cur_code, sizeof(cur_code), "%.12s", room_code);
-            snprintf(cur_name, sizeof(cur_name), "%s", name);
-        } else {
-            snprintf(cur_code, sizeof(cur_code), "%.9s-%02d", room_code, i + 1);
-            snprintf(cur_name, sizeof(cur_name), "%s · Phòng %02d", name, i + 1);
-        }
+    sqlite3_stmt *ins = db_prepare(
+        "INSERT INTO exam_rooms (owner_id, bank_id, mode, name, description, topic, "
+        "easy_count, medium_count, hard_count, visibility, status, duration_seconds, "
+        "max_participants, starts_at, ends_at, starts_epoch, ends_epoch, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING', ?, ?, ?, ?, ?, ?, ?);");
+    db_set_int(ins, 1, teacher_id);
+    db_set_int(ins, 2, bank_id);
+    db_set_text(ins, 3, mode);
+    db_set_text(ins, 4, name);
+    db_set_text(ins, 5, desc);
+    db_set_text(ins, 6, topic);
+    db_set_int(ins, 7, easy_cnt);
+    db_set_int(ins, 8, med_cnt);
+    db_set_int(ins, 9, hard_cnt);
+    db_set_text(ins, 10, vis);
+    db_set_int(ins, 11, duration_sec);
+    db_set_int_or_null(ins, 12, max_part);
+    db_set_text(ins, 13, starts_iso);
+    db_set_text(ins, 14, ends_iso);
+    db_set_int(ins, 15, (long long)starts_t);
+    db_set_int(ins, 16, (long long)ends_t);
+    db_set_text(ins, 17, created_at);
+    int new_rid = db_insert_and_close(ins);
+    if (new_rid <= 0) {
+        db_run_sql("ROLLBACK;");
+        snprintf(err, err_sz, "Không thể tạo phòng thi mới");
+        return 0;
+    }
 
-        sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO exam_rooms (room_code, owner_id, bank_id, mode, "
-            "name, description, topic, easy_count, medium_count, hard_count, visibility, "
-            "status, duration_seconds, max_participants, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING', ?, ?, ?);");
-        db_set_text(ins, 1, cur_code);
-        db_set_int(ins, 2, teacher_id);
-        db_set_int(ins, 3, bank_id);
-        db_set_text(ins, 4, mode);
-        db_set_text(ins, 5, cur_name);
-        db_set_text(ins, 6, desc);
-        db_set_text(ins, 7, topic);
-        db_set_int(ins, 8, easy_cnt);
-        db_set_int(ins, 9, med_cnt);
-        db_set_int(ins, 10, hard_cnt);
-        db_set_text(ins, 11, vis);
-        db_set_int(ins, 12, duration_sec);
-        db_set_int_or_null(ins, 13, max_part);
-        db_set_text(ins, 14, created_at);
-        int new_rid = db_insert_and_close(ins);
-        if (new_rid <= 0) {
+    int an = json_array_size(assign_arr);
+    for (int a_i = 0; a_i < an; a_i++) {
+        int aid = json_integer_value(json_array_get(assign_arr, a_i));
+        if (aid <= 0) {
+            continue;
+        }
+        sqlite3_stmt *m_ins = db_prepare(
+            "INSERT INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES (?, ?, 1, NULL) "
+            "ON CONFLICT(room_id, user_id) DO UPDATE SET is_assigned = 1;");
+        db_set_int(m_ins, 1, new_rid);
+        db_set_int(m_ins, 2, aid);
+        if (db_run_and_close(m_ins) < 0) {
             db_run_sql("ROLLBACK;");
-            snprintf(err, err_sz, "Mã phòng đã tồn tại: %s", cur_code);
+            snprintf(err, err_sz, "Không thể phân công sinh viên vào phòng");
             return 0;
         }
-
-        int an = json_array_size(assign_arr);
-        for (int a_i = 0; a_i < an; a_i++) {
-            int aid = json_integer_value(json_array_get(assign_arr, a_i));
-            if (aid <= 0) continue;
-            sqlite3_stmt *m_ins = db_prepare(
-                "INSERT INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES (?, ?, 1, NULL) "
-                "ON CONFLICT(room_id, user_id) DO UPDATE SET is_assigned = 1;");
-            db_set_int(m_ins, 1, new_rid);
-            db_set_int(m_ins, 2, aid);
-            if (db_run_and_close(m_ins) < 0) {
-                db_run_sql("ROLLBACK;");
-                snprintf(err, err_sz, "Không thể phân công sinh viên vào phòng");
-                return 0;
-            }
-        }
-
-        created_ids[total_created++] = new_rid;
     }
     db_run_sql("COMMIT;");
 
-    /* Phát sự kiện ROOM_CREATED cho mọi client đang mở và trả về phòng vừa tạo */
-    json_t *rooms_arr = json_array();
-    json_t *first_room = NULL;
-    for (int i = 0; i < total_created; i++) {
-        json_t *room = build_room_summary_by_id(created_ids[i]);
-        json_t *ev = json_object();
-        jset_str(ev, "eventType", "ROOM_CREATED");
-        json_object_set(ev, "room", room);
-        session_queue_broadcast(cli, ev);
-        if (i == 0) first_room = room;
-        if (room) json_array_append_new(rooms_arr, room);
+    json_t *room = build_room_summary_by_id(new_rid);
+    if (room == NULL) {
+        snprintf(err, err_sz, "Không thể đọc lại phòng thi vừa tạo");
+        return 0;
     }
-    if (room_count == 1 && total_created == 1 && first_room) {
-        json_incref(first_room);
-        json_decref(rooms_arr);
-        *out = first_room;
-    } else {
-        *out = json_object();
-        jset_obj(*out, "rooms", rooms_arr);
-        jset_int(*out, "createdCount", total_created);
-    }
-    return *out != NULL;
+    json_t *ev = json_object();
+    jset_str(ev, "eventType", "ROOM_CREATED");
+    json_object_set(ev, "room", room);
+    session_queue_broadcast(cli, ev);
+
+    *out = room;
+    return 1;
 }

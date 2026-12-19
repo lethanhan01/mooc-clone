@@ -5,32 +5,40 @@
 #include <string.h>
 #include <time.h>
 
-/* Đóng phòng thi theo mã phòng: chuyển status sang ENDED và AUTO_SUBMITTED mọi bài đang làm dở trong 1 transaction */
-int finish_room_by_code(const char *room_code, int is_timeout) {
-    if (!room_code || !room_code[0]) return 0;
+/* Đóng phòng thi theo id: chuyển status sang ENDED và AUTO_SUBMITTED mọi bài đang làm dở */
+int finish_room_by_id(int room_id, int is_timeout) {
+    if (room_id <= 0) {
+        return 0;
+    }
 
-    int room_id = 0;
     long ends_epoch = 0;
     char status[32] = {0};
     char ends_at_buf[32] = {0};
 
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT id, status, ends_epoch, ends_at FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-    db_set_text(stmt, 1, room_code);
+        "SELECT status, ends_epoch, ends_at FROM exam_rooms WHERE id = ? LIMIT 1;");
+    db_set_int(stmt, 1, room_id);
+    int found = 0;
     if (db_next_row(stmt)) {
-        room_id = db_read_int(stmt, 0);
-        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 1));
-        ends_epoch = db_read_int(stmt, 2);
-        snprintf(ends_at_buf, sizeof(ends_at_buf), "%s", db_read_text(stmt, 3));
+        found = 1;
+        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 0));
+        ends_epoch = db_read_int(stmt, 1);
+        snprintf(ends_at_buf, sizeof(ends_at_buf), "%s", db_read_text(stmt, 2));
     }
     db_close_stmt(stmt);
-    if (room_id <= 0) return 0;
-    if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) return 1;
+    if (!found) {
+        return 0;
+    }
+    if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) {
+        return 1;
+    }
 
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
     const char *ended_at = now_iso;
-    if (is_timeout && ends_at_buf[0] && ends_epoch > 0) ended_at = ends_at_buf;
+    if (is_timeout && ends_at_buf[0] && ends_epoch > 0) {
+        ended_at = ends_at_buf;
+    }
 
     db_run_sql("BEGIN IMMEDIATE;");
     sqlite3_stmt *st = db_prepare("UPDATE exam_rooms SET status = 'ENDED', ended_at = ? WHERE id = ?;");
@@ -58,149 +66,174 @@ int finish_room_by_code(const char *room_code, int is_timeout) {
     return 1;
 }
 
+/* Đồng bộ trạng thái 1 phòng theo lịch hiện tại (WAITING -> RUNNING hoặc -> ENDED) */
+int sync_room_schedule_by_id(int room_id) {
+    if (room_id <= 0) {
+        return 0;
+    }
+    char status[32] = {0};
+    long starts_epoch = 0;
+    long ends_epoch = 0;
+
+    sqlite3_stmt *st = db_prepare(
+        "SELECT status, starts_epoch, ends_epoch FROM exam_rooms WHERE id = ? LIMIT 1;");
+    db_set_int(st, 1, room_id);
+    int found = 0;
+    if (db_next_row(st)) {
+        found = 1;
+        snprintf(status, sizeof(status), "%s", db_read_text(st, 0));
+        starts_epoch = db_read_int(st, 1);
+        ends_epoch = db_read_int(st, 2);
+    }
+    db_close_stmt(st);
+    if (!found) {
+        return 0;
+    }
+
+    long now_t = (long)time(NULL);
+    if ((strcmp(status, "WAITING") == 0 || strcmp(status, "RUNNING") == 0) &&
+        ends_epoch > 0 && now_t >= ends_epoch) {
+        finish_room_by_id(room_id, 1);
+        return 1;
+    }
+    if (strcmp(status, "WAITING") == 0 && starts_epoch > 0 && now_t >= starts_epoch) {
+        sqlite3_stmt *upd = db_prepare(
+            "UPDATE exam_rooms SET status = 'RUNNING' WHERE id = ? AND status = 'WAITING';");
+        db_set_int(upd, 1, room_id);
+        db_run_and_close(upd);
+        return 1;
+    }
+    return 0;
+}
+
+/* Gửi sự kiện realtime báo phòng thi đã mở theo lịch */
+static void broadcast_room_started(ClientSession *cli, int room_id) {
+    json_t *ev = json_object();
+    jset_str(ev, "eventType", "EXAM_STARTED");
+    jset_int(ev, "roomId", room_id);
+    session_queue_broadcast(cli, ev);
+}
+
 /* Gửi 2 sự kiện realtime báo phòng thi đã đóng và yêu cầu các máy đang thi tự nộp bài */
-static void broadcast_room_ended(ClientSession *cli, const char *room_code) {
+static void broadcast_room_ended(ClientSession *cli, int room_id) {
     json_t *ev1 = json_object();
     jset_str(ev1, "eventType", "EXAM_ENDED");
-    jset_str(ev1, "roomCode", room_code);
+    jset_int(ev1, "roomId", room_id);
     session_queue_broadcast(cli, ev1);
 
     json_t *ev2 = json_object();
     jset_str(ev2, "eventType", "FORCE_SUBMIT");
-    jset_str(ev2, "roomCode", room_code);
+    jset_int(ev2, "roomId", room_id);
     session_queue_broadcast(cli, ev2);
 }
 
-/* Hàm được luồng nền gọi mỗi 1 giây để quét và kết thúc các phòng thi đã quá ends_epoch */
+/* Luồng nền chạy mỗi 1 giây: tự mở phòng đến giờ, tự đóng phòng hết giờ, tự nộp bài hết hạn */
 void auto_finish_expired_rooms(void) {
-    char expired_codes[32][32];
-    int count = 0;
-    long now_t = time(NULL);
+    int started_ids[32];
+    int started_cnt = 0;
+    int expired_ids[32];
+    int expired_cnt = 0;
+    int expired_att_ids[64];
+    int expired_att_cnt = 0;
+    long now_t = (long)time(NULL);
+    char now_iso[32];
+    format_iso_utc((time_t)now_t, now_iso, sizeof(now_iso));
 
     pthread_mutex_lock(&g_db_mutex);
-    sqlite3_stmt *stmt = db_prepare(
-        "SELECT room_code FROM exam_rooms "
-        "WHERE status = 'RUNNING' AND ends_epoch > 0 AND ends_epoch <= ? LIMIT 32;");
-    db_set_int(stmt, 1, now_t);
-    while (db_next_row(stmt) && count < 32) {
-        snprintf(expired_codes[count], sizeof(expired_codes[count]), "%s", db_read_text(stmt, 0));
-        count++;
+
+    /* Bước 1: Tự chuyển WAITING -> RUNNING cho phòng đã tới giờ mở và chưa hết giờ đóng */
+    sqlite3_stmt *st_open = db_prepare(
+        "SELECT id FROM exam_rooms "
+        "WHERE status = 'WAITING' AND starts_epoch <= ? AND ends_epoch > ? LIMIT 32;");
+    db_set_int(st_open, 1, now_t);
+    db_set_int(st_open, 2, now_t);
+    while (db_next_row(st_open) && started_cnt < 32) {
+        started_ids[started_cnt++] = db_read_int(st_open, 0);
     }
-    db_close_stmt(stmt);
-    for (int i = 0; i < count; i++) {
-        finish_room_by_code(expired_codes[i], 1);
+    db_close_stmt(st_open);
+    for (int i = 0; i < started_cnt; i++) {
+        sqlite3_stmt *upd = db_prepare(
+            "UPDATE exam_rooms SET status = 'RUNNING' WHERE id = ? AND status = 'WAITING';");
+        db_set_int(upd, 1, started_ids[i]);
+        db_run_and_close(upd);
     }
+
+    /* Bước 2: Tự đóng cả phòng WAITING lẫn RUNNING đã quá ends_epoch */
+    sqlite3_stmt *st_exp = db_prepare(
+        "SELECT id FROM exam_rooms "
+        "WHERE status IN ('WAITING', 'RUNNING') AND ends_epoch > 0 AND ends_epoch <= ? LIMIT 32;");
+    db_set_int(st_exp, 1, now_t);
+    while (db_next_row(st_exp) && expired_cnt < 32) {
+        expired_ids[expired_cnt++] = db_read_int(st_exp, 0);
+    }
+    db_close_stmt(st_exp);
+    for (int i = 0; i < expired_cnt; i++) {
+        finish_room_by_id(expired_ids[i], 1);
+    }
+
+    /* Bước 3: Tự nộp các lượt thi cá nhân đã quá hạn deadline_epoch (cộng 2s bù trễ mạng) */
+    sqlite3_stmt *st_att = db_prepare(
+        "SELECT id FROM exam_attempts "
+        "WHERE status = 'IN_PROGRESS' AND deadline_epoch > 0 AND deadline_epoch + 2 <= ? LIMIT 64;");
+    db_set_int(st_att, 1, now_t);
+    while (db_next_row(st_att) && expired_att_cnt < 64) {
+        expired_att_ids[expired_att_cnt++] = db_read_int(st_att, 0);
+    }
+    db_close_stmt(st_att);
+    if (expired_att_cnt > 0) {
+        db_run_sql("BEGIN IMMEDIATE;");
+        for (int i = 0; i < expired_att_cnt; i++) {
+            finalize_and_snapshot_attempt(expired_att_ids[i], "AUTO_SUBMITTED", now_iso);
+        }
+        db_run_sql("COMMIT;");
+    }
+
     pthread_mutex_unlock(&g_db_mutex);
 
-    /* Luồng nền đã ở ngoài g_db_mutex -> gửi trực tiếp broadcast_all */
-    for (int i = 0; i < count; i++) {
-        broadcast_room_ended(NULL, expired_codes[i]);
+    /* Luồng nền đã ở ngoài g_db_mutex -> phát sự kiện realtime an toàn */
+    for (int i = 0; i < started_cnt; i++) {
+        broadcast_room_started(NULL, started_ids[i]);
     }
-}
-
-/* Giáo viên bấm bắt đầu phòng thi: chuyển WAITING -> RUNNING, tính mốc giờ kết thúc rồi broadcast */
-int handle_room_start(ClientSession *cli, const json_t *req,
-                      json_t **out, char *err, int err_sz) {
-    const char *room_code = jstr(req, "roomCode", "");
-    if (!room_code[0] || strlen(room_code) > 12) {
-        snprintf(err, err_sz, "Mã phòng thi không hợp lệ (1–12 ký tự)");
-        return 0;
+    for (int i = 0; i < expired_cnt; i++) {
+        broadcast_room_ended(NULL, expired_ids[i]);
     }
-
-    if (!require_teacher(cli, req, NULL, err, err_sz,
-                         "Chỉ giáo viên mới có quyền bắt đầu phòng thi")) {
-        return 0;
-    }
-
-    int room_id = 0;
-    char status[32] = {0};
-    char mode[16] = "EXAM";
-    int duration_sec = 0;
-    sqlite3_stmt *stmt = db_prepare(
-        "SELECT id, status, duration_seconds, mode FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-    db_set_text(stmt, 1, room_code);
-    if (db_next_row(stmt)) {
-        room_id = db_read_int(stmt, 0);
-        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 1));
-        duration_sec = db_read_int(stmt, 2);
-        snprintf(mode, sizeof(mode), "%s", db_read_text(stmt, 3));
-    }
-    db_close_stmt(stmt);
-    if (room_id <= 0) {
-        snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", room_code);
-        return 0;
-    }
-
-    if (strcmp(status, "WAITING") == 0) {
-        long now_t = time(NULL);
-        char started_iso[32];
-        format_iso_utc(now_t, started_iso, sizeof(started_iso));
-        if (strcmp(mode, "PRACTICE") == 0 || duration_sec <= 0) {
-            sqlite3_stmt *upd = db_prepare(
-                "UPDATE exam_rooms SET status = 'RUNNING', started_at = ?, ends_at = NULL, "
-                "ends_epoch = 0 WHERE id = ?;");
-            db_set_text(upd, 1, started_iso);
-            db_set_int(upd, 2, room_id);
-            db_run_and_close(upd);
-        } else {
-            long end_t = now_t + duration_sec;
-            char ends_iso[32];
-            format_iso_utc(end_t, ends_iso, sizeof(ends_iso));
-            sqlite3_stmt *upd = db_prepare(
-                "UPDATE exam_rooms SET status = 'RUNNING', started_at = ?, ends_at = ?, "
-                "ends_epoch = ? WHERE id = ?;");
-            db_set_text(upd, 1, started_iso);
-            db_set_text(upd, 2, ends_iso);
-            db_set_int(upd, 3, end_t);
-            db_set_int(upd, 4, room_id);
-            db_run_and_close(upd);
-        }
-    }
-
-    *out = json_object();
-    jset_str(*out, "status", "EXAM_STARTED");
-    jset_str(*out, "roomCode", room_code);
-
-    json_t *ev = json_object();
-    jset_str(ev, "eventType", "EXAM_STARTED");
-    jset_str(ev, "roomCode", room_code);
-    session_queue_broadcast(cli, ev);
-    return *out != NULL;
 }
 
 /* Giáo viên bấm kết thúc phòng thi sớm */
 int handle_room_finish(ClientSession *cli, const json_t *req,
                        json_t **out, char *err, int err_sz) {
-    const char *room_code = jstr(req, "roomCode", "");
-    if (!room_code[0] || strlen(room_code) > 12) {
-        snprintf(err, err_sz, "Mã phòng thi không hợp lệ (1–12 ký tự)");
+    int room_id = jint(req, "roomId", 0);
+    if (room_id <= 0) {
+        snprintf(err, err_sz, "Mã phòng thi không hợp lệ");
         return 0;
     }
 
     if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi")) {
         return 0;
     }
-    finish_room_by_code(room_code, 0);
-    broadcast_room_ended(cli, room_code);
+    if (!finish_room_by_id(room_id, 0)) {
+        snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", room_id);
+        return 0;
+    }
+    broadcast_room_ended(cli, room_id);
     *out = json_object();
     return 1;
 }
 
-/* Lấy bảng điểm kết quả của toàn bộ thí sinh trong phòng bằng 1 truy vấn SQL (đọc snapshot, không N+1) */
+/* Lấy bảng điểm kết quả của toàn bộ thí sinh trong phòng bằng 1 truy vấn SQL */
 int handle_room_results(ClientSession *cli, const json_t *req,
                         json_t **out, char *err, int err_sz) {
     (void)cli;
-    const char *room_code = jstr(req, "roomCode", "");
-    if (!room_code[0]) {
+    int room_id = jint(req, "roomId", 0);
+    if (room_id <= 0) {
         snprintf(err, err_sz, "Thiếu mã phòng thi");
         return 0;
     }
 
-    sqlite3_stmt *r_st = db_prepare("SELECT id FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-    db_set_text(r_st, 1, room_code);
-    int room_id = db_get_int_and_close(r_st);
-    if (room_id <= 0) {
-        snprintf(err, err_sz, "Không tìm thấy phòng thi: %s", room_code);
+    sqlite3_stmt *r_st = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE id = ?;");
+    db_set_int(r_st, 1, room_id);
+    if (db_get_int_and_close(r_st) == 0) {
+        snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", room_id);
         return 0;
     }
 
@@ -258,15 +291,21 @@ int handle_room_results(ClientSession *cli, const json_t *req,
             score10 = 0.0;
         }
         int wrong = is_finished ? (answered - correct) : 0;
-        if (wrong < 0) wrong = 0;
+        if (wrong < 0) {
+            wrong = 0;
+        }
         double pct = (is_finished && total > 0) ? round2(correct * 100.0 / total) : 0.0;
 
         count++;
         if (is_finished) {
             submitted_cnt++;
             sum_score += score10;
-            if (score10 > max_score) max_score = score10;
-            if (score10 >= 5.0) passed_cnt++;
+            if (score10 > max_score) {
+                max_score = score10;
+            }
+            if (score10 >= 5.0) {
+                passed_cnt++;
+            }
         }
 
         json_t *row = json_object();
@@ -274,8 +313,11 @@ int handle_room_results(ClientSession *cli, const json_t *req,
         jset_str(row, "username", uname);
         jset_str(row, "displayName", disp);
         jset_str(row, "email", email);
-        if (attempt_id > 0) jset_int(row, "attemptId", attempt_id);
-        else jset_str(row, "attemptId", NULL);
+        if (attempt_id > 0) {
+            jset_int(row, "attemptId", attempt_id);
+        } else {
+            jset_str(row, "attemptId", NULL);
+        }
         jset_str(row, "status", astatus);
         jset_int(row, "totalQuestions", total);
         jset_int(row, "answeredCount", answered);

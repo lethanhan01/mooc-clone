@@ -183,7 +183,7 @@ typedef struct {
 /* Tạo JSON đầy đủ của 1 lượt thi bằng cố định 3 truy vấn sau header (không còn N+1) */
 json_t *build_attempt_result(int attempt_id) {
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.id, ea.user_id, u.username, u.display_name, ea.room_id, r.room_code, r.name, "
+        "SELECT ea.id, ea.user_id, u.username, u.display_name, ea.room_id, r.name, "
         "       r.mode, ea.status, ea.started_at, ea.deadline_at, ea.submitted_at, "
         "       r.duration_seconds, ea.deadline_epoch, "
         "       ea.score10, ea.correct_count, ea.total_questions "
@@ -206,10 +206,10 @@ json_t *build_attempt_result(int attempt_id) {
         char server_now[32];
         long now_t = time(NULL);
         format_iso_utc(now_t, server_now, sizeof(server_now));
-        is_practice = (strcmp(db_read_text(st, 7), "PRACTICE") == 0);
-        snprintf(status, sizeof(status), "%s", db_read_text(st, 8));
-        int dur_sec = db_read_int(st, 12);
-        long dl_ep = db_read_int(st, 13);
+        is_practice = (strcmp(db_read_text(st, 6), "PRACTICE") == 0);
+        snprintf(status, sizeof(status), "%s", db_read_text(st, 7));
+        int dur_sec = db_read_int(st, 11);
+        long dl_ep = db_read_int(st, 12);
         int rem_sec = 0;
         if (!is_practice && strcmp(status, "IN_PROGRESS") == 0) {
             if (dl_ep > 0) rem_sec = dl_ep - now_t;
@@ -217,11 +217,11 @@ json_t *build_attempt_result(int attempt_id) {
         }
         if (rem_sec < 0) rem_sec = 0;
 
-        if (!db_is_null(st, 14) && !db_is_null(st, 15) && !db_is_null(st, 16)) {
+        if (!db_is_null(st, 13) && !db_is_null(st, 14) && !db_is_null(st, 15)) {
             has_snap_score = 1;
-            snap_score10 = db_read_double(st, 14);
-            snap_correct = db_read_int(st, 15);
-            snap_total = db_read_int(st, 16);
+            snap_score10 = db_read_double(st, 13);
+            snap_correct = db_read_int(st, 14);
+            snap_total = db_read_int(st, 15);
         }
 
         res = json_object();
@@ -230,15 +230,14 @@ json_t *build_attempt_result(int attempt_id) {
         jset_str(res, "username", db_read_text(st, 2));
         jset_str(res, "displayName", db_read_text(st, 3));
         jset_int(res, "roomId", db_read_int(st, 4));
-        jset_str(res, "roomCode", db_read_text(st, 5));
-        jset_str(res, "roomName", db_read_text(st, 6));
-        jset_str(res, "mode", db_read_text(st, 7));
+        jset_str(res, "roomName", db_read_text(st, 5));
+        jset_str(res, "mode", db_read_text(st, 6));
         jset_str(res, "status", status);
-        jset_str(res, "startedAt", db_read_text(st, 9));
-        jset_str(res, "deadlineAt", db_read_text(st, 10));
+        jset_str(res, "startedAt", db_read_text(st, 8));
+        jset_str(res, "deadlineAt", db_read_text(st, 9));
         jset_str(res, "serverNow", server_now);
-        if (db_is_null(st, 11)) jset_str(res, "submittedAt", NULL);
-        else jset_str(res, "submittedAt", db_read_text(st, 11));
+        if (db_is_null(st, 10)) jset_str(res, "submittedAt", NULL);
+        else jset_str(res, "submittedAt", db_read_text(st, 10));
         if (is_practice) jset_int(res, "durationSeconds", 0);
         else jset_int(res, "durationSeconds", dur_sec);
         jset_int(res, "remainingSeconds", rem_sec);
@@ -425,20 +424,22 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
     int user_id = 0, owner_uid = 0, room_id = 0;
     char status[32] = {0};
     char mode[16] = "EXAM";
-    char room_code[32] = {0};
-    if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) return 0;
+    if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) {
+        return 0;
+    }
 
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT ea.user_id, ea.room_id, ea.status, r.room_code, r.mode "
+        "SELECT ea.user_id, ea.room_id, ea.status, r.mode "
         "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id WHERE ea.id = ? LIMIT 1;");
     db_set_int(stmt, 1, attempt_id);
     if (db_next_row(stmt)) {
         owner_uid = db_read_int(stmt, 0);
         room_id = db_read_int(stmt, 1);
         snprintf(status, sizeof(status), "%s", db_read_text(stmt, 2));
-        snprintf(room_code, sizeof(room_code), "%s", db_read_text(stmt, 3));
-        const char *m = db_read_text(stmt, 4);
-        if (m[0]) snprintf(mode, sizeof(mode), "%s", m);
+        const char *m = db_read_text(stmt, 3);
+        if (m[0]) {
+            snprintf(mode, sizeof(mode), "%s", m);
+        }
     }
     db_close_stmt(stmt);
     if (owner_uid <= 0) {
@@ -458,8 +459,10 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
         finalize_and_snapshot_attempt(attempt_id, "SUBMITTED", now_iso);
         if (room_id > 0 && strcmp(mode, "EXAM") == 0) {
             const char *ip = "127.0.0.1";
-            if (cli) ip = cli->ip_address;
-            snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+            if (cli) {
+                ip = cli->ip_address;
+            }
+            snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
             log_activity(owner_uid, "SUBMIT_EXAM", room_id, attempt_id, ip, meta);
         }
         db_run_sql("COMMIT;");
@@ -467,10 +470,10 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
     }
 
     *out = build_attempt_result(attempt_id);
-    if (just_submitted && room_id > 0 && room_code[0] && *out) {
+    if (just_submitted && room_id > 0 && *out) {
         json_t *ev = json_object();
         jset_str(ev, "eventType", "STUDENT_SUBMITTED");
-        jset_str(ev, "roomCode", room_code);
+        jset_int(ev, "roomId", room_id);
         jset_int(ev, "userId", owner_uid);
         jset_real(ev, "score10", json_number_value(json_object_get(*out, "score10")));
         session_queue_broadcast(cli, ev);

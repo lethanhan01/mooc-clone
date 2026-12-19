@@ -5,9 +5,7 @@ import { Input } from '@/components/ui/Input'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Box, Flex, VStack } from '@/components/ui/Layout'
 import { Heading, Text } from '@/components/ui/Typography'
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { useDeleteRoomMutation, useFinishRoomMutation, useRoomsListQuery } from '@/api'
-import { toast } from '@/utils/toast'
+import { useRoomsListQuery } from '@/api'
 import { TeacherApiRoomCard } from './TeacherApiRoomCard'
 
 export type RoomFilterKey = 'all' | 'waiting' | 'in_progress' | 'finished'
@@ -21,11 +19,8 @@ const FILTERS: Array<{ id: RoomFilterKey; label: string }> = [
 
 export default function TeacherRoomsPage() {
   const { data: rooms = [], isLoading, refetch } = useRoomsListQuery()
-  const deleteRoomMutation = useDeleteRoomMutation()
-  const finishRoomMutation = useFinishRoomMutation()
   const [filter, setFilter] = useState<RoomFilterKey>('all')
   const [query, setQuery] = useState('')
-  const [deleteId, setDeleteId] = useState<number | null>(null)
 
   const filtered = rooms.filter((r) => {
     const statusUpper = r.status?.toUpperCase()
@@ -39,30 +34,11 @@ export default function TeacherRoomsPage() {
     if (!q) return true
     return (
       r.roomName.toLowerCase().includes(q) ||
-      r.roomCode.toLowerCase().includes(q) ||
+      String(r.id).includes(q) ||
+      `#${r.id}`.includes(q) ||
       (r.ownerDisplayName ? r.ownerDisplayName.toLowerCase().includes(q) : false)
     )
   })
-
-  async function handleCloseRoom(roomCode: string) {
-    try {
-      await finishRoomMutation.mutateAsync(roomCode)
-      toast.success(`Đã kết thúc phòng thi ${roomCode}`)
-    } catch {
-      toast.error('Không thể kết thúc phòng thi')
-    }
-  }
-
-  async function handleDeleteRoom() {
-    if (!deleteId) return
-    try {
-      await deleteRoomMutation.mutateAsync(deleteId)
-      toast.success('Đã xóa phòng thi thành công')
-      setDeleteId(null)
-    } catch {
-      toast.error('Không thể xóa phòng thi')
-    }
-  }
 
   return (
     <VStack as="section" gap={5}>
@@ -134,11 +110,7 @@ export default function TeacherRoomsPage() {
           <ul className="m-0 list-none space-y-2.5 p-0">
             {filtered.map((room) => (
               <li key={room.id}>
-                <TeacherApiRoomCard
-                  room={room}
-                  onCloseRoom={(code) => void handleCloseRoom(code)}
-                  onRequestDelete={setDeleteId}
-                />
+                <TeacherApiRoomCard room={room} />
               </li>
             ))}
           </ul>
@@ -150,17 +122,6 @@ export default function TeacherRoomsPage() {
           </Card>
         )}
       </section>
-
-      <ConfirmDialog
-        open={Boolean(deleteId)}
-        onClose={() => setDeleteId(null)}
-        title="Xóa phòng thi?"
-        description="Phòng thi sẽ bị xóa vĩnh viễn khỏi cơ sở dữ liệu."
-        confirmLabel="Xóa phòng"
-        cancelLabel="Hủy"
-        variant="danger"
-        onConfirm={handleDeleteRoom}
-      />
     </VStack>
   )
 }

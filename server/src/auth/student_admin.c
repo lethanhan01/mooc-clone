@@ -168,14 +168,14 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
 
     /* Phân công sinh viên vào phòng: assign (ghi đè danh sách chọn sẵn) hoặc import-assign (thêm từ Excel) */
     if (strcmp(action, "assign") == 0 || strcmp(action, "import-assign") == 0) {
-        const char *room_code = jstr(req, "roomCode", "");
         int room_id = jint(req, "roomId", 0);
-        if (room_id <= 0 && room_code[0]) {
-            sqlite3_stmt *st = db_prepare("SELECT id FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-            db_set_text(st, 1, room_code);
-            room_id = db_get_int_and_close(st);
-        }
         if (room_id <= 0) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
+            return 0;
+        }
+        sqlite3_stmt *rchk = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE id = ?;");
+        db_set_int(rchk, 1, room_id);
+        if (db_get_int_and_close(rchk) == 0) {
             snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
             return 0;
         }

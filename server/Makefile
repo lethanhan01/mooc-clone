@@ -55,7 +55,7 @@ seed:
 	sqlite3 data/exam_system.db "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" < /dev/null
 	sqlite3 data/exam_system.db < sql/schema.sql
 	sqlite3 data/exam_system.db < sql/seed.sql
-	@echo "[DB] Đã khởi tạo schema v1 và nạp dữ liệu mẫu vào data/exam_system.db"
+	@echo "[DB] Đã khởi tạo schema v2 và nạp dữ liệu mẫu vào data/exam_system.db"
 
 run: $(TARGET)
 	./$(TARGET) 8080

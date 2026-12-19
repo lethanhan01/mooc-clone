@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge } from '@/components/ui/Badge'
 import { Text } from '@/components/ui/Typography'
@@ -8,23 +8,19 @@ import { ExamShell } from '@/components/exam/ExamShell'
 import { QuestionNavigator, type QuestionNavStatus } from '@/components/exam/QuestionNavigator'
 import { QuestionRenderer } from '@/components/exam/QuestionRenderer'
 import { extractInitialAnswersFromAttempt, isQuestionAnswered } from '@/components/exam/exam-session.utils'
-import { attemptService, gatewayClient, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
+import { isOfflineConnectError, useExamOfflineSync } from '@/components/exam/useExamOfflineSync'
+import { attemptService, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
 import { useExamStore } from '@/store'
 import { formatDuration } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 import type { AttemptResultResponse } from '@/types'
-
-function isOfflineConnectError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase()
-  return msg.includes('kết nối') || msg.includes('timeout') || msg.includes('network')
-}
 
 export interface ExamRunnerProps {
   attemptId: number | null
   attemptData?: AttemptResultResponse
   isLoading: boolean
   isError?: boolean
-  roomKey: string
+  roomId: number | null
   fallbackDurationSeconds: number
   endsAt?: string | null
   serverNow?: string | null
@@ -48,8 +44,8 @@ export interface ExamRunnerProps {
   allowRevealAnswer?: boolean
   trackConfirmed?: boolean
   onAnswerError?: (message: string) => void
-  hydratedRef: React.MutableRefObject<number | null>
-  autoSubmittedRef: React.MutableRefObject<boolean>
+  hydratedRef: RefObject<number | null>
+  autoSubmittedRef: RefObject<boolean>
 }
 
 /** Khung thi dùng chung cho cả thi trực tuyến (Live Exam) và luyện tập (Practice Exam). */
@@ -58,7 +54,7 @@ export function ExamRunner({
   attemptData,
   isLoading,
   isError = false,
-  roomKey,
+  roomId,
   fallbackDurationSeconds,
   endsAt,
   serverNow,
@@ -114,81 +110,20 @@ export function ExamRunner({
   const [confirmedIds, setConfirmedIds] = useState<number[]>([])
   const [revealedIds, setRevealedIds] = useState<number[]>([])
   const feedbackTimerRef = useRef<number | null>(null)
-  const syncingRef = useRef(false)
 
-  const flushPendingSync = useCallback(async (targetAttemptId: number, notifyOnSync = false): Promise<boolean> => {
-    const curState = useExamStore.getState()
-    if (curState.activeAttemptId !== targetAttemptId || syncingRef.current) return false
-    const pendingAnsList = Object.values(curState.pendingSyncAnswers)
-    const pendingFlagEntries = Object.entries(curState.pendingSyncFlags)
-    const hasPendingSubmit = curState.pendingSubmitAttemptId === targetAttemptId
-    if (pendingAnsList.length === 0 && pendingFlagEntries.length === 0 && !hasPendingSubmit) return true
+  const handleAnswerSynced = useCallback(
+    (questionId: number) => {
+      if (!trackConfirmed) return
+      setConfirmedIds((prev) => (prev.includes(questionId) ? prev : [...prev, questionId]))
+    },
+    [trackConfirmed]
+  )
 
-    syncingRef.current = true
-    try {
-      let syncedAny = false
-      for (const payload of pendingAnsList) {
-        try {
-          await attemptService.submitAnswer(targetAttemptId, payload)
-          useExamStore.getState().clearPendingAnswer(payload.questionId)
-          syncedAny = true
-          if (trackConfirmed) {
-            setConfirmedIds((prev) => (prev.includes(payload.questionId) ? prev : [...prev, payload.questionId]))
-          }
-        } catch (err) {
-          if (isOfflineConnectError(err)) return false
-          try {
-            const latest = await attemptService.getResult(targetAttemptId)
-            if (latest.status !== 'IN_PROGRESS') {
-              useExamStore.getState().setPendingSubmit(null)
-              navigate(resultUrlForAttempt(targetAttemptId), { replace: true })
-              return false
-            }
-          } catch { /* ignore */ }
-        }
-      }
-
-      for (const [qidStr, flagVal] of pendingFlagEntries) {
-        const qid = Number(qidStr)
-        try {
-          await attemptService.toggleFlag(targetAttemptId, qid, Boolean(flagVal))
-          useExamStore.getState().clearPendingFlag(qid)
-          syncedAny = true
-        } catch (err) {
-          if (isOfflineConnectError(err)) return false
-        }
-      }
-
-      if (useExamStore.getState().pendingSubmitAttemptId === targetAttemptId) {
-        try {
-          const res = await attemptService.submitExam(targetAttemptId)
-          useExamStore.getState().setPendingSubmit(null)
-          toast.success('Đã kết nối lại — hệ thống đã đồng bộ và chấm điểm bài làm của bạn')
-          navigate(resultUrlForAttempt(res.attemptId))
-          return true
-        } catch (err) {
-          if (isOfflineConnectError(err)) return false
-        }
-      } else if (notifyOnSync && syncedAny) {
-        toast.success('Đã kết nối lại — đáp án lưu trên máy đã được đồng bộ lên server')
-      }
-      return true
-    } finally {
-      syncingRef.current = false
-    }
-  }, [navigate, resultUrlForAttempt, trackConfirmed])
-
-  useEffect(() => {
-    if (!attemptId) return
-    void flushPendingSync(attemptId, false)
-    return gatewayClient.onBroadcast((raw) => {
-      if (!raw || typeof raw !== 'object') return
-      const ev = raw as { eventType?: string }
-      if (ev.eventType === 'SERVER_RECONNECTED') {
-        void flushPendingSync(attemptId, true)
-      }
-    })
-  }, [attemptId, flushPendingSync])
+  const { flushPendingSync } = useExamOfflineSync({
+    attemptId,
+    resultUrlForAttempt,
+    onAnswerSynced: handleAnswerSynced,
+  })
 
   useEffect(() => {
     if (!attemptData || hydratedRef.current === attemptData.attemptId) return
@@ -199,7 +134,7 @@ export function ExamRunner({
     const hydrated = extractInitialAnswersFromAttempt(attemptData)
     startSession({
       attemptId: attemptData.attemptId,
-      roomCode: attemptData.roomCode ?? roomKey,
+      roomId: attemptData.roomId ?? roomId,
       durationSeconds: attemptData.durationSeconds ?? fallbackDurationSeconds,
       endsAt: attemptData.deadlineAt ?? endsAt,
       serverNow: attemptData.serverNow ?? serverNow,
@@ -210,7 +145,7 @@ export function ExamRunner({
       setConfirmedIds(attemptData.answers.filter((a) => a.answeredAt).map((a) => a.questionId))
     }
     hydratedRef.current = attemptData.attemptId
-  }, [attemptData, roomKey, fallbackDurationSeconds, endsAt, serverNow, trackConfirmed, startSession, navigate, resultUrlForAttempt, hydratedRef])
+  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, trackConfirmed, startSession, navigate, resultUrlForAttempt, hydratedRef])
 
   useEffect(() => {
     if (!attemptId || unlimitedTime) return
@@ -221,27 +156,28 @@ export function ExamRunner({
   useEffect(() => {
     if (!attemptId || (!forceEnded && (unlimitedTime || remainingSeconds !== 0)) || autoSubmittedRef.current) return
     autoSubmittedRef.current = true
-    ;(async () => {
-      const synced = await flushPendingSync(attemptId, false)
+    async function runAutoSubmit(targetAttemptId: number) {
+      const synced = await flushPendingSync(targetAttemptId, false)
       if (!synced) {
-        setPendingSubmit(attemptId)
+        setPendingSubmit(targetAttemptId)
         toast.warning('Hết thời gian trong lúc mất kết nối — bài làm đã lưu trên máy và sẽ tự nộp khi kết nối lại')
         return
       }
       try {
-        const res = await submitExamMutation.mutateAsync(attemptId)
+        const res = await submitExamMutation.mutateAsync(targetAttemptId)
         setPendingSubmit(null)
         toast.warning(autoSubmitMessage)
         navigate(resultUrlForAttempt(res.attemptId))
       } catch (err) {
         if (isOfflineConnectError(err)) {
-          setPendingSubmit(attemptId)
+          setPendingSubmit(targetAttemptId)
           toast.warning('Mất kết nối server — bài làm đã lưu trên máy và sẽ tự nộp khi kết nối lại')
         } else {
-          navigate(resultUrlForAttempt(attemptId))
+          navigate(resultUrlForAttempt(targetAttemptId))
         }
       }
-    })()
+    }
+    void runAutoSubmit(attemptId)
   }, [attemptId, remainingSeconds, forceEnded, unlimitedTime, autoSubmittedRef, submitExamMutation, autoSubmitMessage, navigate, resultUrlForAttempt, flushPendingSync, setPendingSubmit])
 
   useEffect(() => {
@@ -360,9 +296,9 @@ export function ExamRunner({
       </header>
 
       {pendingSubmitAttemptId === attemptId && (
-        <div role="status" className="rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+        <output className="block rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
           Đã lưu bài nộp trên máy, đang chờ kết nối lại tới server để chấm điểm...
-        </div>
+        </output>
       )}
 
       <QuestionRenderer

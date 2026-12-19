@@ -63,7 +63,6 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
         return handle_room_create_or_update(cli, req, out, err_buf, err_sz);
     }
     if (msg_type == OP_EXAM_START_REQ) {
-        if (!jhas(req, "mode") && jhas(req, "roomCode")) return handle_room_start(cli, req, out, err_buf, err_sz);
         return handle_attempt_start(cli, req, out, err_buf, err_sz);
     }
     if (msg_type == OP_EXAM_SUBMIT_REQ) {
@@ -72,8 +71,8 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
         if (jhas(req, "attemptId") && jhas(req, "questionId")) return handle_attempt_submit_answer(cli, req, out, err_buf, err_sz);
         if (jhas(req, "attemptId") && strcmp(action, "result") == 0) return handle_attempt_get_result(cli, req, out, err_buf, err_sz);
         if (jhas(req, "attemptId")) return handle_attempt_submit_exam(cli, req, out, err_buf, err_sz);
-        if (jhas(req, "roomCode"))  return handle_room_finish(cli, req, out, err_buf, err_sz);
-        snprintf(err_buf, err_sz, "Thiếu attemptId hoặc roomCode khi nộp bài");
+        if (jhas(req, "roomId"))    return handle_room_finish(cli, req, out, err_buf, err_sz);
+        snprintf(err_buf, err_sz, "Thiếu attemptId hoặc roomId khi nộp bài");
         return 0;
     }
     if (msg_type == OP_BANK_MUTATE_REQ) {

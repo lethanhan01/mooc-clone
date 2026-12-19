@@ -4,7 +4,7 @@
 #include <sqlite3.h>
 #include <time.h>
 
-#define DB_SCHEMA_VERSION 1
+#define DB_SCHEMA_VERSION 2
 
 extern sqlite3 *g_db;
 
@@ -44,6 +44,7 @@ int db_is_null(sqlite3_stmt *st, int col);                      /* kiểm tra ô
 /* Hàm thời gian và làm tròn điểm */
 void format_iso_utc(time_t t, char *buf, int sz);
 void now_iso_utc(char *buf, int sz);
+int parse_iso_utc(const char *iso, time_t *out_epoch);
 double round2(double val);
 
 #endif

@@ -171,46 +171,59 @@ INSERT OR IGNORE INTO question_options (id, question_id, content, position, is_c
 (80, 20, 'Tắt kiểm tra token ở router', 4, 0);
 
 -- ============================================================================
--- 4. Exam Rooms (4 phòng cũ + phòng #5 PRAC101 cho bài luyện tập Attempt #2)
+-- 4. Exam Rooms (schema v2: bỏ room_code, bắt buộc starts/ends với ends-starts > 1.5*duration)
 -- ============================================================================
 INSERT OR IGNORE INTO exam_rooms
-(id, room_code, owner_id, bank_id, mode, name, description, topic, easy_count, medium_count, hard_count, visibility, status, duration_seconds, max_participants, started_at, ends_at, ended_at, ends_epoch, created_at)
+(id, owner_id, bank_id, mode, name, description, topic, easy_count, medium_count, hard_count, visibility, status, duration_seconds, max_participants, starts_at, ends_at, starts_epoch, ends_epoch, ended_at, created_at)
 VALUES
-(1, 'NET101', 1, 1, 'EXAM', 'Kiểm tra giữa kỳ Mạng máy tính',
- 'Phòng thi chính thức môn Lập trình mạng (IT4062) — Chờ giáo viên mở đề',
+(1, 1, 1, 'EXAM', 'Kiểm tra giữa kỳ Mạng máy tính',
+ 'Phòng thi chính thức môn Lập trình mạng (IT4062) — Tự động mở đúng giờ bắt đầu',
  'Mạng máy tính', 2, 2, 1, 'PUBLIC', 'WAITING', 1800, 100,
- NULL, NULL, NULL, 0,
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+10 minutes'),
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+70 minutes'),
+ CAST(strftime('%s', 'now') AS INTEGER) + 600,
+ CAST(strftime('%s', 'now') AS INTEGER) + 4200,
+ NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
 
-(2, 'CS101', 2, 1, 'EXAM', 'Thực hành TCP Socket & Đa luồng',
+(2, 2, 1, 'EXAM', 'Thực hành TCP Socket & Đa luồng',
  'Phòng thi đang diễn ra — Hỗ trợ vào thi và đồng bộ đồng hồ thời gian thực',
  'Mạng máy tính', 2, 2, 1, 'PUBLIC', 'RUNNING', 3600, 100,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 minutes'),
- strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+55 minutes'),
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+115 minutes'),
+ CAST(strftime('%s', 'now') AS INTEGER) - 300,
+ CAST(strftime('%s', 'now') AS INTEGER) + 6900,
  NULL,
- CAST(strftime('%s', 'now') AS INTEGER) + 3300,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
 
-(3, 'DB202', 1, 2, 'EXAM', 'Thi thử Cơ sở dữ liệu 3NF',
+(3, 1, 2, 'EXAM', 'Thi thử Cơ sở dữ liệu 3NF',
  'Phòng thi đã hoàn tất và công bố kết quả chấm điểm',
  'Cơ sở dữ liệu', 2, 1, 1, 'PUBLIC', 'ENDED', 1800, 100,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'),
- strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'),
- strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'),
- CAST(strftime('%s', 'now') AS INTEGER) - 171000,
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+60 minutes'),
+ CAST(strftime('%s', 'now') AS INTEGER) - 172800,
+ CAST(strftime('%s', 'now') AS INTEGER) - 169200,
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+60 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')),
 
-(4, 'SEC303', 3, 3, 'EXAM', 'Đánh giá An toàn thông tin',
+(4, 3, 3, 'EXAM', 'Đánh giá An toàn thông tin',
  'Phòng thi chuyên đề bảo mật mật khẩu & phiên TCP',
  'An toàn thông tin', 1, 1, 1, 'PRIVATE', 'WAITING', 1200, 50,
- NULL, NULL, NULL, 0,
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+15 minutes'),
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+60 minutes'),
+ CAST(strftime('%s', 'now') AS INTEGER) + 900,
+ CAST(strftime('%s', 'now') AS INTEGER) + 3600,
+ NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 minutes')),
 
-(5, 'PRAC101', 1, 1, 'PRACTICE', 'Luyện tập Mạng máy tính',
+(5, 1, 1, 'PRACTICE', 'Luyện tập Mạng máy tính',
  'Phòng luyện tập tự do môn Lập trình mạng (IT4062) — Không giới hạn thời gian',
  'Mạng máy tính', 2, 2, 0, 'PUBLIC', 'RUNNING', 0, NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'),
- NULL, NULL, 0,
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+30 days'),
+ CAST(strftime('%s', 'now') AS INTEGER) - 172800,
+ CAST(strftime('%s', 'now') AS INTEGER) + 2592000,
+ NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'));
 
 -- ============================================================================
@@ -296,9 +309,9 @@ INSERT OR IGNORE INTO attempt_answer_options (attempt_id, question_id, option_id
 -- 8. Audit Logs (chuẩn hóa room_id / attempt_id & metadata key=value)
 -- ============================================================================
 INSERT OR IGNORE INTO audit_logs (id, actor_user_id, action, room_id, attempt_id, ip_address, metadata, occurred_at) VALUES
-(1, 1, 'CREATE_ROOM', 1, NULL, '127.0.0.1', 'roomCode=NET101',                      strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
-(2, 2, 'START_ROOM',  2, NULL, '127.0.0.1', 'roomCode=CS101',                       strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 minutes')),
-(3, 4, 'SUBMIT_EXAM', 3, 1,    '127.0.0.1', 'roomCode=DB202 attemptId=1 score10=7.50',  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+22 minutes')),
-(4, 6, 'SUBMIT_EXAM', 3, 3,    '127.0.0.1', 'roomCode=DB202 attemptId=3 score10=10.00', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes'));
+(1, 1, 'CREATE_ROOM', 1, NULL, '127.0.0.1', 'roomId=1',                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
+(2, 2, 'START_ROOM',  2, NULL, '127.0.0.1', 'roomId=2',                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 minutes')),
+(3, 4, 'SUBMIT_EXAM', 3, 1,    '127.0.0.1', 'roomId=3 attemptId=1 score10=7.50',    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+22 minutes')),
+(4, 6, 'SUBMIT_EXAM', 3, 3,    '127.0.0.1', 'roomId=3 attemptId=3 score10=10.00',   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes'));
 
 COMMIT;

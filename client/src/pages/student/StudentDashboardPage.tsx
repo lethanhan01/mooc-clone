@@ -5,6 +5,7 @@ import { ButtonLink } from '@/components/ui/Button'
 import { CourseCard } from '@/components/student/CourseCard'
 import { useAcademicCatalogQuery, useRoomsListQuery } from '@/api'
 import { useAuthStore } from '@/store'
+import { formatDateTime } from '@/utils/date'
 import { roomStatusLabel } from '@/utils/room-status'
 
 export default function StudentDashboardPage() {
@@ -49,10 +50,10 @@ export default function StudentDashboardPage() {
                 <CourseCard
                   title={room.roomName}
                   department={subject?.department ?? ''}
-                  code={`${room.roomCode}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''}`}
+                  code={`#${room.id}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''} · ${formatDateTime(room.startsAt)} – ${formatDateTime(room.endsAt)}`}
                   statusLabel={`${room.mode === 'PRACTICE' ? 'Luyện tập (làm nhiều lần)' : 'Thi chính thức'} · ${roomStatusLabel(room.status)}`}
                   ended={ended}
-                  href={ended ? '/student/history' : `/student/rooms/${room.roomCode}/waiting`}
+                  href={ended ? '/student/history' : `/student/rooms/${room.id}/waiting`}
                 />
               </li>
             )

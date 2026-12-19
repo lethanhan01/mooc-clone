@@ -27,7 +27,7 @@ function statusTone(status: string): Tone {
   return s === 'TIMED_OUT' ? 'warning' : 'neutral'
 }
 const reviewHref = (a: AttemptHistoryItem) =>
-  `/student/rooms/${a.roomCode || 'PRACTICE'}/summary?attemptId=${a.attemptId}`
+  `/student/rooms/${a.roomId ?? 'PRACTICE'}/summary?attemptId=${a.attemptId}`
 
 export function StudentHistoryTable({ rows, isLoading }: Readonly<{
   rows: AttemptHistoryItem[]; isLoading: boolean
@@ -48,7 +48,7 @@ export function StudentHistoryTable({ rows, isLoading }: Readonly<{
                 <TableCell>
                   <VStack gap={1}>
                     <Badge tone={a.mode === 'EXAM' ? 'info' : 'accent'}>{a.mode === 'EXAM' ? 'Thi chính thức' : 'Luyện tập'}</Badge>
-                    {a.roomCode ? <Text size="xs" className="font-mono text-fg-muted">{a.roomCode}</Text> : null}
+                    {a.roomId ? <Text size="xs" className="font-mono text-fg-muted">#{a.roomId}</Text> : null}
                   </VStack>
                 </TableCell>
                 <TableCell><Text className="font-medium text-fg-primary">{a.roomName}</Text></TableCell>

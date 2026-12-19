@@ -31,7 +31,7 @@ export default function TeacherRoomLogsPage() {
     if (!room) return
     try {
       await downloadExcelFile(
-        `log-phong-${room.roomCode}.xlsx`,
+        `log-phong-${room.id}.xlsx`,
         ['STT', 'Thời gian', 'Sinh viên', 'Sự kiện', 'Mã sự kiện', 'Địa chỉ IP', 'Chi tiết'],
         logs.map((log, i) => [
           i + 1,
@@ -42,9 +42,9 @@ export default function TeacherRoomLogsPage() {
           log.ipAddress || '127.0.0.1',
           log.metadata || '',
         ]),
-        { sheetName: room.roomCode, colWidths: [6, 22, 24, 24, 16, 16, 46] }
+        { sheetName: `Phong-${room.id}`, colWidths: [6, 22, 24, 24, 16, 16, 46] }
       )
-      toast.success(`Đã xuất log phòng ${room.roomCode} (.xlsx) · ${logs.length} dòng`)
+      toast.success(`Đã xuất log phòng #${room.id} (.xlsx) · ${logs.length} dòng`)
     } catch {
       toast.error('Không thể xuất file log Excel')
     }
@@ -54,7 +54,7 @@ export default function TeacherRoomLogsPage() {
     <div className="space-y-4">
       <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <Heading level={1} className="text-lg font-bold">Log phòng thi · {room.roomCode}</Heading>
+          <Heading level={1} className="text-lg font-bold">Log phòng thi · #{room.id}</Heading>
           <Text size="sm" tone="muted">{room.name} · Chỉ theo dõi sinh viên làm bài thi chính thức (chọn đáp án, rời tab, offline/online, nộp bài)</Text>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -68,8 +68,8 @@ export default function TeacherRoomLogsPage() {
           >
             Xuất Excel (.xlsx)
           </Button>
-          <ButtonLink to={`/teacher/rooms/${room.roomCode}/assign`} variant="outline" size="sm">Phân SV</ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.roomCode}/results`} variant="outline" size="sm">Xem điểm</ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.id}/assign`} variant="outline" size="sm">Phân SV</ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.id}/results`} variant="outline" size="sm">Xem điểm</ButtonLink>
         </div>
       </header>
       {logs.length === 0 ? (

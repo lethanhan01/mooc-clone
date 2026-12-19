@@ -42,10 +42,10 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u);
 json_t *build_room_summary_by_id(int target_id);
 int handle_room_list(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 int handle_room_create_or_update(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
-int handle_room_start(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 int handle_room_finish(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 int handle_room_results(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
-int finish_room_by_code(const char *room_code, int is_timeout);
+int finish_room_by_id(int room_id, int is_timeout);
+int sync_room_schedule_by_id(int room_id);
 void auto_finish_expired_rooms(void);
 
 int handle_room_join_or_leave(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);

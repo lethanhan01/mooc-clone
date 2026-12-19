@@ -79,10 +79,11 @@ export type RoomMode = 'EXAM' | 'PRACTICE'
 export interface AssignedStudentInfo { id: number; username: string; displayName: string; email: string }
 
 export interface RoomSummaryDto {
-  id: number; roomCode: string; roomName: string; status: RoomStatus; durationSeconds: number
+  id: number; roomName: string; status: RoomStatus; durationSeconds: number
   totalQuestions: number; participantsCount: number; ownerId?: number; ownerDisplayName?: string
   subjectId?: number | null; bankId?: number | null; mode?: RoomMode | string; topic?: string
   subjectName?: string; visibility?: RoomVisibility
+  startsAt: string; endsAt: string; serverNow?: string | null
 }
 
 export interface RoomMonitorRow {
@@ -91,20 +92,21 @@ export interface RoomMonitorRow {
 }
 
 export interface RoomDetailResponse {
-  id: number; roomCode: string; name: string; description?: string; topic?: string
+  id: number; name: string; description?: string; topic?: string
   easyCount: number; mediumCount: number; hardCount: number; visibility: RoomVisibility; status: RoomStatus
   durationSeconds: number; maxParticipants?: number | null
-  startedAt?: string | null; endsAt?: string | null; serverNow?: string | null; ownerId?: number
+  startsAt: string; endsAt: string; serverNow?: string | null; ownerId?: number
   ownerDisplayName?: string; subjectId?: number | null; bankId?: number | null; mode?: RoomMode | string
   subjectName?: string; subjectCode?: string; participantUsernames?: string[]; assignedStudentIds?: number[]
   assignedStudents?: AssignedStudentInfo[]; monitorRows?: RoomMonitorRow[]
 }
 
 export interface CreateRoomRequest {
-  roomCode: string; name: string; description?: string; topic?: string; bankId: number
+  name: string; description?: string; topic?: string; bankId: number
   mode?: RoomMode; totalQuestions?: number; questionCount?: number
   easyCount?: number; mediumCount?: number; hardCount?: number; visibility: RoomVisibility
-  durationSeconds: number; maxParticipants?: number | null; roomCount?: number
+  durationSeconds: number; maxParticipants?: number | null
+  startsAt: string; endsAt: string
   assignedStudentIds?: number[]
 }
 export interface UpdateRoomRequest {
@@ -112,8 +114,8 @@ export interface UpdateRoomRequest {
   bankId?: number; totalQuestions?: number; questionCount?: number
   easyCount?: number; mediumCount?: number; hardCount?: number
   durationSeconds?: number; maxParticipants?: number | null
+  startsAt?: string; endsAt?: string
 }
-export interface BatchCreateRoomsResponse { createdCount: number; rooms: RoomSummaryDto[] }
 
 export interface RoomResultRow {
   userId: number; username: string; displayName: string; email: string; attemptId: number | null; status: string
@@ -129,7 +131,7 @@ export type AttemptMode = 'EXAM' | 'PRACTICE'
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'AUTO_SUBMITTED' | 'ABANDONED'
 
 export interface StartAttemptRequest {
-  roomCode?: string; mode: AttemptMode; topic?: string; difficulty?: string
+  roomId?: number; mode: AttemptMode; topic?: string; difficulty?: string
   questionCount?: number; bankId?: number; durationSeconds?: number
 }
 export interface SubmitAnswerRequest {
@@ -145,7 +147,7 @@ export interface AttemptTopicBreakdown {
 }
 
 export interface AttemptHistoryItem {
-  attemptId: number; roomId?: number | null; roomCode?: string | null; roomName: string; subject: string
+  attemptId: number; roomId?: number | null; roomName: string; subject: string
   mode: AttemptMode | string; status: AttemptStatus | string
   totalQuestions: number; answeredCount: number; correctCount: number; wrongCount: number
   score10: number; correctPercent: number
@@ -158,7 +160,7 @@ export interface AttemptHistoryResponse {
 export interface AttemptQuestionResponse extends QuestionResponse { position?: number }
 export interface AttemptResultResponse {
   attemptId: number; userId: number; username: string; displayName: string; roomId?: number | null
-  roomCode?: string | null; roomName?: string | null; mode: AttemptMode; status: AttemptStatus
+  roomName?: string | null; mode: AttemptMode; status: AttemptStatus
   startedAt: string; deadlineAt?: string | null; serverNow?: string | null; submittedAt?: string | null
   durationSeconds?: number; remainingSeconds?: number; totalQuestions: number; answeredCount: number
   correctCount: number; wrongCount: number; unansweredCount: number; score10: number; correctPercent: number

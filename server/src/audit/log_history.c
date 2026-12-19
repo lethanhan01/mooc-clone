@@ -37,23 +37,26 @@ void log_activity(int actor_user_id, const char *action, int room_id,
 
 /* Nếu sinh viên đang thi chính thức (EXAM) mà log gần nhất là OFFLINE thì ghi thêm log ONLINE */
 void log_student_online_if_needed(int user_id, const char *ip_address) {
-    if (user_id <= 0) return;
+    if (user_id <= 0) {
+        return;
+    }
 
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.id, ea.room_id, r.room_code "
+        "SELECT ea.id, ea.room_id "
         "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
         "WHERE ea.user_id = ? AND r.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
         "ORDER BY ea.id DESC LIMIT 1;");
     db_set_int(st, 1, user_id);
-    int attempt_id = 0, room_id = 0;
-    char room_code[32] = {0};
+    int attempt_id = 0;
+    int room_id = 0;
     if (db_next_row(st)) {
         attempt_id = db_read_int(st, 0);
         room_id = db_read_int(st, 1);
-        snprintf(room_code, sizeof(room_code), "%s", db_read_text(st, 2));
     }
     db_close_stmt(st);
-    if (attempt_id <= 0 || room_id <= 0) return;
+    if (attempt_id <= 0 || room_id <= 0) {
+        return;
+    }
 
     st = db_prepare(
         "SELECT action FROM audit_logs "
@@ -66,28 +69,22 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
 
     if (was_offline) {
         char meta[128];
-        snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+        snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
         log_activity(user_id, "ONLINE", room_id, attempt_id, ip_address, meta);
     }
 }
 
-/* Lấy nhật ký hoạt động mới nhất (lọc theo room_id dùng index ix_audit_logs_room_id, bỏ LIKE) */
+/* Lấy nhật ký hoạt động mới nhất (lọc theo room_id dùng index ix_audit_logs_room_id) */
 int handle_get_audit_logs(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
     (void)cli;
     (void)err;
     (void)err_sz;
-    const char *room_code = "";
     int room_id = 0;
-    if (req) {
-        room_code = jstr(req, "roomCode", "");
+    int has_room_filter = 0;
+    if (req != NULL && jhas(req, "roomId")) {
+        has_room_filter = 1;
         room_id = jint(req, "roomId", 0);
-    }
-
-    if (room_id <= 0 && room_code[0]) {
-        sqlite3_stmt *r_st = db_prepare("SELECT id FROM exam_rooms WHERE room_code = ? LIMIT 1;");
-        db_set_text(r_st, 1, room_code);
-        room_id = db_get_int_and_close(r_st);
     }
 
     sqlite3_stmt *st = NULL;
@@ -99,8 +96,7 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
             "WHERE a.room_id = ? "
             "ORDER BY a.id DESC LIMIT 2000;");
         db_set_int(st, 1, room_id);
-    } else if (room_code[0]) {
-        /* Mã phòng không tồn tại -> trả mảng rỗng */
+    } else if (has_room_filter) {
         *out = json_array();
         return *out != NULL;
     } else {
@@ -148,7 +144,7 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
 
     json_t *items = json_array();
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.id, ea.room_id, r.room_code, r.name, r.topic, "
+        "SELECT ea.id, ea.room_id, r.name, r.topic, "
         "       r.mode, ea.status, ea.started_at, ea.submitted_at, "
         "       COALESCE(ea.total_questions, (SELECT COUNT(*) FROM attempt_answers aa WHERE aa.attempt_id = ea.id), 0), "
         "       COALESCE((SELECT COUNT(DISTINCT aao.question_id) FROM attempt_answer_options aao WHERE aao.attempt_id = ea.id), 0), "
@@ -160,26 +156,26 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
     while (db_next_row(st)) {
         int attempt_id = db_read_int(st, 0);
         int room_id = db_read_int(st, 1);
-        const char *room_code = db_read_text(st, 2);
-        const char *raw_name = db_read_text(st, 3);
-        const char *room_topic = db_read_text(st, 4);
-        const char *mode = db_read_text(st, 5);
-        const char *status = db_read_text(st, 6);
-        const char *started_at = db_read_text(st, 7);
-        const char *submitted_at = db_is_null(st, 8) ? NULL : db_read_text(st, 8);
-        int total = db_read_int(st, 9);
-        int answered = db_read_int(st, 10);
+        const char *raw_name = db_read_text(st, 2);
+        const char *room_topic = db_read_text(st, 3);
+        const char *mode = db_read_text(st, 4);
+        const char *status = db_read_text(st, 5);
+        const char *started_at = db_read_text(st, 6);
+        const char *submitted_at = db_is_null(st, 7) ? NULL : db_read_text(st, 7);
+        int total = db_read_int(st, 8);
+        int answered = db_read_int(st, 9);
         int is_finished = (strcmp(status, "SUBMITTED") == 0 || strcmp(status, "AUTO_SUBMITTED") == 0);
-        int correct = is_finished ? (int)db_read_int(st, 11) : 0;
-        double score10 = is_finished ? db_read_double(st, 12) : 0.0;
+        int correct = is_finished ? (int)db_read_int(st, 10) : 0;
+        double score10 = is_finished ? db_read_double(st, 11) : 0.0;
         int wrong = is_finished ? (answered - correct) : 0;
-        if (wrong < 0) wrong = 0;
+        if (wrong < 0) {
+            wrong = 0;
+        }
         double pct = (is_finished && total > 0) ? round2(correct * 100.0 / total) : 0.0;
 
         json_t *item = json_object();
         jset_int(item, "attemptId", attempt_id);
         jset_int(item, "roomId", room_id);
-        jset_str(item, "roomCode", room_code);
         jset_str(item, "roomName", raw_name);
         jset_str(item, "subject", room_topic);
         jset_str(item, "mode", mode);

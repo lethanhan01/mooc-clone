@@ -48,7 +48,7 @@ static void *client_thread_fn(void *arg) {
     if (cli->user_id > 0 && strcmp(cli->role, "STUDENT") == 0) {
         pthread_mutex_lock(&g_db_mutex);
         sqlite3_stmt *st = db_prepare(
-            "SELECT ea.id, ea.room_id, r.room_code "
+            "SELECT ea.id, ea.room_id "
             "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
             "WHERE ea.user_id = ? AND r.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
             "ORDER BY ea.id DESC LIMIT 1;");
@@ -57,8 +57,7 @@ static void *client_thread_fn(void *arg) {
             int att_id = (int)db_read_int(st, 0);
             int r_id = (int)db_read_int(st, 1);
             char meta[128];
-            snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d",
-                     db_read_text(st, 2), att_id);
+            snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", r_id, att_id);
             log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
         }
         db_close_stmt(st);
