@@ -210,7 +210,7 @@ export default function TeacherRoomCreatePage() {
               }}
             >
               <option value="">— Chọn ngân hàng —</option>
-              {banks.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.questionCount} câu</option>)}
+              {banks.map((b) => <option key={b.id} value={b.id}>{b.subjectCode} — {b.subjectName} · {b.questionCount} câu</option>)}
             </select>
           </FormField>
           <FormField id="room-mode" label="Chế độ phòng" required>

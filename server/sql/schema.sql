@@ -18,7 +18,6 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS semesters (
     id         INTEGER PRIMARY KEY,
     code       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    label      TEXT NOT NULL,
     is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))
 );
 
@@ -33,7 +32,6 @@ CREATE TABLE IF NOT EXISTS subjects (
 
 CREATE TABLE IF NOT EXISTS question_banks (
     id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL,
     subject_id  INTEGER NOT NULL UNIQUE REFERENCES subjects(id) ON DELETE CASCADE,
     description TEXT NOT NULL DEFAULT '',
     -- shortcut: CSV tags để giữ schema gọn; tách bảng bank_tags nếu cần lọc SQL theo tag

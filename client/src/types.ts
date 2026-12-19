@@ -45,9 +45,9 @@ export interface CreateQuestionRequest {
   content: string; options: CreateQuestionOptionRequest[]
 }
 
-export interface SemesterDto { id: number; code: string; label: string; isCurrent: boolean }
-export interface CreateSemesterRequest { code: string; label: string; isCurrent?: boolean }
-export interface UpdateSemesterRequest { semesterId: number; code?: string; label?: string; isCurrent?: boolean }
+export interface SemesterDto { id: number; code: string; isCurrent: boolean }
+export interface CreateSemesterRequest { code: string; isCurrent?: boolean }
+export interface UpdateSemesterRequest { semesterId: number; code?: string; isCurrent?: boolean }
 export interface SubjectDto {
   id: number; code: string; name: string; semesterId: number; department: string
   bankId?: number; questionCount?: number
@@ -55,19 +55,19 @@ export interface SubjectDto {
 export interface AcademicCatalogResponse { semesters: SemesterDto[]; subjects: SubjectDto[] }
 export interface CreateSubjectRequest {
   code: string; name: string; department?: string; semesterId?: number
-  description?: string; tags?: string[] | string; bankName?: string
+  description?: string; tags?: string[] | string
 }
 export interface UpdateSubjectRequest {
   subjectId: number; code?: string; name?: string; department?: string; semesterId?: number
 }
 
 export interface QuestionBankDto {
-  id: number; name: string; subjectId: number; subjectCode: string; subjectName: string
-  semesterId?: number; semesterCode?: string; semesterLabel?: string
+  id: number; subjectId: number; subjectCode: string; subjectName: string
+  semesterId?: number; semesterCode?: string
   description: string; tags: string[]; updatedAt: string; questionCount: number; questions?: QuestionResponse[]
 }
-export interface CreateBankRequest { name: string; subjectId: number; description?: string; tags?: string[] | string }
-export interface UpdateBankRequest { id: number; name?: string; subjectName?: string; description?: string; tags?: string[] | string }
+export interface CreateBankRequest { subjectId: number; description?: string; tags?: string[] | string }
+export interface UpdateBankRequest { id: number; subjectName?: string; description?: string; tags?: string[] | string }
 export interface ImportQuestionsResponse { importedCount: number; skippedCount: number }
 export interface ExcelRowError { rowNumber: number; message: string }
 export interface QuestionExcelParseResult { questions: CreateQuestionRequest[]; errors: ExcelRowError[] }

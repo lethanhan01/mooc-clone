@@ -108,7 +108,7 @@ export default function TeacherQuestionBanksPage() {
             >
               {semesters.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.code} — {s.label}
+                  Học kỳ {s.code}
                   {s.isCurrent ? " (Hiện tại)" : ""}
                 </option>
               ))}
@@ -146,7 +146,7 @@ export default function TeacherQuestionBanksPage() {
           >
             <Text size="xs" tone="muted">
               {activeSemester
-                ? `Tạo môn học mới trong kỳ ${activeSemester.code} (${activeSemester.label}) — hệ thống tự khởi tạo ngân hàng 1-1.`
+                ? `Tạo môn học mới trong Học kỳ ${activeSemester.code} — hệ thống tự khởi tạo ngân hàng 1-1.`
                 : "Chưa có kỳ học — hệ thống sẽ tự khởi tạo kỳ mặc định HK1 cùng môn học và ngân hàng 1-1."}
             </Text>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -236,16 +236,9 @@ export default function TeacherQuestionBanksPage() {
                 className="border border-line-subtle bg-surface-card p-4 shadow-none"
               >
                 <header className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <Heading level={2} className="text-base font-bold">
-                      {bank.subjectCode} — {bank.subjectName}
-                    </Heading>
-                    {bank.name !== bank.subjectName && (
-                      <Text size="xs" tone="muted">
-                        {bank.name}
-                      </Text>
-                    )}
-                  </div>
+                  <Heading level={2} className="text-base font-bold">
+                    {bank.subjectCode} — {bank.subjectName}
+                  </Heading>
                   <Badge tone="neutral" size="sm">
                     {bank.questionCount} câu
                   </Badge>

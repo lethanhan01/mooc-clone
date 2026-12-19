@@ -123,7 +123,9 @@ export function QuestionEditorForm({
         )}
       </header>
       <Text size="sm" tone="muted">
-        {isEdit ? `${bank.name} · sửa nội dung câu hỏi và đáp án rồi lưu.` : `Bộ ${bank.name}`}
+        {isEdit
+          ? `${bank.subjectCode} — ${bank.subjectName} · sửa nội dung câu hỏi và đáp án rồi lưu.`
+          : `Ngân hàng môn ${bank.subjectCode} — ${bank.subjectName}`}
       </Text>
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">

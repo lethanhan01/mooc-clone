@@ -687,9 +687,9 @@ static void test_db_schema_v1_constraints_and_version(void) {
         "NOT NULL rejects exam_attempts.room_id = NULL");
 
     /* Seed subject + bank + 2 questions + options + room + attempt to test composite FK & trigger */
-    ASSERT_TRUE(db_run_sql("INSERT INTO semesters (id, code, label, is_current) VALUES (1, 'HK1', 'HK1', 1);") == 0, "seed sem");
+    ASSERT_TRUE(db_run_sql("INSERT INTO semesters (id, code, is_current) VALUES (1, 'HK1', 1);") == 0, "seed sem");
     ASSERT_TRUE(db_run_sql("INSERT INTO subjects (id, code, name, semester_id) VALUES (1, 'S1', 'Sub1', 1);") == 0, "seed sub");
-    ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, name, subject_id, owner_id) VALUES (1, 'B1', 1, 1);") == 0, "seed bank");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, subject_id, owner_id) VALUES (1, 1, 1);") == 0, "seed bank");
     ASSERT_TRUE(db_run_sql("INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content) VALUES (1, 1, 'T1', 'EASY', 'SINGLE_CHOICE', 'Q1');") == 0, "seed q1");
     ASSERT_TRUE(db_run_sql("INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content) VALUES (2, 1, 'T1', 'EASY', 'SINGLE_CHOICE', 'Q2');") == 0, "seed q2");
     ASSERT_TRUE(db_run_sql("INSERT INTO question_options (id, question_id, content, position, is_correct) VALUES (10, 1, 'A', 1, 1);") == 0, "seed opt10");
@@ -1188,23 +1188,23 @@ static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "teacher login");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 1. Semesters CRUD */
-    req = json_pack("{s:s, s:s, s:s, s:b}", "action", "create-semester", "code", "2025.1", "label", "HK1 2025", "isCurrent", 1);
+    /* 1. Semesters CRUD (no redundant label column) */
+    req = json_pack("{s:s, s:s, s:b}", "action", "create-semester", "code", "2025-1", "isCurrent", 1);
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sem1");
     int sem1_id = jint(out, "id", 0);
-    ASSERT_TRUE(sem1_id > 0 && jint(out, "isCurrent", 0) == 1, "sem1 isCurrent");
+    ASSERT_TRUE(sem1_id > 0 && jint(out, "isCurrent", 0) == 1 && !jhas(out, "label"), "sem1 isCurrent, no label");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:s, s:s, s:s, s:b}", "action", "create-semester", "code", "2025.2", "label", "HK2 2025", "isCurrent", 1);
+    req = json_pack("{s:s, s:s, s:b}", "action", "create-semester", "code", "2025-2", "isCurrent", 1);
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sem2");
     int sem2_id = jint(out, "id", 0);
     ASSERT_TRUE(sem2_id > 0 && jint(out, "isCurrent", 0) == 1, "sem2 isCurrent");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* Update semester label */
-    req = json_pack("{s:s, s:i, s:s}", "action", "update-semester", "semesterId", sem2_id, "label", "HK2 2025-2026");
+    /* Update semester code */
+    req = json_pack("{s:s, s:i, s:s}", "action", "update-semester", "semesterId", sem2_id, "code", "2025-2A");
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "update sem2");
-    ASSERT_TRUE(strcmp(jstr(out, "label", ""), "HK2 2025-2026") == 0, "sem2 label updated");
+    ASSERT_TRUE(strcmp(jstr(out, "code", ""), "2025-2A") == 0, "sem2 code updated");
     json_decref(req); json_decref(out); out = NULL;
 
     /* 2. Same subject code allowed in different semesters, blocked in same semester */
@@ -1227,7 +1227,7 @@ static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     /* Block 2nd bank for same subject & block clone-bank */
-    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Second Bank", "subjectId", sub1_id);
+    req = json_pack("{s:s, s:i}", "action", "create-bank", "subjectId", sub1_id);
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 0, "reject 2nd bank for subject");
     json_decref(req); json_decref(out); out = NULL;
 

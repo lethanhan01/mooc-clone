@@ -16,7 +16,6 @@ import {
   useDeleteQuestionMutation,
   useQuestionsByBankQuery,
   useUpdateBankMutation,
-  useUpdateSubjectMutation,
 } from '@/api'
 import { exportQuestionsToExcel } from '@/utils/excel'
 import { toast } from '@/utils/toast'
@@ -36,7 +35,6 @@ export default function TeacherQuestionBankDetailPage() {
   const { data: bank, isLoading: isBankLoading } = useBankDetailQuery(bankId)
   const { data: fetchedQuestions = [], isLoading: isQuestionsLoading } = useQuestionsByBankQuery(bankId)
   const updateBankMutation = useUpdateBankMutation()
-  const updateSubjectMutation = useUpdateSubjectMutation()
   const deleteQuestionMutation = useDeleteQuestionMutation()
 
   const [keyword, setKeyword] = useState('')
@@ -44,12 +42,11 @@ export default function TeacherQuestionBankDetailPage() {
   const [difficultyFilter, setDifficultyFilter] = useState('')
   const [topicFilter, setTopicFilter] = useState('')
   const [deleteQuestionId, setDeleteQuestionId] = useState<number | null>(null)
-  const [metaDraft, setMetaDraft] = useState<{ bankId: string; bankName: string; subjectName: string } | null>(null)
-  const [metaErrors, setMetaErrors] = useState<{ bankName?: string; subjectName?: string }>({})
+  const [metaDraft, setMetaDraft] = useState<{ bankId: string; description: string; tags: string } | null>(null)
 
   const bankQuestions = bank?.questions?.length ? bank.questions : fetchedQuestions
-  const bankName = metaDraft?.bankId === bankId ? metaDraft.bankName : (bank?.name ?? '')
-  const subjectName = metaDraft?.bankId === bankId ? metaDraft.subjectName : (bank?.subjectName ?? '')
+  const description = metaDraft?.bankId === bankId ? metaDraft.description : (bank?.description ?? '')
+  const tagsText = metaDraft?.bankId === bankId ? metaDraft.tags : (bank?.tags.join(', ') ?? '')
 
   if (isBankLoading || isQuestionsLoading) return <PageStateCard message="Đang tải chi tiết bộ câu hỏi..." />
   if (!bank) {
@@ -68,20 +65,16 @@ export default function TeacherQuestionBankDetailPage() {
   async function handleSaveMeta(e: React.FormEvent) {
     e.preventDefault()
     if (!bank) return
-    const nextBankName = bankName.trim()
-    const nextSubjectName = subjectName.trim()
-    const nextErrors: { bankName?: string; subjectName?: string } = {}
-    if (!nextBankName) nextErrors.bankName = 'Nhập tên bộ đề'
-    if (!nextSubjectName) nextErrors.subjectName = 'Nhập tên môn học'
-    setMetaErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
-
     try {
-      await updateBankMutation.mutateAsync({ id: bank.id, name: nextBankName, subjectName: nextSubjectName })
-      if (bank.subjectId) await updateSubjectMutation.mutateAsync({ subjectId: bank.subjectId, name: nextSubjectName })
-      toast.success('Đã lưu tên bộ đề và môn học')
+      await updateBankMutation.mutateAsync({
+        id: bank.id,
+        description: description.trim(),
+        tags: tagsText.split(',').map((t) => t.trim()).filter(Boolean),
+      })
+      setMetaDraft(null)
+      toast.success('Đã lưu mô tả và tags của ngân hàng câu hỏi')
     } catch {
-      toast.error('Không thể cập nhật thông tin bộ đề')
+      toast.error('Không thể cập nhật thông tin ngân hàng câu hỏi')
     }
   }
 
@@ -93,23 +86,23 @@ export default function TeacherQuestionBankDetailPage() {
         <div className="min-w-0 flex-1">
           <Heading level={1} className="text-lg font-bold">{bank.subjectCode} — {bank.subjectName}</Heading>
           <Text size="sm" tone="muted">
-            {[bank.semesterCode ? `Kỳ ${bank.semesterCode}` : null, bank.name !== bank.subjectName ? bank.name : null, bank.description].filter(Boolean).join(' · ')}
+            {[bank.semesterCode ? `Học kỳ ${bank.semesterCode}` : null, bank.description].filter(Boolean).join(' · ')}
           </Text>
-          <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật thông tin bộ đề" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
-            <FormField id="bank-name" label="Tên bộ đề" error={metaErrors.bankName} required className="sm:min-w-56 sm:flex-1">
+          <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật mô tả và tags ngân hàng" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
+            <FormField id="bank-desc" label="Mô tả ngân hàng" className="sm:min-w-56 sm:flex-1">
               <Input
-                id="bank-name"
-                value={bankName}
-                onChange={(e) => { setMetaDraft({ bankId, bankName: e.target.value, subjectName }); setMetaErrors((p) => ({ ...p, bankName: undefined })) }}
-                required
+                id="bank-desc"
+                value={description}
+                placeholder="Mô tả ngắn gọn về ngân hàng môn học"
+                onChange={(e) => setMetaDraft({ bankId, description: e.target.value, tags: tagsText })}
               />
             </FormField>
-            <FormField id="bank-subject-name" label="Tên môn học" error={metaErrors.subjectName} required className="sm:min-w-56 sm:flex-1">
+            <FormField id="bank-tags" label="Tags (cách nhau bởi dấu phẩy)" className="sm:min-w-56 sm:flex-1">
               <Input
-                id="bank-subject-name"
-                value={subjectName}
-                onChange={(e) => { setMetaDraft({ bankId, bankName, subjectName: e.target.value }); setMetaErrors((p) => ({ ...p, subjectName: undefined })) }}
-                required
+                id="bank-tags"
+                value={tagsText}
+                placeholder="giữa kỳ, cuối kỳ"
+                onChange={(e) => setMetaDraft({ bankId, description, tags: e.target.value })}
               />
             </FormField>
             <SubmitButton variant="outline" size="sm" className="min-h-11 shrink-0" loading={updateBankMutation.isPending}>

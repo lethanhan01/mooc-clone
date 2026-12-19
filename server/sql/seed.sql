@@ -21,10 +21,10 @@ INSERT OR IGNORE INTO users (id, username, email, password_hash, salt, display_n
 -- ============================================================================
 -- 2. Semesters, Subjects & Question Banks
 -- ============================================================================
-INSERT OR IGNORE INTO semesters (id, code, label, is_current) VALUES
-(1, '2025-2', 'Học kỳ 2025-2', 1),
-(2, '2025-1', 'Học kỳ 2025-1', 0),
-(3, '2024-2', 'Học kỳ 2024-2', 0);
+INSERT OR IGNORE INTO semesters (id, code, is_current) VALUES
+(1, '2025-2', 1),
+(2, '2025-1', 0),
+(3, '2024-2', 0);
 
 INSERT OR IGNORE INTO subjects (id, code, name, semester_id, department) VALUES
 (1, 'IT4062', 'Lập trình mạng',                      1, 'Trường CNTT&TT'),
@@ -33,10 +33,12 @@ INSERT OR IGNORE INTO subjects (id, code, name, semester_id, department) VALUES
 (4, 'IT4409', 'Công nghệ Web và dịch vụ trực tuyến', 1, 'Trường CNTT&TT'),
 (5, 'IT4015', 'Nhập môn An toàn thông tin',          2, 'Trường CNTT&TT');
 
-INSERT OR IGNORE INTO question_banks (id, name, subject_id, description, tags, owner_id, updated_at) VALUES
-(1, 'Ngân hàng IT4062 — TCP & Socket C11', 1, 'Bộ câu hỏi lập trình mạng POSIX, framing và đa luồng',  'Mạng máy tính, TCP, POSIX',  1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(2, 'Ngân hàng IT3090 — SQLite & 3NF',     2, 'Bộ câu hỏi thiết kế CSDL chuẩn 3NF và WAL',            'Cơ sở dữ liệu, SQLite, 3NF', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(3, 'Ngân hàng Kiến trúc, Web & Bảo mật',  3, 'Tổng hợp Kiến trúc máy tính, Web và An toàn thông tin', 'Kiến trúc, Web, Security',   2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
+INSERT OR IGNORE INTO question_banks (id, subject_id, description, tags, owner_id, updated_at) VALUES
+(1, 1, 'Bộ câu hỏi lập trình mạng POSIX, framing và đa luồng',  'Mạng máy tính, TCP, POSIX',  1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(2, 2, 'Bộ câu hỏi thiết kế CSDL chuẩn 3NF và WAL',            'Cơ sở dữ liệu, SQLite, 3NF', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(3, 3, 'Tổng hợp Kiến trúc máy tính, Web và An toàn thông tin', 'Kiến trúc, Web, Security',   2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
+(4, 4, 'Ngân hàng câu hỏi Công nghệ Web và dịch vụ trực tuyến', 'Web, React, HTTP',           1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
+(5, 5, 'Ngân hàng câu hỏi Nhập môn An toàn thông tin',          'An toàn thông tin, Crypto',  2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
 
 -- ============================================================================
 -- 3. Questions (20 câu SINGLE_CHOICE) & Question Options (80 đáp án)

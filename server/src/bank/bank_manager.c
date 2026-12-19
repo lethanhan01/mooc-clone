@@ -33,7 +33,7 @@ static void parse_tags_to_csv(const json_t *req, char *out, int out_sz) {
 /* Đọc thông tin 1 kỳ học theo id */
 static json_t *build_semester_json(int semester_id) {
     sqlite3_stmt *st = db_prepare(
-        "SELECT id, code, label, is_current FROM semesters WHERE id = ? LIMIT 1;");
+        "SELECT id, code, is_current FROM semesters WHERE id = ? LIMIT 1;");
     db_set_int(st, 1, semester_id);
     if (!st) return NULL;
     json_t *sem = NULL;
@@ -41,8 +41,7 @@ static json_t *build_semester_json(int semester_id) {
         sem = json_object();
         jset_int(sem, "id", db_read_int(st, 0));
         jset_str(sem, "code", db_read_text(st, 1));
-        jset_str(sem, "label", db_read_text(st, 2));
-        jset_bool(sem, "isCurrent", db_read_int(st, 3));
+        jset_bool(sem, "isCurrent", db_read_int(st, 2));
     }
     db_close_stmt(st);
     return sem;
@@ -77,9 +76,9 @@ static json_t *build_subject_json(int subject_id) {
 /* Đọc thông tin 1 bộ đề (question_bank) theo id và đếm thêm số câu hỏi đang hoạt động */
 static json_t *build_bank_json(int bank_id) {
     sqlite3_stmt *st = db_prepare(
-        "SELECT qb.id, qb.name, qb.subject_id, s.code, s.name, "
+        "SELECT qb.id, qb.subject_id, s.code, s.name, "
         "       qb.description, qb.tags, qb.updated_at, "
-        "       s.semester_id, sem.code, sem.label "
+        "       s.semester_id, sem.code "
         "FROM question_banks qb "
         "JOIN subjects s ON s.id = qb.subject_id "
         "JOIN semesters sem ON sem.id = s.semester_id "
@@ -92,7 +91,7 @@ static json_t *build_bank_json(int bank_id) {
         /* Tách chuỗi tags "a, b, c" thành mảng JSON ["a", "b", "c"] */
         json_t *tags_arr = json_array();
         char buf[512];
-        snprintf(buf, sizeof(buf), "%s", db_read_text(st, 6));
+        snprintf(buf, sizeof(buf), "%s", db_read_text(st, 5));
         if (buf[0]) {
             char *tok = strtok(buf, ",");
             while (tok != NULL) {
@@ -106,16 +105,14 @@ static json_t *build_bank_json(int bank_id) {
 
         bank = json_object();
         jset_int(bank, "id", db_read_int(st, 0));
-        jset_str(bank, "name", db_read_text(st, 1));
-        jset_int(bank, "subjectId", db_read_int(st, 2));
-        jset_str(bank, "subjectCode", db_read_text(st, 3));
-        jset_str(bank, "subjectName", db_read_text(st, 4));
-        jset_str(bank, "description", db_read_text(st, 5));
+        jset_int(bank, "subjectId", db_read_int(st, 1));
+        jset_str(bank, "subjectCode", db_read_text(st, 2));
+        jset_str(bank, "subjectName", db_read_text(st, 3));
+        jset_str(bank, "description", db_read_text(st, 4));
         jset_obj(bank, "tags", tags_arr);
-        jset_str(bank, "updatedAt", db_read_text(st, 7));
-        jset_int(bank, "semesterId", db_read_int(st, 8));
-        jset_str(bank, "semesterCode", db_read_text(st, 9));
-        jset_str(bank, "semesterLabel", db_read_text(st, 10));
+        jset_str(bank, "updatedAt", db_read_text(st, 6));
+        jset_int(bank, "semesterId", db_read_int(st, 7));
+        jset_str(bank, "semesterCode", db_read_text(st, 8));
     }
     db_close_stmt(st);
 
@@ -178,13 +175,12 @@ int handle_bank_list(ClientSession *cli, const json_t *req,
     /* Nhánh 1: Trả danh mục học kỳ và môn học (kèm bankId và số câu hỏi) */
     if (strcmp(type, "semesters-subjects") == 0) {
         json_t *semesters = json_array();
-        sqlite3_stmt *st = db_prepare("SELECT id, code, label, is_current FROM semesters ORDER BY id ASC;");
+        sqlite3_stmt *st = db_prepare("SELECT id, code, is_current FROM semesters ORDER BY id ASC;");
         while (db_next_row(st)) {
             json_t *sem = json_object();
             jset_int(sem, "id", db_read_int(st, 0));
             jset_str(sem, "code", db_read_text(st, 1));
-            jset_str(sem, "label", db_read_text(st, 2));
-            jset_bool(sem, "isCurrent", db_read_int(st, 3));
+            jset_bool(sem, "isCurrent", db_read_int(st, 2));
             json_array_append_new(semesters, sem);
         }
         db_close_stmt(st);
@@ -275,10 +271,9 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
     /* === CRUD Kỳ học (semesters) === */
     if (strcmp(action, "create-semester") == 0) {
         const char *code = jstr(req, "code", "");
-        const char *label = jstr(req, "label", "");
         int is_cur = jint(req, "isCurrent", 0) != 0 ? 1 : 0;
-        if (!code[0] || !label[0]) {
-            snprintf(err, err_sz, "Vui lòng nhập mã kỳ học và tên kỳ học");
+        if (!code[0]) {
+            snprintf(err, err_sz, "Vui lòng nhập mã kỳ học");
             return 0;
         }
         int existing_cnt = db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM semesters;"));
@@ -292,10 +287,9 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
                 return 0;
             }
         }
-        sqlite3_stmt *ins = db_prepare("INSERT INTO semesters (code, label, is_current) VALUES (?, ?, ?);");
+        sqlite3_stmt *ins = db_prepare("INSERT INTO semesters (code, is_current) VALUES (?, ?);");
         db_set_text(ins, 1, code);
-        db_set_text(ins, 2, label);
-        db_set_int(ins, 3, is_cur);
+        db_set_int(ins, 2, is_cur);
         int sem_id = db_insert_and_close(ins);
         if (sem_id <= 0) {
             db_run_sql("ROLLBACK;");
@@ -311,7 +305,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         int sem_id = jint(req, "semesterId", 0);
         if (sem_id <= 0) sem_id = jint(req, "id", 0);
         const char *code = jstr(req, "code", NULL);
-        const char *label = jstr(req, "label", NULL);
         int has_cur = jhas(req, "isCurrent");
         int is_cur = jint(req, "isCurrent", 0) != 0 ? 1 : 0;
         if (sem_id <= 0) {
@@ -330,11 +323,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         if (ok && code && code[0]) {
             sqlite3_stmt *st = db_prepare("UPDATE semesters SET code = ? WHERE id = ?;");
             db_set_text(st, 1, code); db_set_int(st, 2, sem_id);
-            if (db_run_and_close(st) < 0) ok = 0;
-        }
-        if (ok && label && label[0]) {
-            sqlite3_stmt *st = db_prepare("UPDATE semesters SET label = ? WHERE id = ?;");
-            db_set_text(st, 1, label); db_set_int(st, 2, sem_id);
             if (db_run_and_close(st) < 0) ok = 0;
         }
         if (ok && has_cur) {
@@ -395,7 +383,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         const char *name = jstr(req, "name", "");
         const char *dept = jstr(req, "department", "CNTT");
         const char *desc = jstr(req, "description", "");
-        const char *bank_name = jstr(req, "bankName", "");
         int sem_id = jint(req, "semesterId", 0);
         char tags_buf[512];
         parse_tags_to_csv(req, tags_buf, sizeof(tags_buf));
@@ -408,7 +395,7 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             sem_id = db_get_int_and_close(db_prepare("SELECT id FROM semesters ORDER BY is_current DESC, id ASC LIMIT 1;"));
         }
         if (sem_id <= 0) {
-            sem_id = db_insert_and_close(db_prepare("INSERT INTO semesters (code, label, is_current) VALUES ('HK1', 'Học kỳ hiện tại', 1);"));
+            sem_id = db_insert_and_close(db_prepare("INSERT INTO semesters (code, is_current) VALUES ('HK1', 1);"));
         } else {
             sqlite3_stmt *chk_sem = db_prepare("SELECT COUNT(*) FROM semesters WHERE id = ?;");
             db_set_int(chk_sem, 1, sem_id);
@@ -418,7 +405,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             }
         }
         if (!dept[0]) dept = "CNTT";
-        if (!bank_name[0]) bank_name = name;
 
         db_run_sql("BEGIN IMMEDIATE;");
         sqlite3_stmt *ins = db_prepare("INSERT INTO subjects (code, name, semester_id, department) VALUES (?, ?, ?, ?);");
@@ -434,14 +420,13 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         }
 
         sqlite3_stmt *ins_b = db_prepare(
-            "INSERT INTO question_banks (name, subject_id, description, tags, owner_id, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?);");
-        db_set_text(ins_b, 1, bank_name);
-        db_set_int(ins_b, 2, sid);
-        db_set_text(ins_b, 3, desc);
-        db_set_text(ins_b, 4, tags_buf);
-        db_set_int_or_null(ins_b, 5, teacher_id);
-        db_set_text(ins_b, 6, now_iso);
+            "INSERT INTO question_banks (subject_id, description, tags, owner_id, updated_at) "
+            "VALUES (?, ?, ?, ?, ?);");
+        db_set_int(ins_b, 1, sid);
+        db_set_text(ins_b, 2, desc);
+        db_set_text(ins_b, 3, tags_buf);
+        db_set_int_or_null(ins_b, 4, teacher_id);
+        db_set_text(ins_b, 5, now_iso);
         int new_bank_id = db_insert_and_close(ins_b);
         if (new_bank_id <= 0) {
             db_run_sql("ROLLBACK;");
@@ -534,7 +519,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
 
     /* Tạo bộ đề mới (giữ tương thích nhưng ép bất biến 1 môn = 1 ngân hàng) */
     if (strcmp(action, "create-bank") == 0) {
-        const char *name = jstr(req, "name", "");
         int subject_id = jint(req, "subjectId", 0);
         const char *desc = jstr(req, "description", "");
         char tags_buf[512];
@@ -544,8 +528,8 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             snprintf(err, err_sz, "Vui lòng đăng nhập tài khoản giáo viên");
             return 0;
         }
-        if (!name[0] || subject_id <= 0) {
-            snprintf(err, err_sz, "Vui lòng nhập tên ngân hàng và chọn môn học");
+        if (subject_id <= 0) {
+            snprintf(err, err_sz, "Vui lòng chọn môn học");
             return 0;
         }
         sqlite3_stmt *chk = db_prepare("SELECT COUNT(*) FROM question_banks WHERE subject_id = ?;");
@@ -555,14 +539,13 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             return 0;
         }
         sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO question_banks (name, subject_id, description, tags, owner_id, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?);");
-        db_set_text(ins, 1, name);
-        db_set_int(ins, 2, subject_id);
-        db_set_text(ins, 3, desc);
-        db_set_text(ins, 4, tags_buf);
-        db_set_int(ins, 5, teacher_id);
-        db_set_text(ins, 6, now_iso);
+            "INSERT INTO question_banks (subject_id, description, tags, owner_id, updated_at) "
+            "VALUES (?, ?, ?, ?, ?);");
+        db_set_int(ins, 1, subject_id);
+        db_set_text(ins, 2, desc);
+        db_set_text(ins, 3, tags_buf);
+        db_set_int(ins, 4, teacher_id);
+        db_set_text(ins, 5, now_iso);
         int new_id = db_insert_and_close(ins);
         if (new_id <= 0) {
             snprintf(err, err_sz, "Không thể tạo ngân hàng câu hỏi");
@@ -579,9 +562,8 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    /* Cập nhật thông tin bộ đề (chỉ sửa trường nào client gửi lên) */
+    /* Cập nhật thông tin ngân hàng (mô tả, tags; vẫn hỗ trợ subjectName nếu gửi kèm) */
     if (strcmp(action, "update-bank") == 0) {
-        const char *name = jstr(req, "name", NULL);
         const char *sub_name = jstr(req, "subjectName", NULL);
         const char *desc = jstr(req, "description", NULL);
         char tags_buf[512];
@@ -594,11 +576,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         db_run_sql("BEGIN IMMEDIATE;");
         int ok = 1;
         sqlite3_stmt *st = NULL;
-        if (ok && name && name[0]) {
-            st = db_prepare("UPDATE question_banks SET name = ? WHERE id = ?;");
-            db_set_text(st, 1, name); db_set_int(st, 2, bank_id);
-            if (db_run_and_close(st) < 0) ok = 0;
-        }
         if (ok && desc) {
             st = db_prepare("UPDATE question_banks SET description = ? WHERE id = ?;");
             db_set_text(st, 1, desc); db_set_int(st, 2, bank_id);
@@ -626,7 +603,7 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         }
         if (!ok) {
             db_run_sql("ROLLBACK;");
-            snprintf(err, err_sz, "Không thể cập nhật bộ đề");
+            snprintf(err, err_sz, "Không thể cập nhật ngân hàng câu hỏi");
             return 0;
         }
         db_run_sql("COMMIT;");

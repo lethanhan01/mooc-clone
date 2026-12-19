@@ -40,7 +40,6 @@ export default function TeacherAcademicPage() {
   const [showSemForm, setShowSemForm] = useState(false)
   const [editingSemester, setEditingSemester] = useState<SemesterDto | null>(null)
   const [semCode, setSemCode] = useState('')
-  const [semLabel, setSemLabel] = useState('')
   const [semIsCurrent, setSemIsCurrent] = useState(false)
   const [deleteSemTarget, setDeleteSemTarget] = useState<SemesterDto | null>(null)
 
@@ -71,7 +70,6 @@ export default function TeacherAcademicPage() {
   function openCreateSemester() {
     setEditingSemester(null)
     setSemCode('')
-    setSemLabel('')
     setSemIsCurrent(semesters.length === 0)
     setShowSemForm(true)
   }
@@ -79,15 +77,14 @@ export default function TeacherAcademicPage() {
   function openEditSemester(sem: SemesterDto) {
     setEditingSemester(sem)
     setSemCode(sem.code)
-    setSemLabel(sem.label)
     setSemIsCurrent(sem.isCurrent)
     setShowSemForm(true)
   }
 
   async function handleSaveSemester(e: React.FormEvent) {
     e.preventDefault()
-    if (!semCode.trim() || !semLabel.trim()) {
-      toast.error('Vui lòng nhập đầy đủ mã kỳ học và tên kỳ học')
+    if (!semCode.trim()) {
+      toast.error('Vui lòng nhập mã kỳ học')
       return
     }
     try {
@@ -95,18 +92,16 @@ export default function TeacherAcademicPage() {
         const updated = await updateSemesterMutation.mutateAsync({
           semesterId: editingSemester.id,
           code: semCode.trim().toUpperCase(),
-          label: semLabel.trim(),
           isCurrent: semIsCurrent,
         })
-        toast.success(`Đã cập nhật kỳ học ${updated.code}`)
+        toast.success(`Đã cập nhật Học kỳ ${updated.code}`)
       } else {
         const created = await createSemesterMutation.mutateAsync({
           code: semCode.trim().toUpperCase(),
-          label: semLabel.trim(),
           isCurrent: semIsCurrent,
         })
         setSelectedSemesterId(created.id)
-        toast.success(`Đã thêm kỳ học ${created.code}`)
+        toast.success(`Đã thêm Học kỳ ${created.code}`)
       }
       setShowSemForm(false)
       setEditingSemester(null)
@@ -195,14 +190,11 @@ export default function TeacherAcademicPage() {
         {showSemForm && (
           <Form onSubmit={(e) => void handleSaveSemester(e)} noValidate className="rounded-lg border border-line-subtle p-3">
             <Heading level={3} className="mb-2 text-sm font-semibold">
-              {editingSemester ? `Chỉnh sửa kỳ học ${editingSemester.code}` : 'Thêm kỳ học mới'}
+              {editingSemester ? `Chỉnh sửa Học kỳ ${editingSemester.code}` : 'Thêm kỳ học mới'}
             </Heading>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="max-w-sm">
               <FormField id="sem-code" label="Mã kỳ học" required>
-                <Input id="sem-code" value={semCode} onChange={(e) => setSemCode(e.target.value)} placeholder="VD: 2025.2" />
-              </FormField>
-              <FormField id="sem-label" label="Tên kỳ học" required className="sm:col-span-2">
-                <Input id="sem-label" value={semLabel} onChange={(e) => setSemLabel(e.target.value)} placeholder="VD: Học kỳ 2 năm học 2025-2026" />
+                <Input id="sem-code" value={semCode} onChange={(e) => setSemCode(e.target.value)} placeholder="VD: 2025-2" />
               </FormField>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -244,11 +236,10 @@ export default function TeacherAcademicPage() {
                     className="mb-2 text-left"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-fg-primary">{sem.code}</span>
+                      <span className="font-semibold text-fg-primary">Học kỳ {sem.code}</span>
                       {sem.isCurrent && <Badge tone="success" size="sm">Hiện tại</Badge>}
                       <Badge tone="neutral" size="sm">{count} môn</Badge>
                     </div>
-                    <Text size="xs" tone="muted" className="mt-0.5 block">{sem.label}</Text>
                   </button>
                   <div className="flex flex-wrap gap-1.5">
                     <Button type="button" variant="outline" size="sm" leftIcon={<Pencil size={12} />} onClick={() => openEditSemester(sem)}>
@@ -270,7 +261,7 @@ export default function TeacherAcademicPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <Heading level={2} className="text-base font-bold">
-              Môn học {activeSemester ? `— ${activeSemester.code} (${activeSemester.label})` : ''} ({semesterSubjects.length})
+              Môn học {activeSemester ? `— Học kỳ ${activeSemester.code}` : ''} ({semesterSubjects.length})
             </Heading>
             <Text size="xs" tone="muted">
               Thêm môn học mới sẽ tự động khởi tạo ngân hàng câu hỏi tương ứng (1-1)
@@ -375,7 +366,7 @@ export default function TeacherAcademicPage() {
         open={Boolean(deleteSemTarget)}
         onClose={() => setDeleteSemTarget(null)}
         title="Xóa kỳ học?"
-        description={`Xác nhận xóa kỳ học “${deleteSemTarget?.code ?? ''} — ${deleteSemTarget?.label ?? ''}”. Chỉ xóa được khi kỳ không còn môn học nào.`}
+        description={`Xác nhận xóa Học kỳ “${deleteSemTarget?.code ?? ''}”. Chỉ xóa được khi kỳ không còn môn học nào.`}
         confirmLabel="Xóa kỳ học"
         cancelLabel="Hủy"
         variant="danger"
