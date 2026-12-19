@@ -522,6 +522,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
 
     *out = json_object();
     jset_bool(*out, "saved", 1);
+    jset_str(*out, "answeredAt", sel_cnt > 0 ? now_iso : NULL);
     return *out != NULL;
 }
 

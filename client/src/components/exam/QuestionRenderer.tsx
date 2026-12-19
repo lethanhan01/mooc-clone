@@ -1,8 +1,5 @@
-import { ChevronLeft, ChevronRight, Eye, EyeOff, Flag } from 'lucide-react'
-import { Badge } from '@/components/ui/Badge'
-import { Card } from '@/components/ui/Card'
+import { Eye, EyeOff, Flag } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
-import { Heading } from '@/components/ui/Typography'
 import { cn } from '@/utils/cn'
 import type { AttemptQuestionResponse } from '@/types'
 import { normalizeQuestionType } from './exam-session.utils'
@@ -10,16 +7,17 @@ import { normalizeQuestionType } from './exam-session.utils'
 export interface QuestionRendererProps {
   question: AttemptQuestionResponse
   questionIndex: number
-  totalQuestions: number
   selectedOptionId?: number
   selectedOptionIds?: number[]
+  canSubmit: boolean
+  isSubmitting: boolean
   isFlagged: boolean
+  isPendingOffline?: boolean
   allowRevealAnswer?: boolean
   isAnswerRevealed?: boolean
   onSelectSingle: (optionId: number) => void
   onToggleMulti: (optionId: number) => void
-  onPrev: () => void
-  onNext: () => void
+  onSubmitQuestion: () => void
   onToggleFlag: () => void
   onToggleRevealAnswer?: () => void
 }
@@ -27,113 +25,125 @@ export interface QuestionRendererProps {
 export function QuestionRenderer({
   question,
   questionIndex,
-  totalQuestions,
   selectedOptionId,
   selectedOptionIds = [],
+  canSubmit,
+  isSubmitting,
   isFlagged,
+  isPendingOffline = false,
   allowRevealAnswer = false,
   isAnswerRevealed = false,
   onSelectSingle,
   onToggleMulti,
-  onPrev,
-  onNext,
+  onSubmitQuestion,
   onToggleFlag,
   onToggleRevealAnswer,
 }: Readonly<QuestionRendererProps>) {
   const kind = normalizeQuestionType(question.questionType)
 
   return (
-    <Card as="article" className="space-y-4 rounded-xl border-line-subtle bg-surface-card p-5 shadow-none sm:p-6">
-      <header className="flex items-start justify-between gap-2">
-        <Heading level={2} className="text-base font-semibold leading-relaxed">
-          {question.content}
-        </Heading>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Badge tone="info" size="sm">
-            {kind === 'MULTI' ? 'Nhiều đáp án' : 'Một đáp án'}
-          </Badge>
-          <Badge tone="neutral" size="sm">
-            {question.difficulty}
-          </Badge>
+    <article id={`question-${question.id}`} className="scroll-mt-24 py-6 first:pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center rounded-full bg-action-primary px-3.5 py-1 text-sm font-bold text-white">
+            Câu {questionIndex + 1}
+          </span>
+          {kind === 'MULTI' ? (
+            <span className="text-xs font-medium text-fg-muted">(Chọn nhiều đáp án)</span>
+          ) : null}
         </div>
-      </header>
+
+        <button
+          type="button"
+          onClick={onToggleFlag}
+          aria-pressed={isFlagged}
+          className={cn(
+            'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+            isFlagged
+              ? 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              : 'border-line-subtle bg-transparent text-fg-muted hover:border-amber-400 hover:text-amber-700'
+          )}
+        >
+          <Flag size={13} className={isFlagged ? 'fill-amber-500 text-amber-600' : undefined} />
+          {isFlagged ? 'Đã đánh dấu' : 'Đánh dấu'}
+        </button>
+      </div>
+
+      <p className="mt-2 mb-0 text-sm text-fg-secondary">
+        {allowRevealAnswer ? '1 điểm (luyện tập)' : '1 điểm (tính điểm, ẩn kết quả)'}
+      </p>
+
+      <p className="mt-3 mb-4 whitespace-pre-line text-[15px] leading-relaxed text-fg-primary">
+        {question.content}
+      </p>
 
       <fieldset className="m-0 space-y-2 border-0 p-0">
-        <legend className="sr-only">Chọn đáp án</legend>
-        {question.options.map((opt, oi) => {
+        <legend className="sr-only">Chọn đáp án cho câu {questionIndex + 1}</legend>
+        {question.options.map((opt) => {
           const selected =
             kind === 'MULTI' ? selectedOptionIds.includes(opt.id) : selectedOptionId === opt.id
           const showCorrect = isAnswerRevealed && Boolean(opt.isCorrect)
           const showWrong = isAnswerRevealed && selected && !opt.isCorrect
+
           return (
-            <Button
+            <label
               key={opt.id}
-              type="button"
-              variant={selected && !showCorrect && !showWrong ? 'primary' : 'outline'}
               className={cn(
-                'h-auto min-h-11 w-full justify-start whitespace-normal py-3 text-left',
-                showCorrect && 'border-status-success-fg/60 bg-status-success-bg/50 font-semibold text-fg-primary',
-                showWrong && 'border-status-danger-fg/60 bg-status-danger-bg/40 text-fg-primary'
+                'flex cursor-pointer items-start gap-3 rounded-lg px-2 py-1.5 text-[15px] leading-snug text-fg-primary transition-colors hover:bg-surface-card-hover',
+                showCorrect && 'bg-status-success-bg/50 font-medium',
+                showWrong && 'bg-status-danger-bg/40'
               )}
-              onClick={() => (kind === 'MULTI' ? onToggleMulti(opt.id) : onSelectSingle(opt.id))}
             >
-              <strong className="mr-2">
-                {kind === 'MULTI' ? (selected ? '☑' : '☐') : ''} {String.fromCodePoint(65 + oi)}.
-              </strong>{' '}
+              <input
+                type={kind === 'MULTI' ? 'checkbox' : 'radio'}
+                name={`question-${question.id}`}
+                checked={selected}
+                onChange={() => (kind === 'MULTI' ? onToggleMulti(opt.id) : onSelectSingle(opt.id))}
+                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-action-primary"
+              />
               <span className="flex-1">{opt.content}</span>
-              {showCorrect ? <span className="ml-2 text-xs font-semibold text-status-success-fg">✓ Đáp án đúng</span> : null}
-              {showWrong ? <span className="ml-2 text-xs font-semibold text-status-danger-fg">✗ Chưa đúng</span> : null}
-            </Button>
+              {showCorrect ? (
+                <span className="shrink-0 text-xs font-semibold text-status-success-fg">✓ Đáp án đúng</span>
+              ) : null}
+              {showWrong ? (
+                <span className="shrink-0 text-xs font-semibold text-status-danger-fg">✗ Chưa đúng</span>
+              ) : null}
+            </label>
           )
         })}
       </fieldset>
 
-      <footer className="flex flex-wrap items-center justify-between gap-2 pt-2">
-        <div className="flex gap-2">
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={!canSubmit || isSubmitting}
+          onClick={onSubmitQuestion}
+          className={cn(
+            'rounded-md px-5 py-2 text-sm font-medium transition-colors',
+            canSubmit && !isSubmitting
+              ? 'cursor-pointer bg-action-primary text-white hover:bg-action-primary-hover'
+              : 'cursor-not-allowed bg-slate-300 text-slate-500'
+          )}
+        >
+          {isSubmitting ? 'Đang gửi...' : 'Submit'}
+        </button>
+
+        {allowRevealAnswer && onToggleRevealAnswer ? (
           <Button
             type="button"
-            variant="outline"
+            variant={isAnswerRevealed ? 'primary' : 'outline'}
             size="sm"
-            leftIcon={<ChevronLeft size={16} />}
-            disabled={questionIndex <= 0}
-            onClick={onPrev}
+            leftIcon={isAnswerRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
+            onClick={onToggleRevealAnswer}
           >
-            Trước
+            {isAnswerRevealed ? 'Ẩn đáp án' : 'Xem đáp án'}
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            rightIcon={<ChevronRight size={16} />}
-            disabled={questionIndex >= totalQuestions - 1}
-            onClick={onNext}
-          >
-            Sau
-          </Button>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {allowRevealAnswer ? (
-            <Button
-              type="button"
-              variant={isAnswerRevealed ? 'primary' : 'outline'}
-              size="sm"
-              leftIcon={isAnswerRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
-              onClick={onToggleRevealAnswer}
-            >
-              {isAnswerRevealed ? 'Ẩn đáp án' : 'Xem đáp án'}
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant={isFlagged ? 'secondary' : 'ghost'}
-            size="sm"
-            leftIcon={<Flag size={14} />}
-            onClick={onToggleFlag}
-          >
-            Đánh dấu
-          </Button>
-        </div>
-      </footer>
-    </Card>
+        ) : null}
+
+        {isPendingOffline ? (
+          <span className="text-xs font-medium text-amber-700">Đã lưu trên máy, chờ đồng bộ…</span>
+        ) : null}
+      </div>
+    </article>
   )
 }

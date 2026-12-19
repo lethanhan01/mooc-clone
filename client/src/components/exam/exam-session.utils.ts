@@ -6,14 +6,31 @@ export function normalizeQuestionType(qtype?: QuestionType | string | null): 'SI
   return 'SINGLE'
 }
 
+export function answerSignature(
+  qtype: QuestionType | string | undefined,
+  singleId?: number,
+  multiIds?: number[]
+): string {
+  const kind = normalizeQuestionType(qtype)
+  if (kind === 'MULTI') {
+    return [...(multiIds ?? [])]
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b)
+      .join(',')
+  }
+  return singleId && singleId > 0 ? String(singleId) : ''
+}
+
 export function extractInitialAnswersFromAttempt(attempt: AttemptResultResponse): {
   initialAnswers: Record<number, number>
   initialMultiAnswers: Record<number, number[]>
-  initialFlags: Record<number, boolean>
+  initialSubmitted: Record<number, string>
+  initialFlags: number[]
 } {
   const initialAnswers: Record<number, number> = {}
   const initialMultiAnswers: Record<number, number[]> = {}
-  const initialFlags: Record<number, boolean> = {}
+  const initialSubmitted: Record<number, string> = {}
+  const initialFlags: number[] = []
 
   const qMap = new Map<number, 'SINGLE' | 'MULTI'>()
   attempt.questions?.forEach((q) => {
@@ -21,9 +38,7 @@ export function extractInitialAnswersFromAttempt(attempt: AttemptResultResponse)
   })
 
   for (const ans of attempt.answers ?? []) {
-    if (ans.isFlagged) {
-      initialFlags[ans.questionId] = true
-    }
+    if (ans.isFlagged) initialFlags.push(ans.questionId)
     const qtype = qMap.get(ans.questionId) ?? 'SINGLE'
     if (qtype === 'MULTI') {
       if (ans.selectedOptionIds && ans.selectedOptionIds.length > 0) {
@@ -34,18 +49,16 @@ export function extractInitialAnswersFromAttempt(attempt: AttemptResultResponse)
     } else if (ans.selectedOptionId) {
       initialAnswers[ans.questionId] = ans.selectedOptionId
     }
+
+    if (ans.answeredAt) {
+      const sig = answerSignature(
+        qtype,
+        initialAnswers[ans.questionId],
+        initialMultiAnswers[ans.questionId]
+      )
+      if (sig) initialSubmitted[ans.questionId] = sig
+    }
   }
 
-  return { initialAnswers, initialMultiAnswers, initialFlags }
-}
-
-export function isQuestionAnswered(
-  questionId: number,
-  qtype: QuestionType | string | undefined,
-  answers: Record<number, number>,
-  multiAnswers: Record<number, number[]>
-): boolean {
-  const kind = normalizeQuestionType(qtype)
-  if (kind === 'MULTI') return (multiAnswers[questionId]?.length ?? 0) > 0
-  return answers[questionId] != null
+  return { initialAnswers, initialMultiAnswers, initialSubmitted, initialFlags }
 }
