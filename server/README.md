@@ -50,4 +50,4 @@ make test-server            # Chạy unit test server
 make clean                  # Dọn build/ của cả server và client/native
 ```
 
-Xem thêm chi tiết mã nguồn tại [TONG_HOP_FILE_C_BACKEND.md](../TONG_HOP_FILE_C_BACKEND.md).
+Xem thêm chi tiết mã nguồn tại [TONG_HOP_FILE_C_BACKEND.md](../TONG_HOP_FILE_C_BACKEND.md) và báo cáo thiết kế cơ sở dữ liệu SQLite3 tại [docs/DATABASE_DESIGN.md](../docs/DATABASE_DESIGN.md).
