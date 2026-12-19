@@ -11,6 +11,7 @@ import type {
   CreateBankRequest,
   CreateQuestionRequest,
   CreateRoomRequest,
+  CreateSubjectRequest,
   ImportQuestionsResponse,
   ImportStudentsResponse,
   LoginRequest,
@@ -24,7 +25,8 @@ import type {
   ServerStatsDto,
   StartAttemptRequest,
   StudentAccountDto,
-  StudentCsvRow,
+  StudentExcelRow,
+  SubjectDto,
   SubmitAnswerRequest,
   UpdateBankRequest,
   UpdateProfileRequest,
@@ -34,10 +36,11 @@ import type {
 
 export interface GatewayApi {
   request: <T = unknown>(msgType: number, payload?: unknown) => Promise<T>
-  configureServer?: (host: string, port: number) => Promise<{ connected: boolean; host: string; port: number }>
-  getStatus: () => Promise<{ connected: boolean; host: string; port: number }>
   onPush: (callback: (data: unknown) => void) => () => void
   isDesktop: boolean
+  readSessionFile: () => string | null
+  writeSessionFile: (jsonText: string) => boolean
+  deleteSessionFile: () => boolean
 }
 
 declare global {
@@ -59,29 +62,13 @@ export const GATEWAY_OPCODES = {
   PING: 0xfe,
 } as const
 
-const TARGET_KEY = 'mooc-gateway-server-target'
-
-function readTarget() {
-  const def = { host: '127.0.0.1', port: 8080 }
-  try {
-    const raw = sessionStorage.getItem(TARGET_KEY)
-    if (!raw) return def
-    const p = JSON.parse(raw) as { host?: string; port?: number }
-    const port = Number(p.port)
-    return {
-      host: typeof p.host === 'string' && p.host.trim() ? p.host.trim() : def.host,
-      port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : def.port,
-    }
-  } catch { return def }
-}
-
 function readAuthCtx() {
   try {
     const raw = sessionStorage.getItem(AUTH_STORAGE_KEY)
     if (!raw) return {}
-    const u = (JSON.parse(raw) as { state?: { user?: { username?: string; studentId?: string | null; token?: string } | null } })?.state?.user
+    const u = (JSON.parse(raw) as { state?: { user?: { username?: string; token?: string } | null } })?.state?.user
     if (!u) return {}
-    const username = u.username || u.studentId || undefined
+    const username = u.username || undefined
     return { ...(username ? { username } : {}), ...(u.token ? { token: u.token } : {}) }
   } catch { return {} }
 }
@@ -90,7 +77,7 @@ export const gatewayClient = {
   isDesktop: () => typeof window !== 'undefined' && !!window.gatewayApi?.isDesktop,
   async request<T = unknown>(msgType: number, payload: unknown = {}): Promise<T> {
     if (!this.isDesktop() || !window.gatewayApi) {
-      throw new Error('Vui lòng chạy ứng dụng bằng Electron Desktop (npm run desktop) để kết nối TCP trực tiếp.')
+      throw new Error('Không thể kết nối đến server (vui lòng bật server và chạy ứng dụng Desktop)')
     }
     const enriched =
       typeof payload === 'object' && payload !== null && !Array.isArray(payload)
@@ -100,14 +87,6 @@ export const gatewayClient = {
   },
   onBroadcast: (cb: (data: unknown) => void) =>
     typeof window !== 'undefined' && window.gatewayApi ? window.gatewayApi.onPush(cb) : () => {},
-  getServerTarget: readTarget,
-  async configureServer(host: string, port: number) {
-    const next = { host: host.trim() || '127.0.0.1', port: Number(port) || 8080 }
-    try { sessionStorage.setItem(TARGET_KEY, JSON.stringify(next)) } catch { /* ignore */ }
-    if (this.isDesktop() && window.gatewayApi?.configureServer) return window.gatewayApi.configureServer(next.host, next.port)
-    throw new Error('Chỉ hỗ trợ đổi kết nối TCP trên ứng dụng Desktop (npm run desktop).')
-  },
-  getStatus: async () => (typeof window !== 'undefined' && window.gatewayApi ? window.gatewayApi.getStatus() : { connected: false, ...readTarget() }),
   getServerStats: () => gatewayClient.request<ServerStatsDto>(GATEWAY_OPCODES.PING, { action: 'stats' }),
 }
 
@@ -135,7 +114,7 @@ export const queryKeys = {
   students: { all: ['students'] as const, list: () => ['students', 'list'] as const },
   attempts: {
     all: ['attempts'] as const,
-    list: (userId?: string, subject?: string) => ['attempts', 'list', userId ?? 'anon', subject ?? ''] as const,
+    list: (userId?: string) => ['attempts', 'list', userId ?? 'anon'] as const,
     detail: (id: string) => ['attempts', 'detail', id] as const,
   },
   auditLogs: { all: ['auditLogs'] as const, list: () => ['auditLogs', 'list'] as const },
@@ -159,6 +138,7 @@ function useMut<TData, TVariables>(
 export const authService = {
   register: (p: RegisterRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_REGISTER_REQ, p),
   login: (p: LoginRequest) => gatewayClient.request<AuthResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, p),
+  getMe: () => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'me' }),
   changePassword: (p: ChangePasswordRequest) => gatewayClient.request<{ success: boolean; message: string }>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'change-password', ...p }),
   updateProfile: (p: UpdateProfileRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'update-profile', ...p }),
   async logout() {
@@ -181,7 +161,7 @@ export const roomService = {
   getRoomLogs: (roomCode: string) => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'logs', roomCode }),
   assignStudentsToRoom: (roomCode: string, studentIds: number[]) =>
     gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomCode, studentIds }),
-  importAssignStudentsToRoom: (roomCode: string, students: StudentCsvRow[]) =>
+  importAssignStudentsToRoom: (roomCode: string, students: StudentExcelRow[]) =>
     gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'import-assign', roomCode, students }),
 }
 
@@ -193,7 +173,7 @@ export const attemptService = {
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
   reportTabSwitch: (attemptId: number) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'tab-switch', attemptId }),
   getResult: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, action: 'result' }),
-  getMyAttempts: (subject?: string) => gatewayClient.request<AttemptHistoryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'my-attempts', ...(subject ? { subject } : {}) }),
+  getMyAttempts: () => gatewayClient.request<AttemptHistoryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'my-attempts' }),
 }
 
 export const academicService = {
@@ -204,6 +184,7 @@ export const academicService = {
   updateBank: (p: UpdateBankRequest) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-bank', ...p }),
   cloneBank: (id: number) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'clone-bank', id }),
   deleteBank: (id: number) => gatewayClient.request(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-bank', id }),
+  createSubject: (p: CreateSubjectRequest) => gatewayClient.request<SubjectDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-subject', ...p }),
   updateSubject: (subjectId: number, name: string) => gatewayClient.request(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-subject', subjectId, name }),
   importQuestionsToBank: (bankId: number, questions: CreateQuestionRequest[]) =>
     gatewayClient.request<ImportQuestionsResponse>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'import-questions', bankId, questions }),
@@ -221,7 +202,7 @@ export const questionService = {
 
 export const studentAdminService = {
   listStudents: () => gatewayClient.request<StudentAccountDto[]>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'list' }),
-  importStudents: (students: StudentCsvRow[]) => gatewayClient.request<ImportStudentsResponse>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'import', students }),
+  importStudents: (students: StudentExcelRow[]) => gatewayClient.request<ImportStudentsResponse>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'import', students }),
   deleteStudent: (studentId: number) => gatewayClient.request(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'delete', studentId }),
 }
 
@@ -258,7 +239,7 @@ export const useLeaveRoomMutation = () => useMut(roomService.leaveRoom, [queryKe
 export const useStartRoomMutation = () => useMut(roomService.startRoom, [queryKeys.rooms.all])
 export const useFinishRoomMutation = () => useMut(roomService.finishRoom, [queryKeys.rooms.all])
 export const useAssignRoomStudentsMutation = () => useMut(({ roomCode, studentIds }: { roomCode: string; studentIds: number[] }) => roomService.assignStudentsToRoom(roomCode, studentIds), [queryKeys.rooms.all])
-export const useImportAssignRoomMutation = () => useMut(({ roomCode, students }: { roomCode: string; students: StudentCsvRow[] }) => roomService.importAssignStudentsToRoom(roomCode, students), [queryKeys.rooms.all, queryKeys.students.all])
+export const useImportAssignRoomMutation = () => useMut(({ roomCode, students }: { roomCode: string; students: StudentExcelRow[] }) => roomService.importAssignStudentsToRoom(roomCode, students), [queryKeys.rooms.all, queryKeys.students.all])
 
 export const useAcademicCatalogQuery = () => useQuery({ queryKey: queryKeys.academic.catalog(), queryFn: academicService.getCatalog })
 export const useBanksListQuery = (subjectId?: number) => useQuery({ queryKey: queryKeys.banks.list(subjectId), queryFn: () => academicService.getBanks(subjectId) })
@@ -270,6 +251,7 @@ export const useCreateBankMutation = () => useMut(academicService.createBank, [q
 export const useUpdateBankMutation = () => useMut(academicService.updateBank, [queryKeys.banks.all, queryKeys.academic.all])
 export const useCloneBankMutation = () => useMut(academicService.cloneBank, [queryKeys.banks.all])
 export const useDeleteBankMutation = () => useMut(academicService.deleteBank, [queryKeys.banks.all, queryKeys.questions.all])
+export const useCreateSubjectMutation = () => useMut(academicService.createSubject, [queryKeys.academic.all])
 export const useUpdateSubjectMutation = () => useMut(({ subjectId, name }: { subjectId: number; name: string }) => academicService.updateSubject(subjectId, name), [queryKeys.academic.all, queryKeys.banks.all])
 export const useImportBankQuestionsMutation = () => useMut(({ bankId, questions }: { bankId: number; questions: CreateQuestionRequest[] }) => academicService.importQuestionsToBank(bankId, questions), [queryKeys.banks.all, queryKeys.questions.all])
 
@@ -294,9 +276,9 @@ export const useAttemptResultQuery = (attemptId: number | string | null | undefi
   const idNum = attemptId ? Number(attemptId) : null
   return useQuery({ queryKey: queryKeys.attempts.detail(String(attemptId)), queryFn: () => attemptService.getResult(idNum!), enabled: Boolean(idNum && !Number.isNaN(idNum)) })
 }
-export const useMyAttemptsQuery = (subject?: string) => {
+export const useMyAttemptsQuery = () => {
   const userId = useAuthStore((s) => s.user?.userId)
-  return useQuery({ queryKey: queryKeys.attempts.list(userId, subject), queryFn: () => attemptService.getMyAttempts(subject), enabled: Boolean(userId) })
+  return useQuery({ queryKey: queryKeys.attempts.list(userId), queryFn: () => attemptService.getMyAttempts(), enabled: Boolean(userId) })
 }
 
 export const useStudentsListQuery = () => useQuery({ queryKey: queryKeys.students.list(), queryFn: studentAdminService.listStudents })

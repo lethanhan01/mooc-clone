@@ -1,17 +1,22 @@
 import { useParams } from 'react-router-dom'
+import { Download } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
-import { ButtonLink } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { useRoomDetailQuery, useRoomLogsQuery } from '@/api'
+import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
+import { toast } from '@/utils/toast'
 
 const EVENT_LABEL: Record<string, string> = {
-  CREATE_ROOM: 'Tạo phòng', UPDATE_ROOM: 'Cập nhật phòng', ASSIGN_ROOM_STUDENTS: 'Phân SV',
-  JOIN_ROOM: 'Vào phòng', LEAVE_ROOM: 'Thoát phòng', START_ROOM: 'Mở phòng',
-  START_EXAM: 'Bắt đầu làm bài', ANSWER_CHANGE: 'Đổi đáp án', SUBMIT_EXAM: 'Nộp bài',
-  FINISH_ROOM: 'Đóng phòng', AUTO_FINISH_ROOM: 'Hết giờ tự nộp',
+  START_EXAM: 'Bắt đầu làm bài',
+  ANSWER_CHANGE: 'Chọn/đổi đáp án',
+  TAB_SWITCH: 'Rời cửa sổ thi',
+  OFFLINE: 'Mất kết nối (Offline)',
+  ONLINE: 'Quay lại (Online)',
+  SUBMIT_EXAM: 'Nộp bài thi',
 }
 
 export default function TeacherRoomLogsPage() {
@@ -22,14 +27,47 @@ export default function TeacherRoomLogsPage() {
   if (isRoomLoading || isLogsLoading) return <PageStateCard message="Đang tải nhật ký phòng thi từ máy chủ..." />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi." backTo="/teacher/rooms" backLabel="Về danh sách phòng" />
 
+  async function exportLogsExcel() {
+    if (!room) return
+    try {
+      await downloadExcelFile(
+        `log-phong-${room.roomCode}.xlsx`,
+        ['STT', 'Thời gian', 'Sinh viên', 'Sự kiện', 'Mã sự kiện', 'Địa chỉ IP', 'Chi tiết'],
+        logs.map((log, i) => [
+          i + 1,
+          formatDateTime(log.occurredAt),
+          log.actorDisplayName || '',
+          EVENT_LABEL[log.action] ?? log.action,
+          log.action,
+          log.ipAddress || '127.0.0.1',
+          log.metadata || '',
+        ]),
+        { sheetName: room.roomCode, colWidths: [6, 22, 24, 24, 16, 16, 46] }
+      )
+      toast.success(`Đã xuất log phòng ${room.roomCode} (.xlsx) · ${logs.length} dòng`)
+    } catch {
+      toast.error('Không thể xuất file log Excel')
+    }
+  }
+
   return (
     <div className="space-y-4">
       <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Heading level={1} className="text-lg font-bold">Log phòng thi · {room.roomCode}</Heading>
-          <Text size="sm" tone="muted">{room.name} · Nhật ký thời gian thực từ bảng audit_logs SQLite</Text>
+          <Text size="sm" tone="muted">{room.name} · Chỉ theo dõi sinh viên làm bài thi chính thức (chọn đáp án, rời tab, offline/online, nộp bài)</Text>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={logs.length === 0}
+            leftIcon={<Download size={14} />}
+            onClick={() => void exportLogsExcel()}
+          >
+            Xuất Excel (.xlsx)
+          </Button>
           <ButtonLink to={`/teacher/rooms/${room.roomCode}/assign`} variant="outline" size="sm">Phân SV</ButtonLink>
           <ButtonLink to={`/teacher/rooms/${room.roomCode}/results`} variant="outline" size="sm">Xem điểm</ButtonLink>
         </div>

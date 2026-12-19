@@ -29,6 +29,7 @@ client/native/build/
 # SQLite Runtime Database, Journals & Server Logs
 server/data/*.db
 server/logs/
+client/data/
 *.db-wal
 *.db-shm
 *.db-journal

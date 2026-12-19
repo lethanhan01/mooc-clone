@@ -28,6 +28,7 @@ export default function RegisterPage() {
     if (!fullName.trim()) next.fullName = 'Vui lòng nhập họ và tên'
     if (!username.trim()) next.username = 'Vui lòng nhập tên đăng nhập'
     if (!email.trim()) next.email = 'Vui lòng nhập email'
+    else if (!email.trim().includes('@')) next.email = 'Địa chỉ email không hợp lệ'
     if (password.length < 6) next.password = 'Mật khẩu tối thiểu 6 ký tự'
     if (confirm !== password) next.confirm = 'Xác nhận mật khẩu không khớp'
     if (Object.keys(next).length > 0) {
@@ -73,7 +74,7 @@ export default function RegisterPage() {
             id="reg-fullname"
             name="fullName"
             value={fullName}
-            placeholder="Nguyễn Văn A"
+            placeholder="Nhập họ và tên"
             onChange={(e) => {
               setFullName(e.target.value)
               clearError('fullName')
@@ -85,7 +86,7 @@ export default function RegisterPage() {
             id="reg-username"
             name="username"
             value={username}
-            placeholder="hocsinh_vana"
+            placeholder="Nhập tên đăng nhập"
             onChange={(e) => {
               setUsername(e.target.value)
               clearError('username')
@@ -98,7 +99,7 @@ export default function RegisterPage() {
             name="email"
             type="email"
             value={email}
-            placeholder="nguyenvana@gmail.com"
+            placeholder="Nhập email"
             onChange={(e) => {
               setEmail(e.target.value)
               clearError('email')

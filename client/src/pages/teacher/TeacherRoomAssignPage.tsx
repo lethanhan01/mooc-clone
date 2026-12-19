@@ -4,15 +4,13 @@ import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { ExcelFileUpload } from '@/components/shared/ExcelFileUpload'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { SearchFilterBar } from '@/components/shared/SearchFilterBar'
 import { useAssignRoomStudentsMutation, useDeleteStudentMutation, useImportAssignRoomMutation, useRoomDetailQuery, useStudentsListQuery } from '@/api'
-import { parseStudentCsvRows } from '@/utils/csv'
+import { downloadStudentSampleExcel, parseStudentExcelFile } from '@/utils/excel'
 import { toast } from '@/utils/toast'
-
-const SAMPLE = `username,fullName,email
-20236001,Lê Văn C,c.lv236001@sis.hust.edu.vn
-20236002,Phạm Thị D,d.pt236002@sis.hust.edu.vn`
+import type { StudentExcelRow } from '@/types'
 
 export default function TeacherRoomAssignPage() {
   const { roomId = '' } = useParams()
@@ -23,7 +21,9 @@ export default function TeacherRoomAssignPage() {
   const deleteStudentMutation = useDeleteStudentMutation()
   const [selected, setSelected] = useState<number[]>([])
   const [syncedRoomCode, setSyncedRoomCode] = useState('')
-  const [csv, setCsv] = useState(SAMPLE)
+  const [excelRows, setExcelRows] = useState<StudentExcelRow[]>([])
+  const [fileName, setFileName] = useState('')
+  const [fileError, setFileError] = useState<string | null>(null)
   const [keyword, setKeyword] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [deleteId, setDeleteId] = useState<number | null>(null)
@@ -51,22 +51,35 @@ export default function TeacherRoomAssignPage() {
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Không thể phân sinh viên') }
   }
 
-  async function handleImportCsv() {
+  async function handleExcelFile(file: File) {
+    const rows = await parseStudentExcelFile(file)
+    if (rows.length === 0) {
+      setExcelRows([])
+      setFileName('')
+      throw new Error('File Excel không có dòng sinh viên hợp lệ nào')
+    }
+    setExcelRows(rows)
+    setFileName(file.name)
+    toast.success(`Đã đọc ${rows.length} thí sinh từ ${file.name}`)
+  }
+
+  async function handleImportExcel() {
     if (!room) return
-    const rows = parseStudentCsvRows(csv)
-    if (rows.length === 0) return void toast.error('CSV không có dòng dữ liệu')
+    if (excelRows.length === 0) return void toast.error('Vui lòng chọn file Excel (.xlsx) hợp lệ')
     try {
-      const res = await importAssignMutation.mutateAsync({ roomCode: room.roomCode, students: rows })
+      const res = await importAssignMutation.mutateAsync({ roomCode: room.roomCode, students: excelRows })
       setSelected((prev) => Array.from(new Set([...prev, ...res.assignedStudentIds])))
+      setExcelRows([])
+      setFileName('')
       toast.success(`Đã gắn ${res.assignedCount} SV (${res.createdCount} tài khoản mới)`)
-    } catch (err) { toast.error(err instanceof Error ? err.message : 'Không thể nạp CSV sinh viên') }
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Không thể nhập Excel sinh viên') }
   }
 
   return (
     <div className="space-y-4">
       <header>
         <Heading level={1} className="text-lg font-bold">Phân sinh viên vào phòng · {room.roomCode}</Heading>
-        <Text size="sm" tone="muted">{room.name} · {room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'} · chọn từ danh sách đã import hoặc nạp CSV cho phòng này</Text>
+        <Text size="sm" tone="muted">{room.name} · {room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'} · chọn từ danh sách đã import hoặc nhập file Excel (.xlsx) cho phòng này</Text>
       </header>
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
         <Heading level={2} className="mb-3 text-sm font-bold">Danh sách đã có trong hệ thống ({students.length})</Heading>
@@ -95,11 +108,26 @@ export default function TeacherRoomAssignPage() {
         </footer>
       </Card>
       <Card as="section" className="space-y-3 border border-line-subtle bg-surface-card p-4 shadow-none">
-        <Heading level={2} className="text-sm font-bold">Nạp CSV riêng cho phòng</Heading>
-        <Text size="xs" tone="muted">Cột: username,fullName,email. Tài khoản đã có thì gắn vào phòng; chưa có thì tạo mới rồi gắn.</Text>
-        <label htmlFor="room-assignee-csv" className="sr-only">CSV phân sinh viên</label>
-        <textarea id="room-assignee-csv" className="min-h-32 w-full rounded-lg border border-line-subtle bg-action-accent-soft p-3 font-mono text-sm" value={csv} onChange={(e) => setCsv(e.target.value)} />
-        <Button type="button" variant="primary" size="sm" disabled={importAssignMutation.isPending} onClick={() => void handleImportCsv()}>Gắn CSV vào phòng</Button>
+        <Heading level={2} className="text-sm font-bold">Nhập nhanh sinh viên bằng Excel (.xlsx) riêng cho phòng</Heading>
+        <ExcelFileUpload
+          id="room-assignee-excel"
+          label="Chọn file Excel (.xlsx)"
+          hint="Cột: MSSV / Tên đăng nhập, Họ và tên, Email (không chấp nhận CSV). Tài khoản đã có sẽ gắn vào phòng; chưa có sẽ tạo mới."
+          selectedFileName={fileName}
+          fileError={fileError}
+          onDownloadTemplate={() => downloadStudentSampleExcel('mau-phan-cong-sinh-vien.xlsx')}
+          onFileLoaded={handleExcelFile}
+          onClearError={() => setFileError(null)}
+          onError={(msg) => { setExcelRows([]); setFileName(''); setFileError(msg) }}
+        />
+        {excelRows.length > 0 && (
+          <Text size="xs" tone="muted">
+            Sẵn sàng gắn {excelRows.length} thí sinh: {excelRows.slice(0, 3).map((r) => r.username).join(', ')}{excelRows.length > 3 ? ` và ${excelRows.length - 3} SV khác` : ''}
+          </Text>
+        )}
+        <Button type="button" variant="primary" size="sm" disabled={importAssignMutation.isPending || excelRows.length === 0} onClick={() => void handleImportExcel()}>
+          Gắn từ Excel vào phòng ({excelRows.length})
+        </Button>
       </Card>
       <ConfirmDialog open={Boolean(studentToDelete)} onClose={() => setDeleteId(null)} title="Xóa sinh viên?"
         description={studentToDelete ? `${studentToDelete.fullName} (MSSV ${studentToDelete.username}) sẽ bị xóa khỏi hệ thống SQLite.` : ''}

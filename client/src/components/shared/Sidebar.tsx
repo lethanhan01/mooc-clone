@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLocation, NavLink } from 'react-router-dom'
-import { BookOpen, DoorOpen, GraduationCap, Layers3, LayoutDashboard, LineChart, ScrollText, UserPlus } from 'lucide-react'
+import { DoorOpen, GraduationCap, History, Layers3, LayoutDashboard, ScrollText, UserPlus } from 'lucide-react'
 import { useAuthStore, getHomePathForRoles, type Role } from '@/store'
 
 export interface NavItem { label: string; to: string; icon: ReactNode }
@@ -11,7 +11,6 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
     return [{
       label: 'Giáo viên',
       items: [
-        { label: 'Tổng quan', to: '/teacher/dashboard', icon: <LayoutDashboard size={16} /> },
         { label: 'Ngân hàng câu hỏi', to: '/teacher/question-banks', icon: <Layers3 size={16} /> },
         { label: 'Phòng thi', to: '/teacher/rooms', icon: <DoorOpen size={16} /> },
         { label: 'Đăng ký sinh viên', to: '/teacher/students/import', icon: <UserPlus size={16} /> },
@@ -23,8 +22,7 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
     label: 'Học sinh',
     items: [
       { label: 'Trang chủ', to: '/student/dashboard', icon: <LayoutDashboard size={16} /> },
-      { label: 'Luyện tập', to: '/student/practice', icon: <BookOpen size={16} /> },
-      { label: 'Lịch sử & Biểu đồ', to: '/student/history', icon: <LineChart size={16} /> },
+      { label: 'Lịch sử làm bài', to: '/student/history', icon: <History size={16} /> },
     ],
   }]
 }

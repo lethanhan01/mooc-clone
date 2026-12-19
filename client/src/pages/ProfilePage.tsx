@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { User } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
@@ -18,22 +18,68 @@ export default function ProfilePage() {
   const [fullName, setFullName] = useState(user?.fullName ?? '')
   const [email, setEmail] = useState(user?.email ?? '')
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
+  const [isSaving, setIsSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    authService
+      .getMe()
+      .then((profile) => {
+        if (!active) return
+        setFullName(profile.displayName)
+        setEmail(profile.email)
+        const current = useAuthStore.getState().user
+        if (current) {
+          setUser({
+            ...current,
+            userId: String(profile.id),
+            username: profile.username,
+            fullName: profile.displayName,
+            email: profile.email,
+          })
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        toast.error(err instanceof Error && err.message ? err.message : 'Không thể tải thông tin hồ sơ từ máy chủ')
+      })
+    return () => {
+      active = false
+    }
+  }, [setUser])
 
   const isTeacher = Boolean(user?.roles.includes('teacher'))
   const roleLabel = isTeacher ? 'Giáo viên' : 'Học sinh'
-  const username = user?.studentId || user?.email?.split('@')[0] || 'user'
+  const username = user?.username ?? ''
 
-  function handleSubmit() {
-    const next: Record<string, string> = {}
-    if (!fullName.trim()) next.fullName = 'Họ tên không được trống'
-    if (!email.trim()) next.email = 'Email không được trống'
-    if (Object.keys(next).length > 0) return void setErrors(next)
-    if (!user) return
+  async function handleSubmit() {
     const trimmedName = fullName.trim()
     const trimmedEmail = email.trim()
-    setUser({ ...user, fullName: trimmedName, email: trimmedEmail })
-    void authService.updateProfile({ displayName: trimmedName, email: trimmedEmail }).catch(() => undefined)
-    toast.success('Đã lưu hồ sơ')
+    const next: Record<string, string> = {}
+    if (!trimmedName) next.fullName = 'Họ tên không được trống'
+    if (!trimmedEmail) next.email = 'Email không được trống'
+    else if (!trimmedEmail.includes('@')) next.email = 'Địa chỉ email không hợp lệ'
+    if (Object.keys(next).length > 0) return void setErrors(next)
+    if (!user) return
+
+    setIsSaving(true)
+    try {
+      const updated = await authService.updateProfile({ displayName: trimmedName, email: trimmedEmail })
+      setFullName(updated.displayName)
+      setEmail(updated.email)
+      setUser({
+        ...user,
+        username: updated.username,
+        fullName: updated.displayName,
+        email: updated.email,
+      })
+      toast.success('Đã lưu hồ sơ')
+    } catch (err: unknown) {
+      const msg = err instanceof Error && err.message ? err.message : 'Không thể cập nhật hồ sơ'
+      toast.error(msg)
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   if (!user) return null
@@ -52,17 +98,17 @@ export default function ProfilePage() {
           <Text size="sm" className="font-semibold text-fg-primary">Mã: {user.userId.slice(0, 8).toUpperCase()} · {user.fullName} · Vai trò: {roleLabel}</Text>
           <Badge tone="accent" size="sm" className="ml-auto">{roleLabel}</Badge>
         </Flex>
-        <Form onSubmit={handleSubmit} noValidate className="space-y-4">
+        <Form onSubmit={() => void handleSubmit()} noValidate className="space-y-4">
           <FormField id="profile-name" label="Họ và tên hiển thị:" error={errors.fullName} required>
             <Input id="profile-name" value={fullName} onChange={(e) => { setFullName(e.target.value); setErrors((p) => ({ ...p, fullName: undefined })) }} />
           </FormField>
           <Grid cols={1} smCols={2} gap={3}>
-            <FormField id="profile-username" label="Tên đăng nhập:"><Input id="profile-username" value={`${username} (Cố định)`} disabled readOnly /></FormField>
+            <FormField id="profile-username" label="Tên đăng nhập:"><Input id="profile-username" value={username ? `${username} (Cố định)` : ''} disabled readOnly /></FormField>
             <FormField id="profile-email" label="Địa chỉ Email:" error={errors.email} required>
               <Input id="profile-email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setErrors((p) => ({ ...p, email: undefined })) }} />
             </FormField>
           </Grid>
-          <SubmitButton variant="primary" className="w-full justify-center uppercase tracking-wide mt-2">Lưu cập nhật hồ sơ</SubmitButton>
+          <SubmitButton variant="primary" loading={isSaving} loadingText="Đang lưu..." className="w-full justify-center uppercase tracking-wide mt-2">Lưu cập nhật hồ sơ</SubmitButton>
         </Form>
       </Card>
       {!isTeacher ? <StudentPasswordChangeSection /> : null}

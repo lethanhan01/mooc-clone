@@ -10,7 +10,7 @@ import { Heading, Text } from '@/components/ui/Typography'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { gatewayClient, useRoomDetailQuery, useFinishRoomMutation } from '@/api'
-import { formatDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
+import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 
 const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | 'neutral' }> = {
@@ -57,9 +57,10 @@ export default function TeacherRoomMonitorPage() {
         userId: idx + 1, username, displayName: username, attemptStatus: 'WAITING',
         answeredCount: 0, totalQuestions: totalQ, score10: 0, tabSwitchCount: 0,
       }))
+  const isPractice = room.mode === 'PRACTICE'
   const isEnded = room.status?.toUpperCase() === 'ENDED' || room.status === 'finished'
   const serverNowMs = room.serverNow ? Date.parse(room.serverNow) : Date.now()
-  const remain = isEnded ? 0 : room.endsAt != null ? Math.max(0, Math.floor((Date.parse(room.endsAt) - serverNowMs) / 1000)) : room.durationSeconds
+  const remain = isPractice || isEnded ? 0 : room.endsAt != null ? Math.max(0, Math.floor((Date.parse(room.endsAt) - serverNowMs) / 1000)) : room.durationSeconds
 
   async function handleCloseRoom() {
     if (!room) return
@@ -94,7 +95,7 @@ export default function TeacherRoomMonitorPage() {
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="KPI giám sát">
         <StatCard label="Thí sinh tham gia" value={String(participants.length)} icon={<Users size={20} />} />
         <StatCard label="Tổng câu hỏi đề thi" value={String(totalQ)} icon={<Activity size={20} />} />
-        <StatCard label="Thời gian còn lại" value={formatDuration(remain)} icon={<Clock size={20} />} />
+        <StatCard label="Thời gian còn lại" value={formatRoomDuration(remain, room.mode)} icon={<Clock size={20} />} />
       </section>
 
       <Card as="section" className="p-4 sm:p-6 bg-surface border-line-subtle shadow-card rounded-2xl overflow-x-auto">

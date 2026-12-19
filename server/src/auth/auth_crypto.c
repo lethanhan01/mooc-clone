@@ -1,51 +1,60 @@
 #include "auth.h"
-#include "db.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-static void bytes_to_hex(const unsigned char *in, size_t len, char *out) {
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < len; i++) {
-        out[i * 2] = hex[(in[i] >> 4) & 0x0F];
-        out[i * 2 + 1] = hex[in[i] & 0x0F];
-    }
-    out[len * 2] = '\0';
-}
-
-void auth_random_hex(char *out_hex, size_t num_bytes) {
+/* Sinh chuỗi hex ngẫu nhiên (dùng làm muối salt, token đăng nhập và mật khẩu tạm) */
+void auth_random_hex(char *out_hex, int num_bytes) {
     unsigned char buf[64];
-    if (num_bytes > sizeof(buf)) num_bytes = sizeof(buf);
+    if (num_bytes > 64) num_bytes = 64;
+
+    /* Ưu tiên đọc byte ngẫu nhiên từ /dev/urandom của Linux; nếu thiếu thì bù bằng rand() */
     FILE *f = fopen("/dev/urandom", "rb");
-    size_t got = f ? fread(buf, 1, num_bytes, f) : 0;
-    if (f) fclose(f);
-    if (got < num_bytes) {
-        unsigned long t = (unsigned long)time(NULL);
-        for (size_t i = got; i < num_bytes; i++) buf[i] = (unsigned char)((t >> (i % 8)) ^ (i * 31));
+    int got = 0;
+    if (f) {
+        got = fread(buf, 1, num_bytes, f);
+        fclose(f);
     }
-    bytes_to_hex(buf, num_bytes, out_hex);
+
+    for (int i = got; i < num_bytes; i++) {
+        buf[i] = rand() % 256;
+    }
+
+    /* Đổi từng byte sang 2 ký tự hex (ví dụ 175 -> "af") */
+    for (int i = 0; i < num_bytes; i++) {
+        sprintf(out_hex + i * 2, "%02x", buf[i]);
+    }
+    out_hex[num_bytes * 2] = '\0';
 }
 
+/* Băm SHA-256 chuỗi (salt + password) bằng lệnh sha256sum sẵn có của Linux (khỏi cài OpenSSL) */
 void auth_hash_password(const char *salt, const char *password, char *out_hex) {
-    const unsigned char *s = (const unsigned char *)(salt ? salt : "");
-    const unsigned char *p = (const unsigned char *)(password ? password : "");
-    size_t slen = strlen((const char *)s), plen = strlen((const char *)p);
-    size_t total = slen + plen;
-    char *cmd = (char *)malloc(total * 5 + 36);
+    const char *s = "";
+    if (salt) s = salt;
+    const char *p = "";
+    if (password) p = password;
+    int slen = strlen(s);
+    int plen = strlen(p);
+    int total = slen + plen;
+    /* Mỗi ký tự đổi thành dạng mã octal "\0xxx" để tránh lỗi ký tự đặc biệt trong lệnh shell */
+    char *cmd = malloc(total * 5 + 36);
     if (!cmd) {
         memset(out_hex, '0', 64);
         out_hex[64] = '\0';
         return;
     }
 
-    size_t pos = (size_t)sprintf(cmd, "printf '%%b' '");
-    for (size_t i = 0; i < total; i++) {
-        unsigned char c = (i < slen) ? s[i] : p[i - slen];
-        pos += (size_t)sprintf(cmd + pos, "\\0%03o", c);
+    int pos = sprintf(cmd, "printf '%%b' '");
+    for (int i = 0; i < total; i++) {
+        unsigned char c;
+        if (i < slen) c = s[i];
+        else c = p[i - slen];
+        pos += sprintf(cmd + pos, "\\0%03o", c);
     }
     sprintf(cmd + pos, "' | sha256sum");
 
+    /* Chạy lệnh shell và đọc 64 ký tự hex kết quả băm */
     FILE *fp = popen(cmd, "r");
     free(cmd);
     memset(out_hex, '0', 64);
@@ -60,27 +69,9 @@ void auth_hash_password(const char *salt, const char *password, char *out_hex) {
     }
 }
 
+/* Kiểm tra mật khẩu nhập vào có khớp với chuỗi băm đã lưu trong DB không */
 int auth_verify_password(const char *salt, const char *password, const char *expected_hex) {
     char actual[65];
     auth_hash_password(salt, password, actual);
     return strcmp(actual, expected_hex) == 0;
-}
-
-void build_user_profile_msg(int id, const char *username, const char *email,
-                            const char *display_name, const char *role,
-                            const char *status, const char *created_at,
-                            MsgBuf *out, const char *pfx) {
-    msg_add_int(out, pfx, "id", id);
-    msg_add_str(out, pfx, "username", username);
-    msg_add_str(out, pfx, "email", email);
-    msg_add_str(out, pfx, "displayName", display_name);
-    msg_add_str(out, pfx, "role", role);
-    msg_add_str(out, pfx, "status", status);
-    msg_add_str(out, pfx, "createdAt", created_at);
-}
-
-int user_exists_locked(const char *username, const char *email, int exclude_id) {
-    return db_scalar_long(
-        "SELECT id FROM users WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) "
-        "AND id != ? LIMIT 1;", "ssi", username ? username : "", email ? email : "", exclude_id) > 0;
 }

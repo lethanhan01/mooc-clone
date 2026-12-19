@@ -18,12 +18,15 @@ import {
 import { toast } from '@/utils/toast'
 import type { RoomMode, RoomSummaryDto, BatchCreateRoomsResponse } from '@/types'
 
-function toDatetimeLocal(iso?: string | null) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+function splitEqualDifficulty(total: number) {
+  const safe = Math.max(1, Math.min(64, Math.floor(total) || 1))
+  const base = Math.floor(safe / 3)
+  const rem = safe % 3
+  return {
+    easyCount: base + (rem >= 1 ? 1 : 0),
+    mediumCount: base + (rem >= 2 ? 1 : 0),
+    hardCount: base,
+  }
 }
 
 const SELECT_CLS = 'min-h-11 w-full rounded-lg border border-line-subtle bg-surface-card px-3'
@@ -44,25 +47,30 @@ export default function TeacherRoomCreatePage() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [initialized, setInitialized] = useState(false)
 
-  const [name, setName] = useState('Phòng thi trực tuyến mới')
-  const [roomCode, setRoomCode] = useState(`RM${String(Date.now()).slice(-4)}`)
+  const [name, setName] = useState('')
+  const [roomCode, setRoomCode] = useState('')
   const [subjectId, setSubjectId] = useState('')
   const [questionBankId, setQuestionBankId] = useState('')
   const [mode, setMode] = useState<RoomMode>('EXAM')
   const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>('PUBLIC')
   const [capacity, setCapacity] = useState(100)
   const [durationMinutes, setDurationMinutes] = useState(45)
+  const [totalQuestions, setTotalQuestions] = useState(6)
+  const [questionsTouched, setQuestionsTouched] = useState(false)
   const [roomCount, setRoomCount] = useState(1)
-  const [openAt, setOpenAt] = useState(() => new Date().toISOString().slice(0, 16))
-  const [closeAt, setCloseAt] = useState(() => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 16))
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
 
   useEffect(() => {
     if (!isEdit) {
       if (!subjectId && subjects.length > 0) setSubjectId(String(subjects[0].id))
-      if (!questionBankId && banks.length > 0) setQuestionBankId(String(banks[0].id))
+      if (!questionBankId && banks.length > 0) {
+        setQuestionBankId(String(banks[0].id))
+        if (!questionsTouched && banks[0].questionCount > 0) {
+          setTotalQuestions(Math.min(64, banks[0].questionCount))
+        }
+      }
     }
-  }, [isEdit, subjects, banks, subjectId, questionBankId])
+  }, [isEdit, subjects, banks, subjectId, questionBankId, questionsTouched])
 
   useEffect(() => {
     if (!isEdit || !existing || initialized) return
@@ -73,9 +81,9 @@ export default function TeacherRoomCreatePage() {
     setMode(existing.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM')
     setVisibility(existing.visibility?.toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC')
     setCapacity(existing.maxParticipants ?? 100)
-    setDurationMinutes(Math.max(1, Math.round(existing.durationSeconds / 60)))
-    if (existing.openAt) setOpenAt(toDatetimeLocal(existing.openAt))
-    if (existing.closeAt) setCloseAt(toDatetimeLocal(existing.closeAt))
+    setDurationMinutes(existing.durationSeconds > 0 ? Math.max(1, Math.round(existing.durationSeconds / 60)) : 45)
+    const existingTotal = (existing.easyCount || 0) + (existing.mediumCount || 0) + (existing.hardCount || 0)
+    if (existingTotal > 0) setTotalQuestions(existingTotal)
     setInitialized(true)
   }, [isEdit, existing, initialized])
 
@@ -88,14 +96,16 @@ export default function TeacherRoomCreatePage() {
     else if (trimmedCode.length > 12) next.roomCode = 'Mã phòng tối đa 12 ký tự'
     if (!subjectId) next.subjectId = 'Chọn môn'
     if (capacity < 1) next.capacity = 'Sức chứa tối thiểu 1'
-    if (durationMinutes < 1 || durationMinutes > 120) next.duration = 'Thời lượng từ 1 đến 120 phút'
     if (!isEdit && (roomCount < 1 || roomCount > 20)) next.roomCount = 'Từ 1 đến 20 phòng'
+    if (mode === 'EXAM' && (durationMinutes < 1 || durationMinutes > 120)) next.duration = 'Thời lượng từ 1 đến 120 phút'
+    if (totalQuestions < 1 || totalQuestions > 64) next.totalQuestions = 'Số câu hỏi mỗi đề từ 1 đến 64'
     if (!questionBankId) next.bank = 'Chọn ngân hàng câu hỏi'
     setErrors(next)
     if (Object.keys(next).length > 0) return
 
     const selectedSubject = subjects.find((s) => String(s.id) === subjectId)
     const selectedBank = banks.find((b) => String(b.id) === questionBankId)
+    const diffSplit = splitEqualDifficulty(totalQuestions)
     const sharedPayload = {
       name: name.trim(),
       subjectId: Number(subjectId),
@@ -103,10 +113,10 @@ export default function TeacherRoomCreatePage() {
       topic: selectedSubject?.name ?? selectedBank?.subjectName ?? existing?.topic ?? 'Tổng hợp',
       mode,
       visibility,
+      totalQuestions,
+      ...diffSplit,
       maxParticipants: capacity,
-      durationSeconds: durationMinutes * 60,
-      openAt: openAt ? new Date(openAt).toISOString() : undefined,
-      closeAt: closeAt ? new Date(closeAt).toISOString() : undefined,
+      durationSeconds: mode === 'PRACTICE' ? 0 : durationMinutes * 60,
     }
 
     try {
@@ -133,6 +143,8 @@ export default function TeacherRoomCreatePage() {
     return <PageStateCard message="Không tìm thấy phòng thi để chỉnh sửa." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
+  const difficultySplit = splitEqualDifficulty(totalQuestions)
+
   return (
     <Card as="article" className="space-y-6 rounded-2xl border-line-subtle bg-surface-card p-6 shadow-none sm:p-8">
       <header>
@@ -146,12 +158,12 @@ export default function TeacherRoomCreatePage() {
 
       <Form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-5">
         <FormField id="room-name" label="Tên phòng thi" error={errors.name} required>
-          <Input id="room-name" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input id="room-name" value={name} placeholder="Nhập tên phòng thi" onChange={(e) => setName(e.target.value)} />
         </FormField>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <FormField id="room-code" label="Mã phòng (tối đa 12 ký tự)" error={errors.roomCode} required>
-            <Input id="room-code" value={roomCode} disabled={isEdit} onChange={(e) => setRoomCode(e.target.value)} />
+            <Input id="room-code" value={roomCode} placeholder="Nhập mã phòng" disabled={isEdit} onChange={(e) => setRoomCode(e.target.value)} />
           </FormField>
           <FormField id="room-subject" label="Môn thi" error={errors.subjectId} required>
             <select id="room-subject" className={SELECT_CLS} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
@@ -170,7 +182,17 @@ export default function TeacherRoomCreatePage() {
               id="room-bank"
               className={SELECT_CLS}
               value={questionBankId}
-              onChange={(e) => { setQuestionBankId(e.target.value); setErrors((prev) => ({ ...prev, bank: undefined })) }}
+              onChange={(e) => {
+                const val = e.target.value
+                setQuestionBankId(val)
+                setErrors((prev) => ({ ...prev, bank: undefined }))
+                if (!isEdit && !questionsTouched) {
+                  const picked = banks.find((b) => String(b.id) === val)
+                  if (picked && picked.questionCount > 0) {
+                    setTotalQuestions(Math.min(64, picked.questionCount))
+                  }
+                }
+              }}
             >
               <option value="">— Chọn ngân hàng —</option>
               {banks.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.questionCount} câu</option>)}
@@ -197,20 +219,42 @@ export default function TeacherRoomCreatePage() {
           <FormField id="room-capacity" label="Sức chứa (số thí sinh)" error={errors.capacity} required>
             <Input id="room-capacity" type="number" min={1} value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} />
           </FormField>
+          <FormField
+            id="room-questions"
+            label="Số câu hỏi mỗi đề"
+            error={errors.totalQuestions}
+            hint={`Chia đều: ${difficultySplit.easyCount} Dễ · ${difficultySplit.mediumCount} Trung bình · ${difficultySplit.hardCount} Khó (tự random theo từng thí sinh)`}
+            required
+          >
+            <Input
+              id="room-questions"
+              type="number"
+              min={1}
+              max={64}
+              value={totalQuestions}
+              onChange={(e) => {
+                setQuestionsTouched(true)
+                setTotalQuestions(Number(e.target.value))
+                setErrors((prev) => ({ ...prev, totalQuestions: undefined }))
+              }}
+            />
+          </FormField>
           {!isEdit && (
             <FormField id="room-count" label="Số lượng phòng tạo lần này" error={errors.roomCount} required>
               <Input id="room-count" type="number" min={1} max={20} value={roomCount} onChange={(e) => setRoomCount(Number(e.target.value))} />
             </FormField>
           )}
-          <FormField id="room-duration" label="Thời lượng làm bài (phút)" error={errors.duration} required>
-            <Input id="room-duration" type="number" min={1} max={120} value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} />
-          </FormField>
-          <FormField id="room-open" label="Mở phòng từ">
-            <Input id="room-open" type="datetime-local" value={openAt} onChange={(e) => setOpenAt(e.target.value)} />
-          </FormField>
-          <FormField id="room-close" label="Đóng phòng lúc">
-            <Input id="room-close" type="datetime-local" value={closeAt} onChange={(e) => setCloseAt(e.target.value)} />
-          </FormField>
+          {mode === 'PRACTICE' ? (
+            <FormField id="room-duration" label="Thời lượng làm bài">
+              <div className="flex min-h-11 items-center rounded-lg border border-line-subtle bg-surface-sunken px-3 text-sm font-medium text-fg-secondary">
+                Không giới hạn thời gian (được làm vô số lần & xem đáp án)
+              </div>
+            </FormField>
+          ) : (
+            <FormField id="room-duration" label="Thời lượng làm bài (phút)" error={errors.duration} required>
+              <Input id="room-duration" type="number" min={1} max={120} value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} />
+            </FormField>
+          )}
         </div>
 
         <footer className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">

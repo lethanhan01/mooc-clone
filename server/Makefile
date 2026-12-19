@@ -1,6 +1,6 @@
 CC      = gcc
 CFLAGS  = -Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude -pthread -g
-LDFLAGS = -lsqlite3 -pthread
+LDFLAGS = -lsqlite3 -ljansson -pthread
 
 BUILD_DIR  = build
 OBJ_DIR    = $(BUILD_DIR)/obj
@@ -9,7 +9,6 @@ TEST_BIN   = $(BUILD_DIR)/unit_tests
 
 CORE_SRCS = \
 	src/core/protocol.c \
-	src/core/msg_buf.c \
 	src/core/db.c \
 	src/core/session.c \
 	src/core/router.c \

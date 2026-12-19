@@ -4,91 +4,126 @@
 #include <stdio.h>
 #include <string.h>
 
-static void broadcast_room_user_ev(ClientSession *cli, const char *ev_type, const char *room_code, int uid, const char *disp) {
-    MsgBuf ev;
-    msg_init(&ev);
-    msg_add_str(&ev, "", "eventType", ev_type);
-    msg_add_str(&ev, "", "roomCode", room_code);
-    msg_add_int(&ev, "", "userId", uid);
-    msg_add_str(&ev, "", "displayName", disp);
-    session_queue_broadcast(cli, &ev);
-}
+/* Sinh viên vào phòng chờ (join) hoặc rời phòng chờ (leave) */
+int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
+                              json_t **out, char *err, int err_sz) {
+    const char *room_code = jstr(req, "roomCode", "");
+    const char *action = jstr(req, "action", "");
+    if (!room_code[0] || strlen(room_code) > 12) {
+        snprintf(err, err_sz, "Mã phòng thi không hợp lệ (1–12 ký tự)");
+        return 0;
+    }
 
-int handle_room_join_or_leave(ClientSession *cli, const MsgBuf *req,
-                              MsgBuf *out, char *err, size_t err_sz) {
-    const char *raw_code = msg_str(req, "roomCode", "");
-    const char *action = msg_str(req, "action", "");
-    if (!raw_code[0]) { snprintf(err, err_sz, "Thiếu mã phòng thi"); return 0; }
-    char safe_code[16];
-    snprintf(safe_code, sizeof(safe_code), "%.12s", raw_code);
-
-    int uid = 0;
-    char uname[64] = {0}, disp[128] = {0}, role[16] = {0};
-    if (!resolve_actor_user_locked(cli, req, &uid, uname, sizeof(uname), disp, sizeof(disp), role, sizeof(role))) {
+    int user_id = 0;
+    char display_name[128] = {0};
+    char role[16] = {0};
+    if (!resolve_actor_user(cli, req, &user_id, role, sizeof(role),
+                            display_name, sizeof(display_name))) {
         snprintf(err, err_sz, "Vui lòng đăng nhập để vào phòng thi");
         return 0;
     }
 
-    long rid = 0, ends_epoch = 0;
-    char status[32] = {0}, vis[16] = {0};
-    int max_part = 0, has_max = 0;
-    sqlite3_stmt *st = db_query(
-        "SELECT id, status, COALESCE(visibility, 'PUBLIC'), max_participants, ends_epoch "
-        "FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", safe_code);
-    if (st) {
-        if (sqlite3_step(st) == SQLITE_ROW) {
-            rid = (long)sqlite3_column_int64(st, 0);
-            snprintf(status, sizeof(status), "%s", stmt_str(st, 1));
-            snprintf(vis, sizeof(vis), "%s", stmt_str(st, 2));
-            if (sqlite3_column_type(st, 3) != SQLITE_NULL) { has_max = 1; max_part = sqlite3_column_int(st, 3); }
-            ends_epoch = (long)sqlite3_column_int64(st, 4);
+    /* Bước 1: Tìm phòng thi theo mã phòng */
+    int room_id = 0;
+    long ends_epoch = 0;
+    char status[32] = {0};
+    char visibility[16] = {0};
+    int max_part = 0;
+    int has_max = 0;
+
+    sqlite3_stmt *st = db_prepare(
+        "SELECT id, status, visibility, max_participants, ends_epoch "
+        "FROM exam_rooms WHERE upper(room_code) = upper(?) LIMIT 1;");
+    db_set_text(st, 1, room_code);
+    if (db_next_row(st)) {
+        room_id = db_read_int(st, 0);
+        snprintf(status, sizeof(status), "%s", db_read_text(st, 1));
+        snprintf(visibility, sizeof(visibility), "%s", db_read_text(st, 2));
+        if (!db_is_null(st, 3)) {
+            has_max = 1;
+            max_part = db_read_int(st, 3);
         }
-        sqlite3_finalize(st);
+        ends_epoch = db_read_int(st, 4);
     }
-    if (rid <= 0) { snprintf(err, err_sz, "Không tìm thấy phòng thi với mã: %s", safe_code); return 0; }
+    db_close_stmt(st);
+    if (room_id <= 0) {
+        snprintf(err, err_sz, "Không tìm thấy phòng thi với mã: %s", room_code);
+        return 0;
+    }
 
-    const char *ip = cli ? cli->ip_address : "127.0.0.1";
-    char meta[128];
-    snprintf(meta, sizeof(meta), "roomCode=%s", safe_code);
-
+    /* Bước 2: Nếu action == "leave" -> rời phòng (phòng PRIVATE vẫn giữ phân công) rồi broadcast */
     if (strcmp(action, "leave") == 0) {
-        if (strcmp(vis, "PRIVATE") != 0) db_exec("DELETE FROM room_members WHERE room_id=? AND user_id=?;", "li", rid, uid);
-        log_activity_locked(uid, "LEAVE_ROOM", "EXAM_ROOM", rid, ip, meta);
-        msg_add_bool(out, "", "left", 1);
-        broadcast_room_user_ev(cli, "STUDENT_LEFT", safe_code, uid, disp);
-        return 1;
+        if (strcmp(visibility, "PRIVATE") != 0) {
+            sqlite3_stmt *del = db_prepare("DELETE FROM room_members WHERE room_id = ? AND user_id = ?;");
+            db_set_int(del, 1, room_id);
+            db_set_int(del, 2, user_id);
+            db_run_and_close(del);
+        }
+        *out = json_object();
+        jset_bool(*out, "left", 1);
+
+        json_t *ev = json_object();
+        jset_str(ev, "eventType", "STUDENT_LEFT");
+        jset_str(ev, "roomCode", room_code);
+        jset_int(ev, "userId", user_id);
+        jset_str(ev, "displayName", display_name);
+        broadcast_all(ev);
+        return *out != NULL;
     }
 
-    lazy_evaluate_room_locked(safe_code, status, ends_epoch);
-    st = db_query("SELECT status FROM exam_rooms WHERE id=?;", "l", rid);
-    if (st) {
-        if (sqlite3_step(st) == SQLITE_ROW) snprintf(status, sizeof(status), "%s", stmt_str(st, 0));
-        sqlite3_finalize(st);
+    /* Bước 3: Kiểm tra phòng đã hết giờ / đã kết thúc chưa trước khi cho vào */
+    if (strcmp(status, "RUNNING") == 0 && ends_epoch > 0 && time(NULL) >= ends_epoch) {
+        finish_room_by_code(room_code, 1);
     }
+    st = db_prepare("SELECT status FROM exam_rooms WHERE id = ?;");
+    db_set_int(st, 1, room_id);
+    if (db_next_row(st)) snprintf(status, sizeof(status), "%s", db_read_text(st, 0));
+    db_close_stmt(st);
     if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) {
         snprintf(err, err_sz, "Phòng thi đã kết thúc hoặc bị hủy");
         return 0;
     }
 
-    if (strcmp(vis, "PRIVATE") == 0 && strcmp(role, "TEACHER") != 0 &&
-        !db_scalar_long("SELECT 1 FROM room_members WHERE room_id=? AND user_id=? LIMIT 1;", "li", rid, uid)) {
-        snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
-        return 0;
+    /* Bước 4: Phòng PRIVATE chỉ cho sinh viên đã được giáo viên thêm (hoặc giáo viên) vào */
+    if (strcmp(visibility, "PRIVATE") == 0 && strcmp(role, "TEACHER") != 0) {
+        sqlite3_stmt *chk = db_prepare("SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ? LIMIT 1;");
+        db_set_int(chk, 1, room_id);
+        db_set_int(chk, 2, user_id);
+        if (!db_get_int_and_close(chk)) {
+            snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
+            return 0;
+        }
     }
 
-    long cur_cnt = db_scalar_long("SELECT COUNT(*) FROM room_members WHERE room_id=?;", "l", rid);
+    /* Bước 5: Kiểm tra giới hạn số người tối đa của phòng */
+    sqlite3_stmt *cnt = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ?;");
+    db_set_int(cnt, 1, room_id);
+    int cur_cnt = db_get_int_and_close(cnt);
     if (has_max && max_part > 0 && cur_cnt >= max_part) {
         snprintf(err, err_sz, "Phòng thi đã đầy");
         return 0;
     }
 
+    /* Bước 6: Thêm vào bảng room_members (nếu chưa có), ghi log và báo realtime cho giáo viên */
     char joined_at[32];
     now_iso_utc(joined_at, sizeof(joined_at));
-    db_exec("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);", "lis", rid, uid, joined_at);
-    log_activity_locked(uid, "JOIN_ROOM", "EXAM_ROOM", rid, ip, meta);
+    sqlite3_stmt *mem_chk = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ? AND user_id = ?;");
+    db_set_int(mem_chk, 1, room_id);
+    db_set_int(mem_chk, 2, user_id);
+    if (db_get_int_and_close(mem_chk) == 0) {
+        sqlite3_stmt *ins = db_prepare("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);");
+        db_set_int(ins, 1, room_id);
+        db_set_int(ins, 2, user_id);
+        db_set_text(ins, 3, joined_at);
+        db_run_and_close(ins);
+    }
 
-    int ok = build_room_summary_by_id_locked(rid, out, "");
-    const char *req_disp = msg_str(req, "displayName", "");
-    broadcast_room_user_ev(cli, "PARTICIPANT_JOINED", safe_code, uid, req_disp[0] ? req_disp : disp);
-    return ok;
+    *out = build_room_summary_by_id(room_id);
+    json_t *ev = json_object();
+    jset_str(ev, "eventType", "PARTICIPANT_JOINED");
+    jset_str(ev, "roomCode", room_code);
+    jset_int(ev, "userId", user_id);
+    jset_str(ev, "displayName", display_name);
+    broadcast_all(ev);
+    return *out != NULL;
 }

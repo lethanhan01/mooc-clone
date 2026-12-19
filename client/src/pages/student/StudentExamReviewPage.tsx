@@ -1,9 +1,10 @@
-import { useSearchParams, useParams } from 'react-router-dom'
+import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
-import { ButtonLink } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
+import { useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
 import { normalizeQuestionType } from '@/components/exam/exam-session.utils'
 import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
 import { useExamStore } from '@/store'
@@ -11,11 +12,15 @@ import { useExamStore } from '@/store'
 export default function StudentExamReviewPage() {
   const { roomId = '' } = useParams()
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
+  const clearSession = useExamStore((s) => s.clearSession)
   const attemptId = searchParams.get('attemptId') || storeAttemptId
 
-  const { data: room } = useRoomDetailQuery(roomId)
+  const { data: room } = useRoomDetailQuery(roomId === 'PRACTICE' ? '' : roomId, { polling: false })
   const { data: result, isLoading: isResultLoading } = useAttemptResultQuery(attemptId)
+
+  useClearCompletedExamSession(result)
 
   if (isResultLoading) {
     return <PageStateCard message="Đang tải chi tiết bài làm..." />
@@ -33,6 +38,8 @@ export default function StudentExamReviewPage() {
 
   const answersMap = new Map(result.answers.map((ans) => [ans.questionId, ans]))
   const questions = result.questions ?? []
+  const isPractice = result.mode === 'PRACTICE' || room?.mode === 'PRACTICE'
+  const isRoomClosed = room?.status?.toUpperCase() === 'ENDED' || room?.status?.toUpperCase() === 'CANCELLED'
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -128,6 +135,18 @@ export default function StudentExamReviewPage() {
       </ol>
 
       <footer className="flex flex-wrap gap-2">
+        {isPractice && roomId !== 'PRACTICE' && !isRoomClosed ? (
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => {
+              clearSession()
+              navigate(`/student/rooms/${roomId}/exam`)
+            }}
+          >
+            Làm lại bài luyện tập
+          </Button>
+        ) : null}
         <ButtonLink to={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`} variant="outline">
           Về trang kết quả
         </ButtonLink>

@@ -1,17 +1,17 @@
-# mooc-clone Server (C11 + SQLite3 WAL)
+# mooc-clone Server (C11 + Jansson JSON + SQLite3 WAL)
 
-Server thuần C11 xử lý nghiệp vụ thi trắc nghiệm trực tuyến qua TCP socket (khung 4-byte Big-Endian + `MsgBuf` text, không HTTP, không JSON), lưu trữ bằng SQLite3 chế độ WAL và băm mật khẩu SHA-256 (chỉ liên kết `-lsqlite3 -pthread`).
+Server thuần C11 xử lý nghiệp vụ thi trắc nghiệm trực tuyến qua TCP socket (khung 4-byte Big-Endian + JSON qua **Jansson**, không HTTP), lưu trữ bằng SQLite3 chế độ WAL và băm mật khẩu SHA-256 (liên kết `-lsqlite3 -ljansson -pthread`).
 
 ## Cấu trúc thư mục
 
 ```text
 server/
 |-- Makefile                # Biên dịch tường minh -> server/build/
-|-- include/                # 6 file header (.h) giữ phẳng
+|-- include/                # 5 file header (.h) giữ phẳng
 |-- sql/
 |   `-- schema.sql          # Khởi tạo 11 bảng SQLite3 và dữ liệu mẫu
 |-- src/
-|   |-- core/               # main.c, protocol.c, msg_buf.c, db.c, session.c, router.c
+|   |-- core/               # main.c, protocol.c, db.c, session.c, router.c
 |   |-- auth/               # auth_crypto.c, auth_account.c, student_admin.c
 |   |-- audit/              # log_history.c
 |   |-- bank/               # bank_manager.c, question_bank.c
@@ -27,7 +27,7 @@ server/
 ## Phụ thuộc (Linux / WSL Ubuntu)
 
 ```bash
-sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev
+sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev
 ```
 
 ## Lệnh thao tác chuẩn

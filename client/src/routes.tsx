@@ -11,7 +11,6 @@ const LoginPage = lazy(() => import('@/pages/auth/LoginPage'))
 const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage'))
 const ProfilePage = lazy(() => import('@/pages/ProfilePage'))
 
-const TeacherDashboardPage = lazy(() => import('@/pages/teacher/TeacherDashboardPage'))
 const TeacherRoomsPage = lazy(() => import('@/pages/teacher/TeacherRoomsPage'))
 const TeacherRoomCreatePage = lazy(() => import('@/pages/teacher/TeacherRoomCreatePage'))
 const TeacherRoomQuestionsPage = lazy(() => import('@/pages/teacher/TeacherRoomQuestionsPage'))
@@ -32,9 +31,6 @@ const StudentWaitingRoomPage = lazy(() => import('@/pages/student/StudentWaiting
 const StudentLiveExamPage = lazy(() => import('@/pages/student/StudentLiveExamPage'))
 const StudentExamSummaryPage = lazy(() => import('@/pages/student/StudentExamSummaryPage'))
 const StudentExamReviewPage = lazy(() => import('@/pages/student/StudentExamReviewPage'))
-const StudentPracticeTopicsPage = lazy(() => import('@/pages/student/StudentPracticeTopicsPage'))
-const StudentPracticeExamPage = lazy(() => import('@/pages/student/StudentPracticeExamPage'))
-const StudentPracticeResultPage = lazy(() => import('@/pages/student/StudentPracticeResultPage'))
 const StudentHistoryPage = lazy(() => import('@/pages/student/StudentHistoryPage'))
 
 export function RoleHomeRedirect() {
@@ -54,8 +50,7 @@ export function AppRoutes() {
         <Route element={<DashboardLayout />}>
           <Route path="/profile" element={<ProfilePage />} />
           <Route element={<ProtectedRoute allowedRoles={['teacher']} />}>
-            <Route path="/teacher" element={<Navigate to="/teacher/dashboard" replace />} />
-            <Route path="/teacher/dashboard" element={<TeacherDashboardPage />} />
+            <Route path="/teacher" element={<Navigate to="/teacher/rooms" replace />} />
             <Route path="/teacher/question-banks" element={<TeacherQuestionBanksPage />} />
             <Route path="/teacher/question-banks/:bankId" element={<TeacherQuestionBankDetailPage />} />
             <Route path="/teacher/question-banks/:bankId/import" element={<TeacherQuestionImportPage />} />
@@ -78,15 +73,12 @@ export function AppRoutes() {
             <Route path="/student/rooms/:roomId/waiting" element={<StudentWaitingRoomPage />} />
             <Route path="/student/rooms/:roomId/summary" element={<StudentExamSummaryPage />} />
             <Route path="/student/rooms/:roomId/review" element={<StudentExamReviewPage />} />
-            <Route path="/student/practice" element={<StudentPracticeTopicsPage />} />
-            <Route path="/student/practice/result" element={<StudentPracticeResultPage />} />
             <Route path="/student/history" element={<StudentHistoryPage />} />
           </Route>
         </Route>
         <Route element={<ExamLayout />}>
           <Route element={<ProtectedRoute allowedRoles={['student']} />}>
             <Route path="/student/rooms/:roomId/exam" element={<StudentLiveExamPage />} />
-            <Route path="/student/practice/exam" element={<StudentPracticeExamPage />} />
           </Route>
         </Route>
       </Route>
@@ -94,7 +86,7 @@ export function AppRoutes() {
       <Route path="/dashboard" element={<RoleHomeRedirect />} />
       <Route path="/exams" element={<Navigate to="/student/dashboard" replace />} />
       <Route path="/questions" element={<Navigate to="/teacher/rooms" replace />} />
-      <Route path="/practice" element={<Navigate to="/student/practice" replace />} />
+      <Route path="/practice" element={<Navigate to="/student/dashboard" replace />} />
       <Route path="/history" element={<Navigate to="/student/history" replace />} />
       <Route path="/" element={<RoleHomeRedirect />} />
       <Route path="*" element={<RoleHomeRedirect />} />

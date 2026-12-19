@@ -16,13 +16,22 @@ export default function StudentLiveExamPage() {
 
   const activeAttemptId = useExamStore((s) => s.activeAttemptId)
   const activeRoomCode = useExamStore((s) => s.activeRoomCode)
+  const cachedAttempt = useExamStore((s) => s.cachedAttempt)
   const startSession = useExamStore((s) => s.startSession)
+  const setCachedAttempt = useExamStore((s) => s.setCachedAttempt)
   const syncServerClock = useExamStore((s) => s.syncServerClock)
 
   const matchingAttemptId =
     activeAttemptId && activeRoomCode?.toUpperCase() === roomId.toUpperCase() ? activeAttemptId : null
 
-  const { data: attemptData, isLoading: isAttemptLoading, isError: isAttemptError } = useAttemptResultQuery(matchingAttemptId)
+  const { data: fetchedAttempt, isLoading: isAttemptLoading, isError: isAttemptError } = useAttemptResultQuery(matchingAttemptId)
+  const attemptData = fetchedAttempt ?? (cachedAttempt?.attemptId === matchingAttemptId ? cachedAttempt : undefined)
+
+  useEffect(() => {
+    if (fetchedAttempt && fetchedAttempt.attemptId === matchingAttemptId) {
+      setCachedAttempt(fetchedAttempt)
+    }
+  }, [fetchedAttempt, matchingAttemptId, setCachedAttempt])
 
   const startedRoomRef = useRef<string | null>(null)
   const autoSubmittedRef = useRef(false)
@@ -52,6 +61,7 @@ export default function StudentLiveExamPage() {
           remainingSeconds: res.remainingSeconds,
           endsAt: res.deadlineAt ?? room.endsAt,
           serverNow: res.serverNow ?? room.serverNow,
+          cachedAttempt: res,
           ...hydrated,
         })
         hydratedRef.current = res.attemptId
@@ -63,10 +73,10 @@ export default function StudentLiveExamPage() {
   }, [room, matchingAttemptId, startAttemptMutation, startSession, navigate, resultUrlForAttempt])
 
   useEffect(() => {
-    if (matchingAttemptId && room?.endsAt) {
+    if (matchingAttemptId && room?.mode !== 'PRACTICE' && room?.endsAt) {
       syncServerClock({ endsAt: room.endsAt, serverNow: room.serverNow })
     }
-  }, [matchingAttemptId, room?.endsAt, room?.serverNow, syncServerClock])
+  }, [matchingAttemptId, room?.mode, room?.endsAt, room?.serverNow, syncServerClock])
 
   useEffect(() => {
     return gatewayClient.onBroadcast((raw) => {
@@ -88,8 +98,10 @@ export default function StudentLiveExamPage() {
     })
   }, [resolvedCode, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
 
+  const isPractice = room?.mode === 'PRACTICE' || attemptData?.mode === 'PRACTICE'
+
   useEffect(() => {
-    if (!matchingAttemptId) return
+    if (!matchingAttemptId || isPractice) return
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         attemptService.reportTabSwitch(matchingAttemptId).catch(() => {})
@@ -98,35 +110,38 @@ export default function StudentLiveExamPage() {
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
-  }, [matchingAttemptId])
+  }, [matchingAttemptId, isPractice])
 
-  const isRoomEnded = room?.status?.toUpperCase() === 'ENDED' || room?.status === 'finished'
+  const isRoomEnded = room?.status?.toUpperCase() === 'ENDED' || room?.status === 'finished' || room?.status?.toUpperCase() === 'CANCELLED'
 
   return (
     <ExamRunner
       attemptId={matchingAttemptId}
       attemptData={attemptData}
-      isLoading={isRoomLoading || isAttemptLoading}
-      isError={isAttemptError}
+      isLoading={(isRoomLoading || isAttemptLoading) && !attemptData}
+      isError={isAttemptError && !attemptData}
       roomKey={resolvedCode}
       fallbackDurationSeconds={room?.durationSeconds ?? 1800}
-      endsAt={room?.endsAt}
+      endsAt={isPractice ? undefined : room?.endsAt}
       serverNow={room?.serverNow}
-      title={room?.name ?? attemptData?.roomName ?? 'Bài thi trực tuyến'}
-      badgeLabel={`Phiên trực tuyến · ${resolvedCode}`}
-      badgeTone="accent"
-      badgeHint="Đáp án được tự động đồng bộ về SQLite máy chủ"
+      title={room?.name ?? attemptData?.roomName ?? (isPractice ? 'Phòng luyện tập' : 'Bài thi trực tuyến')}
+      badgeLabel={isPractice ? `Luyện tập · ${resolvedCode}` : `Phiên trực tuyến · ${resolvedCode}`}
+      badgeTone={isPractice ? 'info' : 'accent'}
+      badgeHint={isPractice ? 'Không giới hạn thời gian · Làm vô số lần · Có nút Xem đáp án' : 'Đáp án được tự động đồng bộ về máy chủ'}
       loadingMessage="Đang đồng bộ đề thi từ máy chủ…"
       errorMessage="Không thể tải đề thi từ máy chủ"
       backTo={`/student/rooms/${roomId}/waiting`}
       backLabel="Quay lại phòng chờ"
       resultUrlForAttempt={resultUrlForAttempt}
-      confirmTitle="Nộp bài thi?"
-      confirmVariant="danger"
+      submitLabel={isPractice ? 'Nộp bài luyện tập' : 'Nộp bài'}
+      confirmTitle={isPractice ? 'Nộp bài luyện tập?' : 'Nộp bài thi?'}
+      confirmVariant={isPractice ? 'primary' : 'danger'}
       confirmLabel="Xác nhận nộp bài"
-      autoSubmitMessage="Hết thời gian làm bài — bài thi đã được nộp tự động"
-      manualSubmitSuccessMessage="Nộp bài thi thành công"
+      autoSubmitMessage="Phòng thi đã đóng — bài đã được nộp"
+      manualSubmitSuccessMessage={isPractice ? 'Đã nộp bài luyện tập' : 'Nộp bài thi thành công'}
       forceEnded={isRoomEnded}
+      unlimitedTime={isPractice}
+      allowRevealAnswer={isPractice}
       trackConfirmed
       onAnswerError={(msg) => toast.error(msg)}
       hydratedRef={hydratedRef}
