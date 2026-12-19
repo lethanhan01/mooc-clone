@@ -497,4 +497,3 @@ Toàn bộ nghiệp vụ hệ thống được chia đều cho **3 thành viên*
 2. **Chỉnh sửa câu hỏi nhanh trong phòng vs Ngân hàng đề**: Mục _Sửa đề_ trong phòng thi phù hợp để thêm câu hỏi mới hoặc xóa câu cũ trước giờ thi; khi cần sửa nội dung/đáp án của một câu đã có sẵn mà không tạo bản mới, giáo viên thao tác trong mục **Ngân hàng câu hỏi**.
 3. **Đổi mật khẩu & Xóa sinh viên**: Hiện màn hình Hồ sơ chỉ hiển thị mục đổi mật khẩu đối với tài khoản **Sinh viên** (tài khoản Giáo viên chỉ sửa Họ tên và Email trên giao diện). Nút xóa tài khoản sinh viên nằm trong mục **Phân SV** của phòng thi.
 4. **Xem lại chi tiết đáp án**: Cả bài **Thi chính thức** lẫn bài trong **Phòng Luyện tập** sau khi nộp đều mở được trang **Số liệu bài làm** và **Xem lại đáp án** chi tiết từng câu (nút **Xem lại** trong mục _Lịch sử làm bài_ cũng dẫn thẳng tới đây).
-   > > > > > > > 89b7b1beba7c997b169d0fbf94061d0918a0e942
