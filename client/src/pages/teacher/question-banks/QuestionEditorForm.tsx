@@ -14,10 +14,12 @@ import { QuestionTopicFieldset } from './QuestionTopicFieldset'
 import {
   DIFFICULTY_OPTIONS,
   QUESTION_TYPE_OPTIONS,
+  addOptionDraft,
   changeQuestionTypeState,
   createOptionDrafts,
   getAvailableTopics,
-  parseTopicList,
+  normalizeSingleTopic,
+  removeOptionDraft,
   toEditorDifficulty,
   toEditorQuestionType,
   toggleOptionCorrectState,
@@ -52,16 +54,16 @@ export function QuestionEditorForm({
   const [autoPromotedMulti, setAutoPromotedMulti] = useState(false)
   const [content, setContent] = useState(initialQuestion?.content ?? '')
   const [difficulty, setDifficulty] = useState<EditorDifficulty>(() => toEditorDifficulty(initialQuestion?.difficulty))
-  const [topics, setTopics] = useState<string[]>(() => (initialQuestion?.topic ? parseTopicList(initialQuestion.topic) : []))
-  const [options, setOptions] = useState(() => createOptionDrafts(initialQuestion?.options, initType))
+  const [topic, setTopic] = useState<string>(() => normalizeSingleTopic(initialQuestion?.topic))
+  const [options, setOptions] = useState(() => createOptionDrafts(initialQuestion?.options))
   const [errors, setErrors] = useState<QuestionFormErrors>({})
 
-  const availableTopics = getAvailableTopics(allQuestions, topics)
+  const availableTopics = getAvailableTopics(allQuestions, topic)
   const idPrefix = isEdit ? 'edit-q' : 'create-q'
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
-    const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({ type, content, difficulty, topics, options })
+    const { errors: nextErrors, payload } = validateAndBuildQuestionPayload({ type, content, difficulty, topic, options })
     setErrors(nextErrors)
     if (!payload) return
 
@@ -121,7 +123,9 @@ export function QuestionEditorForm({
         )}
       </header>
       <Text size="sm" tone="muted">
-        {isEdit ? `${bank.name} · sửa nội dung câu hỏi và đáp án rồi lưu.` : `Bộ ${bank.name}`}
+        {isEdit
+          ? `${bank.subjectCode} — ${bank.subjectName} · sửa nội dung câu hỏi và đáp án rồi lưu.`
+          : `Ngân hàng môn ${bank.subjectCode} — ${bank.subjectName}`}
       </Text>
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
@@ -136,21 +140,16 @@ export function QuestionEditorForm({
           <QuestionTopicFieldset
             idPrefix={idPrefix}
             availableTopics={availableTopics}
-            selectedTopics={topics}
+            selectedTopic={topic}
             error={errors.topic}
-            onToggleTopic={(name, checked) => {
-              setTopics((prev) => (checked ? (prev.includes(name) ? prev : [...prev, name]) : prev.filter((t) => t !== name)))
-              setErrors((p) => ({ ...p, topic: undefined }))
-            }}
-            onAddTopic={(newTopic) => {
-              setTopics((prev) => (prev.includes(newTopic) ? prev : [...prev, newTopic]))
+            onSelectTopic={(selected) => {
+              setTopic(selected)
               setErrors((p) => ({ ...p, topic: undefined }))
             }}
           />
 
           <QuestionOptionsFieldset
             idPrefix={idPrefix}
-            type={type}
             options={options}
             error={errors.options}
             onContentChange={(index, value) => {
@@ -162,6 +161,17 @@ export function QuestionEditorForm({
               setOptions(t.options)
               setType(t.nextType)
               setAutoPromotedMulti(t.nextAutoPromotedMulti)
+              setErrors((p) => ({ ...p, options: undefined }))
+            }}
+            onAddOption={() => {
+              setOptions((prev) => addOptionDraft(prev))
+              setErrors((p) => ({ ...p, options: undefined }))
+            }}
+            onRemoveOption={(index) => {
+              const r = removeOptionDraft({ options, index, currentType: type, autoPromotedMulti })
+              setOptions(r.options)
+              setType(r.nextType)
+              setAutoPromotedMulti(r.nextAutoPromotedMulti)
               setErrors((p) => ({ ...p, options: undefined }))
             }}
           />

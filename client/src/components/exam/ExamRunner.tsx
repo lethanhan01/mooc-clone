@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
@@ -6,23 +6,19 @@ import { ExamShell } from '@/components/exam/ExamShell'
 import { QuestionNavigator } from '@/components/exam/QuestionNavigator'
 import { QuestionRenderer } from '@/components/exam/QuestionRenderer'
 import { answerSignature, extractInitialAnswersFromAttempt, normalizeQuestionType } from '@/components/exam/exam-session.utils'
-import { attemptService, gatewayClient, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
+import { isOfflineConnectError, useExamOfflineSync } from '@/components/exam/useExamOfflineSync'
+import { attemptService, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
 import { formatDuration } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 import type { AttemptQuestionResponse, AttemptResultResponse, SubmitAnswerRequest } from '@/types'
-
-function isOfflineConnectError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase()
-  return msg.includes('kết nối') || msg.includes('timeout') || msg.includes('network')
-}
 
 export interface ExamRunnerProps {
   attemptId: number | null
   attemptData?: AttemptResultResponse
   isLoading: boolean
   isError?: boolean
-  roomKey: string
+  roomId: number | null
   fallbackDurationSeconds: number
   endsAt?: string | null
   serverNow?: string | null
@@ -44,13 +40,13 @@ export interface ExamRunnerProps {
   unlimitedTime?: boolean
   allowRevealAnswer?: boolean
   onAnswerError?: (message: string) => void
-  hydratedRef: React.MutableRefObject<number | null>
-  autoSubmittedRef: React.MutableRefObject<boolean>
+  hydratedRef: RefObject<number | null>
+  autoSubmittedRef: RefObject<boolean>
 }
 
 export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   const {
-    attemptId, attemptData, isLoading, isError = false, roomKey, fallbackDurationSeconds,
+    attemptId, attemptData, isLoading, isError = false, roomId, fallbackDurationSeconds,
     endsAt, serverNow, title, badgeLabel, badgeTone, loadingMessage, errorMessage,
     backTo, backLabel, resultUrlForAttempt, submitLabel = 'Nộp bài',
     confirmTitle, confirmVariant = 'danger', confirmLabel,
@@ -68,66 +64,11 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submittingIds, setSubmittingIds] = useState<number[]>([])
   const [revealedIds, setRevealedIds] = useState<number[]>([])
-  const syncingRef = useRef(false)
 
-  const flushPendingSync = useCallback(async (targetAttemptId: number, notifyOnSync = false): Promise<boolean> => {
-    const cur = useExamStore.getState()
-    if (cur.activeAttemptId !== targetAttemptId || syncingRef.current) return false
-    const pendingAns = Object.values(cur.pendingSyncAnswers)
-    const pendingFlags = Object.entries(cur.pendingSyncFlags)
-    const hasPendingSubmit = cur.pendingSubmitAttemptId === targetAttemptId
-    if (pendingAns.length === 0 && pendingFlags.length === 0 && !hasPendingSubmit) return true
-
-    syncingRef.current = true
-    try {
-      let syncedAny = false
-      for (const payload of pendingAns) {
-        try {
-          await attemptService.submitAnswer(targetAttemptId, payload)
-          useExamStore.getState().clearPendingAnswer(payload.questionId)
-          syncedAny = true
-        } catch (err) {
-          if (isOfflineConnectError(err)) return false
-          try {
-            const latest = await attemptService.getResult(targetAttemptId)
-            if (latest.status !== 'IN_PROGRESS') {
-              useExamStore.getState().setPendingSubmit(null)
-              navigate(resultUrlForAttempt(targetAttemptId), { replace: true })
-              return false
-            }
-          } catch { /* ignore */ }
-        }
-      }
-
-      for (const [qidStr, flagVal] of pendingFlags) {
-        const qid = Number(qidStr)
-        try {
-          await attemptService.toggleFlag(targetAttemptId, qid, Boolean(flagVal))
-          useExamStore.getState().clearPendingFlag(qid)
-          syncedAny = true
-        } catch (err) {
-          if (isOfflineConnectError(err)) return false
-        }
-      }
-
-      if (useExamStore.getState().pendingSubmitAttemptId === targetAttemptId) {
-        try {
-          const res = await attemptService.submitExam(targetAttemptId)
-          useExamStore.getState().setPendingSubmit(null)
-          toast.success('Đã kết nối lại — hệ thống đã đồng bộ và chấm điểm bài làm của bạn')
-          navigate(resultUrlForAttempt(res.attemptId))
-          return true
-        } catch (err) {
-          if (isOfflineConnectError(err)) return false
-        }
-      } else if (notifyOnSync && syncedAny) {
-        toast.success('Đã kết nối lại — dữ liệu đã lưu trên máy được đồng bộ lên server')
-      }
-      return true
-    } finally {
-      syncingRef.current = false
-    }
-  }, [navigate, resultUrlForAttempt])
+  const { flushPendingSync } = useExamOfflineSync({
+    attemptId,
+    resultUrlForAttempt,
+  })
 
   const finishAttempt = useCallback(async (targetAttemptId: number, isAuto: boolean) => {
     const offlineMsg = isAuto
@@ -159,16 +100,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   }, [flushPendingSync, submitExamMutation, autoSubmitMessage, manualSubmitSuccessMessage, navigate, resultUrlForAttempt])
 
   useEffect(() => {
-    if (!attemptId) return
-    void flushPendingSync(attemptId, false)
-    return gatewayClient.onBroadcast((raw) => {
-      if (raw && typeof raw === 'object' && (raw as { eventType?: string }).eventType === 'SERVER_RECONNECTED') {
-        void flushPendingSync(attemptId, true)
-      }
-    })
-  }, [attemptId, flushPendingSync])
-
-  useEffect(() => {
     if (!attemptData || hydratedRef.current === attemptData.attemptId) return
     if (attemptData.status !== 'IN_PROGRESS') {
       navigate(resultUrlForAttempt(attemptData.attemptId), { replace: true })
@@ -176,7 +107,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     }
     useExamStore.getState().startSession({
       attemptId: attemptData.attemptId,
-      roomCode: attemptData.roomCode ?? roomKey,
+      roomId: attemptData.roomId ?? roomId,
       durationSeconds: attemptData.durationSeconds ?? fallbackDurationSeconds,
       remainingSeconds: attemptData.remainingSeconds,
       endsAt: attemptData.deadlineAt ?? endsAt,
@@ -185,7 +116,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       ...extractInitialAnswersFromAttempt(attemptData),
     })
     hydratedRef.current = attemptData.attemptId
-  }, [attemptData, roomKey, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef])
+  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef])
 
   useEffect(() => {
     if (!attemptId || unlimitedTime) return
@@ -211,26 +142,24 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     )
   }
 
-  const { answers, multiAnswers, textAnswers, submittedAnswers, flaggedQuestionIds, pendingSyncAnswers } = store
+  const { answers, multiAnswers, submittedAnswers, flaggedQuestionIds, pendingSyncAnswers } = store
   const submittedCount = questions.filter((q) => Boolean(submittedAnswers[q.id])).length
   const unsubmittedDraftCount = questions.filter((q) => {
-    const draft = answerSignature(q.questionType, answers[q.id], multiAnswers[q.id], textAnswers[q.id])
+    const draft = answerSignature(q.questionType, answers[q.id], multiAnswers[q.id])
     return draft !== '' && draft !== (submittedAnswers[q.id] ?? '')
   }).length
 
   function handleSubmitQuestion(question: AttemptQuestionResponse) {
     if (!attemptId) return
     const kind = normalizeQuestionType(question.questionType)
-    const sig = answerSignature(kind, answers[question.id], multiAnswers[question.id], textAnswers[question.id])
+    const sig = answerSignature(kind, answers[question.id], multiAnswers[question.id])
     const prevSig = submittedAnswers[question.id] ?? ''
     if (!sig || sig === prevSig) return
 
     const payload: SubmitAnswerRequest =
       kind === 'MULTI'
         ? { questionId: question.id, selectedOptionIds: multiAnswers[question.id] ?? [] }
-        : kind === 'FILL'
-          ? { questionId: question.id, answerText: (textAnswers[question.id] ?? '').trim() }
-          : { questionId: question.id, selectedOptionId: answers[question.id] }
+        : { questionId: question.id, selectedOptionId: answers[question.id] }
 
     setSubmittingIds((prev) => (prev.includes(question.id) ? prev : [...prev, question.id]))
     store.queuePendingAnswer(payload)
@@ -309,8 +238,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
           const draftSig = answerSignature(
             question.questionType,
             answers[question.id],
-            multiAnswers[question.id],
-            textAnswers[question.id]
+            multiAnswers[question.id]
           )
           const canSubmit = draftSig !== '' && draftSig !== (submittedAnswers[question.id] ?? '')
 
@@ -321,7 +249,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
               questionIndex={index}
               selectedOptionId={answers[question.id]}
               selectedOptionIds={multiAnswers[question.id] ?? []}
-              answerText={textAnswers[question.id] ?? ''}
               canSubmit={canSubmit}
               isSubmitting={submittingIds.includes(question.id)}
               isFlagged={flaggedQuestionIds.includes(question.id)}
@@ -330,7 +257,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
               isAnswerRevealed={Boolean(allowRevealAnswer && revealedIds.includes(question.id))}
               onSelectSingle={(optionId) => store.selectAnswer(question.id, optionId)}
               onToggleMulti={(optionId) => store.toggleMultiAnswer(question.id, optionId)}
-              onChangeText={(txt) => store.setTextAnswer(question.id, txt)}
               onSubmitQuestion={() => handleSubmitQuestion(question)}
               onToggleFlag={() => handleToggleFlag(question.id)}
               onToggleRevealAnswer={() =>

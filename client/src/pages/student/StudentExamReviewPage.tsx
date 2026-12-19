@@ -63,8 +63,7 @@ export default function StudentExamReviewPage() {
               : ans?.selectedOptionId
                 ? [ans.selectedOptionId]
                 : []
-          const unanswered =
-            kind === 'FILL' ? !ans?.answerText?.trim() : selectedIds.length === 0
+          const unanswered = selectedIds.length === 0
           const isCorrect = Boolean(ans?.isCorrect)
           const correctOpts = q.options.filter((o) => Boolean(o.isCorrect))
 
@@ -96,32 +95,25 @@ export default function StudentExamReviewPage() {
                   </Badge>
                 </header>
 
-                {kind === 'FILL' ? (
-                  <p className="m-0 rounded-xl border border-line-subtle bg-surface-card px-3 py-2 text-sm">
-                    Câu trả lời của bạn:{' '}
-                    <strong>{ans?.answerText?.trim() ? ans.answerText : '— (Bỏ trống)'}</strong>
-                  </p>
-                ) : (
-                  <ul className="m-0 list-none space-y-1.5 p-0">
-                    {q.options.map((opt, oi) => {
-                      const isSel = selectedIds.includes(opt.id)
-                      const isAns = Boolean(opt.isCorrect)
-                      let optionClass = 'border-transparent text-text-secondary'
-                      if (isAns) {
-                        optionClass = 'border-status-success-fg/50 bg-status-success-bg/50 font-medium'
-                      } else if (isSel) {
-                        optionClass = 'border-status-danger-fg/50 bg-status-danger-bg/40'
-                      }
-                      return (
-                        <li key={opt.id} className={`rounded-xl border px-3 py-2 text-sm ${optionClass}`}>
-                          <strong>{String.fromCodePoint(65 + oi)}.</strong> {opt.content}
-                          {isAns ? ' ✓ (Đáp án đúng)' : null}
-                          {isSel && !isAns ? ' (Lựa chọn của bạn)' : null}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
+                <ul className="m-0 list-none space-y-1.5 p-0">
+                  {q.options.map((opt, oi) => {
+                    const isSel = selectedIds.includes(opt.id)
+                    const isAns = Boolean(opt.isCorrect)
+                    let optionClass = 'border-transparent text-text-secondary'
+                    if (isAns) {
+                      optionClass = 'border-status-success-fg/50 bg-status-success-bg/50 font-medium'
+                    } else if (isSel) {
+                      optionClass = 'border-status-danger-fg/50 bg-status-danger-bg/40'
+                    }
+                    return (
+                      <li key={opt.id} className={`rounded-xl border px-3 py-2 text-sm ${optionClass}`}>
+                        <strong>{String.fromCodePoint(65 + oi)}.</strong> {opt.content}
+                        {isAns ? ' ✓ (Đáp án đúng)' : null}
+                        {isSel && !isAns ? ' (Lựa chọn của bạn)' : null}
+                      </li>
+                    )
+                  })}
+                </ul>
 
                 {(!isCorrect || unanswered) && correctOpts.length > 0 ? (
                   <p className="text-xs text-text-muted">

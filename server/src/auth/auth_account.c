@@ -20,11 +20,11 @@ static json_t *build_user_profile_json(int id, const char *username, const char 
     return obj;
 }
 
-/* Kiểm tra username hoặc email đã tồn tại ở tài khoản khác (khác exclude_id) hay chưa */
+/* Kiểm tra username hoặc email đã tồn tại ở tài khoản khác (ăn index COLLATE NOCASE) */
 static int user_exists(const char *username, const char *email, int exclude_id) {
     sqlite3_stmt *st = db_prepare(
         "SELECT id FROM users "
-        "WHERE (lower(username) = lower(?) OR lower(email) = lower(?)) AND id != ? LIMIT 1;");
+        "WHERE (username = ? OR email = ?) AND id != ? LIMIT 1;");
     db_set_text(st, 1, username);
     db_set_text(st, 2, email);
     db_set_int(st, 3, exclude_id);
@@ -190,7 +190,7 @@ static int handle_update_profile(ClientSession *cli, const json_t *req,
         return 0;
     }
     sqlite3_stmt *chk = db_prepare(
-        "SELECT id FROM users WHERE lower(email) = lower(?) AND id != ? LIMIT 1;");
+        "SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1;");
     db_set_text(chk, 1, email);
     db_set_int(chk, 2, user_id);
     if (db_get_int_and_close(chk) > 0) {
@@ -263,7 +263,7 @@ int handle_auth_login(ClientSession *cli, const json_t *req,
 
     sqlite3_stmt *st = db_prepare(
         "SELECT id, username, email, display_name, system_role, status, salt, password_hash "
-        "FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1;");
+        "FROM users WHERE username = ? OR email = ? LIMIT 1;");
     db_set_text(st, 1, key);
     db_set_text(st, 2, key);
     if (db_next_row(st)) {

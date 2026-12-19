@@ -1,15 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useParams } from 'react-router-dom'
-import { Users, Activity, Clock, Ban, RefreshCw } from 'lucide-react'
+import { Users, Activity, Clock, RefreshCw } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { StatCard } from '@/components/ui/StatCard'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
-import { gatewayClient, useRoomDetailQuery, useFinishRoomMutation } from '@/api'
+import { gatewayClient, useRoomDetailQuery } from '@/api'
+import { formatDateTime } from '@/utils/date'
 import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 
@@ -28,25 +28,23 @@ const MONITOR_EVENTS = new Set([
 export default function TeacherRoomMonitorPage() {
   const { roomId = '' } = useParams()
   const { data: room, isLoading, refetch } = useRoomDetailQuery(roomId)
-  const finishRoomMutation = useFinishRoomMutation()
-  const [confirmClose, setConfirmClose] = useState(false)
 
   useEffect(() => {
-    const targetCode = (room?.roomCode ?? roomId).toUpperCase()
-    if (!targetCode) return
+    const targetId = room?.id ?? Number(roomId)
+    if (!Number.isInteger(targetId) || targetId <= 0) return
     return gatewayClient.onBroadcast((raw) => {
       if (!raw || typeof raw !== 'object') return
-      const ev = raw as { eventType?: string; roomCode?: string; displayName?: string; username?: string }
-      if (ev.roomCode && ev.roomCode.toUpperCase() !== targetCode) return
+      const ev = raw as { eventType?: string; roomId?: number; displayName?: string; username?: string }
+      if (ev.roomId !== undefined && Number(ev.roomId) !== targetId) return
       if (!ev.eventType || !MONITOR_EVENTS.has(ev.eventType)) return
       if (ev.eventType === 'TAB_SWITCH') toast.warning(`Cảnh báo chuyển tab: ${ev.displayName || ev.username || 'Thí sinh'}`)
       refetch()
     })
-  }, [room?.roomCode, roomId, refetch])
+  }, [room?.id, roomId, refetch])
 
   if (isLoading) return <PageStateCard message="Đang tải dữ liệu giám sát phòng thi..." />
   if (!room) {
-    return <PageStateCard message={`Không tìm thấy phòng thi với mã ${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
+    return <PageStateCard message={`Không tìm thấy phòng thi #${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
   const participants = room.participantUsernames ?? []
@@ -57,38 +55,25 @@ export default function TeacherRoomMonitorPage() {
         userId: idx + 1, username, displayName: username, attemptStatus: 'WAITING',
         answeredCount: 0, totalQuestions: totalQ, score10: 0, tabSwitchCount: 0,
       }))
-  const isPractice = room.mode === 'PRACTICE'
   const isEnded = room.status?.toUpperCase() === 'ENDED' || room.status === 'finished'
   const serverNowMs = room.serverNow ? Date.parse(room.serverNow) : Date.now()
-  const remain = isPractice || isEnded ? 0 : room.endsAt != null ? Math.max(0, Math.floor((Date.parse(room.endsAt) - serverNowMs) / 1000)) : room.durationSeconds
-
-  async function handleCloseRoom() {
-    if (!room) return
-    try {
-      await finishRoomMutation.mutateAsync(room.roomCode)
-      toast.success('Đã kết thúc phòng thi thành công')
-      setConfirmClose(false)
-    } catch {
-      toast.error('Không thể kết thúc phòng thi')
-    }
-  }
+  const remain = isEnded ? 0 : room.endsAt ? Math.max(0, Math.floor((Date.parse(room.endsAt) - serverNowMs) / 1000)) : room.durationSeconds
 
   return (
     <div className="space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <Heading level={1} className="text-xl sm:text-2xl font-extrabold">Giám sát phòng thi · {room.roomCode}</Heading>
-          <Text size="sm" tone="muted">{room.name} · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}</Text>
+          <Heading level={1} className="text-xl sm:text-2xl font-extrabold">Giám sát phòng thi · #{room.id}</Heading>
+          <Text size="sm" tone="muted">
+            {room.name} · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'} · Lịch: {formatDateTime(room.startsAt)} – {formatDateTime(room.endsAt)}
+          </Text>
         </div>
         <div className="flex flex-wrap gap-2 items-center">
           <Button type="button" variant="outline" size="sm" leftIcon={<RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} />} onClick={() => refetch()}>
             Cập nhật
           </Button>
           <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status)}</Badge>
-          <ButtonLink to={`/teacher/rooms/${room.roomCode}/results`} variant="outline" size="sm">Xem kết quả</ButtonLink>
-          <Button type="button" variant="danger" size="sm" leftIcon={<Ban size={14} />} disabled={isEnded} onClick={() => setConfirmClose(true)}>
-            Đóng phòng
-          </Button>
+          <ButtonLink to={`/teacher/rooms/${room.id}/results`} variant="outline" size="sm">Xem kết quả</ButtonLink>
         </div>
       </header>
 
@@ -137,21 +122,10 @@ export default function TeacherRoomMonitorPage() {
             })}
           </TableBody>
         </Table>
-        {monitorRows.length === 0 && (
+        {monitorRows.length === 0 ? (
           <Text size="sm" tone="muted" className="text-center py-6">Chưa có thí sinh tham gia phòng thi này.</Text>
-        )}
+        ) : null}
       </Card>
-
-      <ConfirmDialog
-        open={confirmClose}
-        onClose={() => setConfirmClose(false)}
-        title="Đóng phòng thi?"
-        description="Khi đóng phòng, tất cả thí sinh sẽ bị thu bài và chuyển sang chế độ chấm điểm tức thì."
-        confirmLabel="Đóng phòng"
-        cancelLabel="Hủy"
-        variant="danger"
-        onConfirm={handleCloseRoom}
-      />
     </div>
   )
 }

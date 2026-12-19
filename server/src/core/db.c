@@ -71,6 +71,11 @@ void db_set_int_or_null(sqlite3_stmt *st, int pos, int val) {
     else sqlite3_bind_null(st, pos);
 }
 
+/* Điền số thực vào dấu ? thứ pos */
+void db_set_double(sqlite3_stmt *st, int pos, double val) {
+    if (st) sqlite3_bind_double(st, pos, val);
+}
+
 /* Điền chuỗi vào dấu ? thứ pos (SQLITE_TRANSIENT bảo SQLite tự copy chuỗi cho an toàn) */
 void db_set_text(sqlite3_stmt *st, int pos, const char *val) {
     if (!st) return;
@@ -82,6 +87,12 @@ void db_set_text(sqlite3_stmt *st, int pos, const char *val) {
 long long db_read_int(sqlite3_stmt *st, int col) {
     if (st) return sqlite3_column_int64(st, col);
     return 0;
+}
+
+/* Đọc cột thứ col dạng số thực */
+double db_read_double(sqlite3_stmt *st, int col) {
+    if (st) return sqlite3_column_double(st, col);
+    return 0.0;
 }
 
 /* Kiểm tra cột thứ col có đang mang giá trị NULL trong DB hay không */
@@ -114,6 +125,11 @@ static char *read_file_text(const char *path) {
     return buf;
 }
 
+/* Đọc PRAGMA user_version hiện tại của file SQLite */
+int db_get_user_version(void) {
+    return db_get_int_and_close(db_prepare("PRAGMA user_version;"));
+}
+
 /* Mở file SQLite và tạo bảng từ schema.sql nếu chưa có bảng users */
 int db_init(const char *db_path, const char *schema_path) {
     mkdir("data", 0755);
@@ -128,7 +144,10 @@ int db_init(const char *db_path, const char *schema_path) {
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users';"));
     if (has_users == 0) {
         char *sql = read_file_text(schema_path);
-        if (!sql) return -1;
+        if (!sql) {
+            db_close();
+            return -1;
+        }
         char *errmsg = NULL;
         int rc = sqlite3_exec(g_db, sql, NULL, NULL, &errmsg);
         free(sql);
@@ -137,9 +156,20 @@ int db_init(const char *db_path, const char *schema_path) {
             if (errmsg) msg = errmsg;
             fprintf(stderr, "[DB] Lỗi schema.sql: %s\n", msg);
             sqlite3_free(errmsg);
+            db_close();
             return -1;
         }
-        printf("[DB] Đã khởi tạo SQLite WAL & dữ liệu mẫu từ %s\n", schema_path);
+        printf("[DB] Đã khởi tạo SQLite WAL (v%d) từ %s\n", DB_SCHEMA_VERSION, schema_path);
+    } else {
+        int ver = db_get_user_version();
+        if (ver != DB_SCHEMA_VERSION) {
+            fprintf(stderr,
+                    "[DB] Phiên bản CSDL không khớp (file: v%d, yêu cầu: v%d). "
+                    "Hãy xóa %s (cùng -wal/-shm) rồi khởi động lại server.\n",
+                    ver, DB_SCHEMA_VERSION, db_path);
+            db_close();
+            return -1;
+        }
     }
     return 0;
 }
@@ -162,6 +192,66 @@ void format_iso_utc(time_t t, char *buf, int sz) {
 /* Lấy thời điểm hiện tại dạng chuỗi ISO UTC */
 void now_iso_utc(char *buf, int sz) {
     format_iso_utc(time(NULL), buf, sz);
+}
+
+/* Đổi ngày dương lịch (UTC) sang số ngày kể từ 1970-01-01 không phụ thuộc TZ */
+static long long days_from_civil(int y, int m, int d) {
+    y -= (m <= 2) ? 1 : 0;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned int yoe = (unsigned int)(y - era * 400);
+    unsigned int doy = (153U * (unsigned int)(m + (m > 2 ? -3 : 9)) + 2U) / 5U + (unsigned int)d - 1U;
+    unsigned int doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    return (long long)era * 146097LL + (long long)doe - 719468LL;
+}
+
+/* Phân tích chuỗi ISO-8601 UTC ("YYYY-MM-DDTHH:MM:SS[.sss]Z") sang epoch giây; trả 1 nếu hợp lệ */
+int parse_iso_utc(const char *iso, time_t *out_epoch) {
+    if (iso == NULL || out_epoch == NULL) {
+        return 0;
+    }
+    int y = 0;
+    int mo = 0;
+    int d = 0;
+    int h = 0;
+    int mi = 0;
+    int s = 0;
+    int consumed = 0;
+    if (sscanf(iso, "%4d-%2d-%2dT%2d:%2d:%2d%n", &y, &mo, &d, &h, &mi, &s, &consumed) != 6) {
+        return 0;
+    }
+    if (consumed != 19 || y < 1970 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > 31 ||
+        h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59) {
+        return 0;
+    }
+    const char *tail = iso + consumed;
+    if (*tail == '.') {
+        tail++;
+        int frac_digits = 0;
+        while (*tail >= '0' && *tail <= '9') {
+            tail++;
+            frac_digits++;
+        }
+        if (frac_digits == 0) {
+            return 0;
+        }
+    }
+    if (*tail != 'Z' || tail[1] != '\0') {
+        return 0;
+    }
+
+    long long days = days_from_civil(y, mo, d);
+    long long epoch = days * 86400LL + (long long)h * 3600LL + (long long)mi * 60LL + (long long)s;
+    time_t t = (time_t)epoch;
+    struct tm chk;
+    if (gmtime_r(&t, &chk) == NULL) {
+        return 0;
+    }
+    if (chk.tm_year + 1900 != y || chk.tm_mon + 1 != mo || chk.tm_mday != d ||
+        chk.tm_hour != h || chk.tm_min != mi || chk.tm_sec != s) {
+        return 0;
+    }
+    *out_epoch = t;
+    return 1;
 }
 
 /* Làm tròn 2 chữ số thập phân (ví dụ 8.666 -> 8.67) */

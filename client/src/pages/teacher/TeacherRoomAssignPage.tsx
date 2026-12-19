@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
@@ -14,13 +14,14 @@ import type { StudentExcelRow } from '@/types'
 
 export default function TeacherRoomAssignPage() {
   const { roomId = '' } = useParams()
+  const navigate = useNavigate()
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: false })
   const { data: students = [] } = useStudentsListQuery()
   const assignMutation = useAssignRoomStudentsMutation()
   const importAssignMutation = useImportAssignRoomMutation()
   const deleteStudentMutation = useDeleteStudentMutation()
   const [selected, setSelected] = useState<number[]>([])
-  const [syncedRoomCode, setSyncedRoomCode] = useState('')
+  const [syncedRoomId, setSyncedRoomId] = useState<number | null>(null)
   const [excelRows, setExcelRows] = useState<StudentExcelRow[]>([])
   const [fileName, setFileName] = useState('')
   const [fileError, setFileError] = useState<string | null>(null)
@@ -29,11 +30,11 @@ export default function TeacherRoomAssignPage() {
   const [deleteId, setDeleteId] = useState<number | null>(null)
 
   useEffect(() => {
-    if (room && room.roomCode !== syncedRoomCode) {
+    if (room && room.id !== syncedRoomId) {
       setSelected(room.assignedStudentIds ?? [])
-      setSyncedRoomCode(room.roomCode)
+      setSyncedRoomId(room.id)
     }
-  }, [room, syncedRoomCode])
+  }, [room, syncedRoomId])
 
   if (isRoomLoading) return <PageStateCard message="Đang tải thông tin phòng thi..." />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi." backTo="/teacher/rooms" backLabel="Về phòng thi" />
@@ -45,9 +46,10 @@ export default function TeacherRoomAssignPage() {
   async function handleSaveAssign() {
     if (!room) return
     try {
-      const res = await assignMutation.mutateAsync({ roomCode: room.roomCode, studentIds: selected })
+      const res = await assignMutation.mutateAsync({ roomId: room.id, studentIds: selected })
       setSelected(res.assignedStudentIds)
-      toast.success(`Đã lưu ${res.assignedCount} sinh viên vào phòng ${room.roomCode}`)
+      toast.success(`Đã lưu ${res.assignedCount} sinh viên vào phòng #${room.id}`)
+      navigate('/teacher/rooms')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Không thể phân sinh viên') }
   }
 
@@ -67,18 +69,19 @@ export default function TeacherRoomAssignPage() {
     if (!room) return
     if (excelRows.length === 0) return void toast.error('Vui lòng chọn file Excel (.xlsx) hợp lệ')
     try {
-      const res = await importAssignMutation.mutateAsync({ roomCode: room.roomCode, students: excelRows })
+      const res = await importAssignMutation.mutateAsync({ roomId: room.id, students: excelRows })
       setSelected((prev) => Array.from(new Set([...prev, ...res.assignedStudentIds])))
       setExcelRows([])
       setFileName('')
       toast.success(`Đã gắn ${res.assignedCount} SV (${res.createdCount} tài khoản mới)`)
+      navigate('/teacher/rooms')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Không thể nhập Excel sinh viên') }
   }
 
   return (
     <div className="space-y-4">
       <header>
-        <Heading level={1} className="text-lg font-bold">Phân sinh viên vào phòng · {room.roomCode}</Heading>
+        <Heading level={1} className="text-lg font-bold">Phân sinh viên vào phòng · #{room.id}</Heading>
         <Text size="sm" tone="muted">{room.name} · {room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'} · chọn từ danh sách đã import hoặc nhập file Excel (.xlsx) cho phòng này</Text>
       </header>
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
@@ -104,7 +107,7 @@ export default function TeacherRoomAssignPage() {
         <footer className="mt-4 flex flex-wrap gap-2">
           <Button type="button" variant="primary" size="sm" disabled={assignMutation.isPending} onClick={() => void handleSaveAssign()}>Lưu danh sách đã chọn</Button>
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm">Về phòng thi</ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.roomCode}/logs`} variant="ghost" size="sm">Xem log phòng</ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.id}/logs`} variant="ghost" size="sm">Xem log phòng</ButtonLink>
         </footer>
       </Card>
       <Card as="section" className="space-y-3 border border-line-subtle bg-surface-card p-4 shadow-none">

@@ -4,45 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <time.h>
 
-/* Cắt bỏ khoảng trắng ở đầu và cuối chuỗi src rồi chép vào dst */
-static void trim_copy(const char *src, char *dst, int dst_sz) {
-    if (!src) src = "";
-    while (*src == ' ' || *src == '\t' || *src == '\n' || *src == '\r') src++;
-    snprintf(dst, dst_sz, "%s", src);
-    int len = strlen(dst);
-    while (len > 0 && (dst[len - 1] == ' ' || dst[len - 1] == '\t' ||
-                       dst[len - 1] == '\n' || dst[len - 1] == '\r')) {
-        dst[--len] = '\0';
-    }
-}
-
-/* Tách chuỗi ID phương án dạng "1,3,5" thành mảng số nguyên không trùng lặp */
-static int parse_option_ids(const char *csv, int sel_opt_id, int *out_ids, int max_ids) {
-    int count = 0;
-    if (csv && csv[0]) {
-        char buf[512];
-        snprintf(buf, sizeof(buf), "%s", csv);
-        char *tok = strtok(buf, ",");
-        while (tok != NULL && count < max_ids) {
-            int val = atoi(tok);
-            if (val > 0) {
-                int dup = 0;
-                for (int i = 0; i < count; i++) {
-                    if (out_ids[i] == val) { dup = 1; break; }
-                }
-                if (!dup) out_ids[count++] = val;
-            }
-            tok = strtok(NULL, ",");
-        }
-    }
-    if (count == 0 && sel_opt_id > 0 && count < max_ids) {
-        out_ids[count++] = sel_opt_id;
-    }
-    return count;
-}
+#define MAX_ATTEMPT_Q 64
+#define MAX_Q_OPTS 16
 
 /* Cộng dồn số câu hỏi và số câu đúng cho từng chủ đề (topic) */
 static void topic_stat_record(TopicStat *stats, int *cnt, int max_cnt, const char *topic, int is_correct) {
@@ -83,70 +48,42 @@ json_t *topic_stats_to_json(const TopicStat *stats, int cnt) {
     return arr;
 }
 
-/* Chấm 1 câu hỏi dựa trên loại câu: MULTI (chọn nhiều), FILL (điền từ), hoặc mặc định SINGLE (chọn 1) */
-static int grade_attempt_question(int qid, const char *qtype, int sel_opt_id,
-                                  const char *ans_text, int *out_answered, int *out_correct) {
-    int answered = 0;
-    int correct = 0;
-    int is_multi = qtype && (strcmp(qtype, "MULTI") == 0 || strcmp(qtype, "MULTIPLE_CHOICE") == 0);
-    int is_fill = qtype && strcmp(qtype, "FILL") == 0;
+/* Chấm 1 câu hỏi trắc nghiệm (dùng chung 1 thuật toán duy nhất cho SINGLE_CHOICE & MULTIPLE_CHOICE) */
+static int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct) {
+    int picked[MAX_Q_OPTS];
+    int pcnt = 0;
+    sqlite3_stmt *pst = db_prepare(
+        "SELECT option_id FROM attempt_answer_options WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int(pst, 1, attempt_id);
+    db_set_int(pst, 2, qid);
+    while (db_next_row(pst) && pcnt < MAX_Q_OPTS) {
+        picked[pcnt++] = db_read_int(pst, 0);
+    }
+    db_close_stmt(pst);
 
-    /* Nhánh 1: Câu chọn nhiều — phải chọn đúng hết đáp án đúng và không chọn nhầm đáp án sai */
-    if (is_multi) {
-        int picked[32];
-        int pcnt = parse_option_ids(ans_text, sel_opt_id, picked, 32);
-        if (pcnt > 0) {
-            answered = 1;
-            int total_corr = 0, matched_corr = 0, matched_wrong = 0;
-            sqlite3_stmt *stmt = db_prepare("SELECT id, is_correct FROM question_options WHERE question_id = ?;");
-            db_set_int(stmt, 1, qid);
-            while (db_next_row(stmt)) {
-                int oid = db_read_int(stmt, 0);
-                int is_c = db_read_int(stmt, 1) != 0;
-                int hit = 0;
-                if (is_c) total_corr++;
-                for (int i = 0; i < pcnt; i++) {
-                    if (picked[i] == oid) { hit = 1; break; }
-                }
-                if (hit) {
-                    if (is_c) matched_corr++;
-                    else matched_wrong++;
-                }
+    int answered = pcnt > 0;
+    int correct = 0;
+    if (answered) {
+        int total_corr = 0, matched_corr = 0, matched_wrong = 0;
+        sqlite3_stmt *stmt = db_prepare(
+            "SELECT id, is_correct FROM question_options WHERE question_id = ?;");
+        db_set_int(stmt, 1, qid);
+        while (db_next_row(stmt)) {
+            int oid = db_read_int(stmt, 0);
+            int is_c = db_read_int(stmt, 1) != 0;
+            if (is_c) total_corr++;
+            int hit = 0;
+            for (int i = 0; i < pcnt; i++) {
+                if (picked[i] == oid) { hit = 1; break; }
             }
-            db_close_stmt(stmt);
-            if (total_corr > 0 && matched_wrong == 0 && matched_corr == total_corr && pcnt == total_corr) {
-                correct = 1;
+            if (hit) {
+                if (is_c) matched_corr++;
+                else matched_wrong++;
             }
         }
-    /* Nhánh 2: Câu điền từ — so khớp không phân biệt hoa/thường sau khi bỏ khoảng trắng thừa */
-    } else if (is_fill) {
-        char trimmed[512];
-        trim_copy(ans_text, trimmed, sizeof(trimmed));
-        if (trimmed[0]) {
-            answered = 1;
-            sqlite3_stmt *stmt = db_prepare("SELECT content FROM question_options WHERE question_id = ? AND is_correct = 1;");
-            db_set_int(stmt, 1, qid);
-            while (db_next_row(stmt)) {
-                char expected[512];
-                trim_copy(db_read_text(stmt, 0), expected, sizeof(expected));
-                if (expected[0] && strcasecmp(trimmed, expected) == 0) {
-                    correct = 1;
-                    break;
-                }
-            }
-            db_close_stmt(stmt);
-        }
-    /* Nhánh 3: Câu chọn 1 đáp án — kiểm tra trực tiếp cột is_correct của option đã chọn */
-    } else {
-        int eff_opt = 0;
-        if (sel_opt_id > 0) eff_opt = sel_opt_id;
-        else if (ans_text && ans_text[0]) eff_opt = atoi(ans_text);
-        if (eff_opt > 0) {
-            answered = 1;
-            sqlite3_stmt *chk = db_prepare("SELECT is_correct FROM question_options WHERE id = ? AND question_id = ? LIMIT 1;");
-            db_set_int(chk, 1, eff_opt);
-            db_set_int(chk, 2, qid);
-            correct = db_get_int_and_close(chk) != 0;
+        db_close_stmt(stmt);
+        if (total_corr > 0 && matched_wrong == 0 && matched_corr == total_corr && pcnt == total_corr) {
+            correct = 1;
         }
     }
 
@@ -157,20 +94,18 @@ static int grade_attempt_question(int qid, const char *qtype, int sel_opt_id,
 
 /* Chấm tổng quan toàn bộ 1 lượt thi: đếm tổng câu, số câu đã làm, số câu đúng và chia theo chủ đề */
 void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, int *out_correct,
-                                  TopicStat *tstats, int *out_tcnt, int max_t) {
+                           TopicStat *tstats, int *out_tcnt, int max_t) {
     int total = 0, answered = 0, correct = 0, tcnt = 0;
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT aa.question_id, q.topic, q.question_type, aa.selected_option_id, aa.answer_text "
+        "SELECT aa.question_id, q.topic "
         "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id "
         "WHERE aa.attempt_id = ? ORDER BY aa.position ASC;");
     db_set_int(stmt, 1, attempt_id);
     while (db_next_row(stmt)) {
+        int qid = db_read_int(stmt, 0);
         const char *qtopic = db_read_text(stmt, 1);
-        const char *qtype = db_read_text(stmt, 2);
         int is_ans = 0, is_corr = 0;
-        grade_attempt_question(db_read_int(stmt, 0), qtype,
-                               db_read_int(stmt, 3), db_read_text(stmt, 4),
-                               &is_ans, &is_corr);
+        grade_attempt_question(attempt_id, qid, &is_ans, &is_corr);
         total++;
         if (is_ans) answered++;
         if (is_corr) correct++;
@@ -183,55 +118,78 @@ void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, in
     if (out_tcnt) *out_tcnt = tcnt;
 }
 
-/* Đóng gói 1 câu hỏi trong đề thi; chỉ gắn cờ isCorrect khi reveal_answers == 1 (để không lộ đáp án) */
-static json_t *build_question_for_attempt(int qid, int pos, int reveal_answers) {
-    sqlite3_stmt *st = db_prepare(
-        "SELECT id, bank_id, topic, difficulty, question_type, content "
-        "FROM questions WHERE id = ? LIMIT 1;");
-    db_set_int(st, 1, qid);
-    if (!st) return NULL;
-
-    json_t *qobj = NULL;
-    if (db_next_row(st)) {
-        qobj = json_object();
-        jset_int(qobj, "id", db_read_int(st, 0));
-        int bank_id = db_read_int(st, 1);
-        if (bank_id > 0) jset_int(qobj, "bankId", bank_id);
-        else jset_str(qobj, "bankId", NULL);
-        jset_str(qobj, "topic", db_read_text(st, 2));
-        jset_str(qobj, "difficulty", db_read_text(st, 3));
-        jset_str(qobj, "questionType", db_read_text(st, 4));
-        jset_str(qobj, "content", db_read_text(st, 5));
-        jset_int(qobj, "position", pos);
+/* Chốt điểm lượt thi: lưu snapshot is_correct từng câu và score10/correct_count/total_questions vào DB */
+void finalize_and_snapshot_attempt(int attempt_id, const char *status, const char *now_iso) {
+    int qids[MAX_ATTEMPT_Q];
+    int qcnt = 0;
+    sqlite3_stmt *qst = db_prepare(
+        "SELECT question_id FROM attempt_answers WHERE attempt_id = ? ORDER BY position ASC;");
+    db_set_int(qst, 1, attempt_id);
+    while (db_next_row(qst) && qcnt < MAX_ATTEMPT_Q) {
+        qids[qcnt++] = db_read_int(qst, 0);
     }
-    db_close_stmt(st);
-    if (!qobj) return NULL;
+    db_close_stmt(qst);
 
-    json_t *opts = json_array();
-    st = db_prepare("SELECT id, content, position, is_correct FROM question_options WHERE question_id = ? ORDER BY position ASC;");
-    db_set_int(st, 1, qid);
-    while (db_next_row(st)) {
-        json_t *opt = json_object();
-        jset_int(opt, "id", db_read_int(st, 0));
-        jset_str(opt, "content", db_read_text(st, 1));
-        jset_int(opt, "position", db_read_int(st, 2));
-        if (reveal_answers) jset_bool(opt, "isCorrect", db_read_int(st, 3));
-        json_array_append_new(opts, opt);
+    int correct_cnt = 0;
+    for (int i = 0; i < qcnt; i++) {
+        int is_ans = 0, is_corr = 0;
+        grade_attempt_question(attempt_id, qids[i], &is_ans, &is_corr);
+        if (is_corr) correct_cnt++;
+        sqlite3_stmt *u = db_prepare(
+            "UPDATE attempt_answers SET is_correct = ? WHERE attempt_id = ? AND question_id = ?;");
+        db_set_int(u, 1, is_corr);
+        db_set_int(u, 2, attempt_id);
+        db_set_int(u, 3, qids[i]);
+        db_run_and_close(u);
     }
-    db_close_stmt(st);
-    jset_obj(qobj, "options", opts);
-    return qobj;
+
+    double score10 = (qcnt > 0) ? round2(correct_cnt * 10.0 / qcnt) : 0.0;
+    sqlite3_stmt *upd = db_prepare(
+        "UPDATE exam_attempts "
+        "SET status = ?, submitted_at = ?, graded_at = ?, "
+        "    score10 = ?, correct_count = ?, total_questions = ? "
+        "WHERE id = ?;");
+    db_set_text(upd, 1, status);
+    db_set_text(upd, 2, now_iso);
+    db_set_text(upd, 3, now_iso);
+    db_set_double(upd, 4, score10);
+    db_set_int(upd, 5, correct_cnt);
+    db_set_int(upd, 6, qcnt);
+    db_set_int(upd, 7, attempt_id);
+    db_run_and_close(upd);
 }
 
-/* Tạo JSON đầy đủ của 1 lượt thi (thông tin chung, câu trả lời, danh sách câu hỏi và điểm số) */
+typedef struct {
+    int qid;
+    int pos;
+    int is_flagged;
+    int has_stored_correct;
+    int stored_correct;
+    int has_answered_at;
+    char answered_at[40];
+    int bank_id;
+    char topic[128];
+    char difficulty[16];
+    char question_type[32];
+    char *content;
+    int picked[MAX_Q_OPTS];
+    int picked_cnt;
+    int total_corr_opts;
+    int matched_corr_opts;
+    int matched_wrong_opts;
+    json_t *options_arr;
+} LoadedAttemptItem;
+
+/* Tạo JSON đầy đủ của 1 lượt thi bằng cố định 3 truy vấn sau header (không còn N+1) */
 json_t *build_attempt_result(int attempt_id) {
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.id, ea.user_id, u.username, u.display_name, ea.room_id, r.room_code, r.name, "
-        "       ea.mode, ea.status, ea.started_at, ea.deadline_at, ea.submitted_at, "
-        "       r.duration_seconds, ea.deadline_epoch "
+        "SELECT ea.id, ea.user_id, u.username, u.display_name, ea.room_id, r.name, "
+        "       r.mode, ea.status, ea.started_at, ea.deadline_at, ea.submitted_at, "
+        "       r.duration_seconds, ea.deadline_epoch, "
+        "       ea.score10, ea.correct_count, ea.total_questions "
         "FROM exam_attempts ea "
         "JOIN users u ON u.id = ea.user_id "
-        "LEFT JOIN exam_rooms r ON r.id = ea.room_id "
+        "JOIN exam_rooms r ON r.id = ea.room_id "
         "WHERE ea.id = ? LIMIT 1;");
     db_set_int(st, 1, attempt_id);
     if (!st) return NULL;
@@ -239,14 +197,19 @@ json_t *build_attempt_result(int attempt_id) {
     json_t *res = NULL;
     char status[32] = {0};
     int is_practice = 0;
+    int has_snap_score = 0;
+    double snap_score10 = 0.0;
+    int snap_correct = 0;
+    int snap_total = 0;
+
     if (db_next_row(st)) {
         char server_now[32];
         long now_t = time(NULL);
         format_iso_utc(now_t, server_now, sizeof(server_now));
-        is_practice = (strcmp(db_read_text(st, 7), "PRACTICE") == 0);
-        snprintf(status, sizeof(status), "%s", db_read_text(st, 8));
-        int dur_sec = db_read_int(st, 12);
-        long dl_ep = db_read_int(st, 13);
+        is_practice = (strcmp(db_read_text(st, 6), "PRACTICE") == 0);
+        snprintf(status, sizeof(status), "%s", db_read_text(st, 7));
+        int dur_sec = db_read_int(st, 11);
+        long dl_ep = db_read_int(st, 12);
         int rem_sec = 0;
         if (!is_practice && strcmp(status, "IN_PROGRESS") == 0) {
             if (dl_ep > 0) rem_sec = dl_ep - now_t;
@@ -254,25 +217,27 @@ json_t *build_attempt_result(int attempt_id) {
         }
         if (rem_sec < 0) rem_sec = 0;
 
+        if (!db_is_null(st, 13) && !db_is_null(st, 14) && !db_is_null(st, 15)) {
+            has_snap_score = 1;
+            snap_score10 = db_read_double(st, 13);
+            snap_correct = db_read_int(st, 14);
+            snap_total = db_read_int(st, 15);
+        }
+
         res = json_object();
         jset_int(res, "attemptId", db_read_int(st, 0));
         jset_int(res, "userId", db_read_int(st, 1));
         jset_str(res, "username", db_read_text(st, 2));
         jset_str(res, "displayName", db_read_text(st, 3));
-        int res_room_id = db_read_int(st, 4);
-        if (res_room_id > 0) jset_int(res, "roomId", res_room_id);
-        else jset_str(res, "roomId", NULL);
-        if (db_is_null(st, 5)) jset_str(res, "roomCode", NULL);
-        else jset_str(res, "roomCode", db_read_text(st, 5));
-        if (db_is_null(st, 6)) jset_str(res, "roomName", NULL);
-        else jset_str(res, "roomName", db_read_text(st, 6));
-        jset_str(res, "mode", db_read_text(st, 7));
+        jset_int(res, "roomId", db_read_int(st, 4));
+        jset_str(res, "roomName", db_read_text(st, 5));
+        jset_str(res, "mode", db_read_text(st, 6));
         jset_str(res, "status", status);
-        jset_str(res, "startedAt", db_read_text(st, 9));
-        jset_str(res, "deadlineAt", db_read_text(st, 10));
+        jset_str(res, "startedAt", db_read_text(st, 8));
+        jset_str(res, "deadlineAt", db_read_text(st, 9));
         jset_str(res, "serverNow", server_now);
-        if (db_is_null(st, 11)) jset_str(res, "submittedAt", NULL);
-        else jset_str(res, "submittedAt", db_read_text(st, 11));
+        if (db_is_null(st, 10)) jset_str(res, "submittedAt", NULL);
+        else jset_str(res, "submittedAt", db_read_text(st, 10));
         if (is_practice) jset_int(res, "durationSeconds", 0);
         else jset_int(res, "durationSeconds", dur_sec);
         jset_int(res, "remainingSeconds", rem_sec);
@@ -280,83 +245,162 @@ json_t *build_attempt_result(int attempt_id) {
     db_close_stmt(st);
     if (!res) return NULL;
 
-    /* Chỉ lộ đáp án đúng khi là chế độ luyện tập (PRACTICE) hoặc bài đã nộp/kết thúc */
     int finished = (strcmp(status, "IN_PROGRESS") != 0);
     int reveal = is_practice || finished;
-    int total = 0, answered = 0, correct = 0, topic_count = 0;
+
+    LoadedAttemptItem items[MAX_ATTEMPT_Q];
+    int item_cnt = 0;
+    memset(items, 0, sizeof(items));
+
+    /* Truy vấn 1: tải toàn bộ attempt_answers + questions của lượt thi */
+    sqlite3_stmt *q1 = db_prepare(
+        "SELECT aa.question_id, aa.position, aa.is_flagged, aa.is_correct, aa.answered_at, "
+        "       q.bank_id, q.topic, q.difficulty, q.question_type, q.content "
+        "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id "
+        "WHERE aa.attempt_id = ? ORDER BY aa.position ASC;");
+    db_set_int(q1, 1, attempt_id);
+    while (db_next_row(q1) && item_cnt < MAX_ATTEMPT_Q) {
+        LoadedAttemptItem *it = &items[item_cnt++];
+        it->qid = db_read_int(q1, 0);
+        it->pos = db_read_int(q1, 1);
+        it->is_flagged = db_read_int(q1, 2) != 0;
+        if (!db_is_null(q1, 3)) {
+            it->has_stored_correct = 1;
+            it->stored_correct = db_read_int(q1, 3) != 0;
+        }
+        if (!db_is_null(q1, 4)) {
+            it->has_answered_at = 1;
+            snprintf(it->answered_at, sizeof(it->answered_at), "%s", db_read_text(q1, 4));
+        }
+        if (!db_is_null(q1, 5)) it->bank_id = db_read_int(q1, 5);
+        snprintf(it->topic, sizeof(it->topic), "%s", db_read_text(q1, 6));
+        snprintf(it->difficulty, sizeof(it->difficulty), "%s", db_read_text(q1, 7));
+        snprintf(it->question_type, sizeof(it->question_type), "%s", db_read_text(q1, 8));
+        it->content = strdup(db_read_text(q1, 9));
+        it->options_arr = json_array();
+    }
+    db_close_stmt(q1);
+
+    /* Truy vấn 2: tải toàn bộ phương án đã chọn trong attempt_answer_options */
+    sqlite3_stmt *q2 = db_prepare(
+        "SELECT question_id, option_id FROM attempt_answer_options "
+        "WHERE attempt_id = ? ORDER BY question_id ASC, option_id ASC;");
+    db_set_int(q2, 1, attempt_id);
+    while (db_next_row(q2)) {
+        int qid = db_read_int(q2, 0);
+        int oid = db_read_int(q2, 1);
+        for (int i = 0; i < item_cnt; i++) {
+            if (items[i].qid == qid && items[i].picked_cnt < MAX_Q_OPTS) {
+                items[i].picked[items[i].picked_cnt++] = oid;
+                break;
+            }
+        }
+    }
+    db_close_stmt(q2);
+
+    /* Truy vấn 3: tải toàn bộ question_options của các câu trong đề */
+    sqlite3_stmt *q3 = db_prepare(
+        "SELECT qo.question_id, qo.id, qo.content, qo.position, qo.is_correct "
+        "FROM question_options qo "
+        "WHERE qo.question_id IN (SELECT question_id FROM attempt_answers WHERE attempt_id = ?) "
+        "ORDER BY qo.question_id ASC, qo.position ASC;");
+    db_set_int(q3, 1, attempt_id);
+    while (db_next_row(q3)) {
+        int qid = db_read_int(q3, 0);
+        int oid = db_read_int(q3, 1);
+        const char *ocontent = db_read_text(q3, 2);
+        int opos = db_read_int(q3, 3);
+        int is_c = db_read_int(q3, 4) != 0;
+        for (int i = 0; i < item_cnt; i++) {
+            if (items[i].qid == qid) {
+                if (is_c) items[i].total_corr_opts++;
+                for (int p = 0; p < items[i].picked_cnt; p++) {
+                    if (items[i].picked[p] == oid) {
+                        if (is_c) items[i].matched_corr_opts++;
+                        else items[i].matched_wrong_opts++;
+                        break;
+                    }
+                }
+                json_t *opt = json_object();
+                jset_int(opt, "id", oid);
+                jset_str(opt, "content", ocontent);
+                jset_int(opt, "position", opos);
+                if (reveal) jset_bool(opt, "isCorrect", is_c);
+                json_array_append_new(items[i].options_arr, opt);
+                break;
+            }
+        }
+    }
+    db_close_stmt(q3);
+
+    int answered = 0, dyn_correct = 0, topic_count = 0;
     json_t *answers_arr = json_array();
     json_t *questions_arr = json_array();
     TopicStat tstats[32];
 
-    sqlite3_stmt *stmt = db_prepare(
-        "SELECT aa.question_id, aa.position, aa.selected_option_id, aa.answer_text, "
-        "       aa.answered_at, q.question_type, q.topic, aa.is_flagged "
-        "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id "
-        "WHERE aa.attempt_id = ? ORDER BY aa.position ASC;");
-    db_set_int(stmt, 1, attempt_id);
-    while (db_next_row(stmt)) {
-        int qid = db_read_int(stmt, 0);
-        int pos = db_read_int(stmt, 1);
-        int sel_opt_id = db_read_int(stmt, 2);
-        const char *ans_text = db_read_text(stmt, 3);
-        const char *ans_at = NULL;
-        if (!db_is_null(stmt, 4)) ans_at = db_read_text(stmt, 4);
-        const char *qtype = db_read_text(stmt, 5);
-        const char *qtopic = db_read_text(stmt, 6);
-        int is_flagged = db_read_int(stmt, 7) != 0;
+    for (int i = 0; i < item_cnt; i++) {
+        LoadedAttemptItem *it = &items[i];
+        int is_ans = it->picked_cnt > 0;
+        int dyn_corr = is_ans && it->total_corr_opts > 0 && it->matched_wrong_opts == 0 &&
+                       it->matched_corr_opts == it->total_corr_opts && it->picked_cnt == it->total_corr_opts;
+        int eff_corr = (finished && it->has_stored_correct) ? it->stored_correct : dyn_corr;
 
-        int is_ans = 0, is_corr = 0;
-        grade_attempt_question(qid, qtype, sel_opt_id, ans_text, &is_ans, &is_corr);
-        total++;
         if (is_ans) answered++;
-        if (is_corr) correct++;
-        topic_stat_record(tstats, &topic_count, 32, qtopic, is_corr);
+        if (eff_corr) dyn_correct++;
+        topic_stat_record(tstats, &topic_count, 32, it->topic, eff_corr);
 
         json_t *sel_ids = json_array();
-        if (strcmp(qtype, "MULTI") == 0 || strcmp(qtype, "MULTIPLE_CHOICE") == 0) {
-            int picked[32];
-            int pcnt = parse_option_ids(ans_text, sel_opt_id, picked, 32);
-            for (int i = 0; i < pcnt; i++) {
-                json_array_append_new(sel_ids, json_integer(picked[i]));
-            }
-        } else if (sel_opt_id > 0 && strcmp(qtype, "FILL") != 0) {
-            json_array_append_new(sel_ids, json_integer(sel_opt_id));
+        for (int p = 0; p < it->picked_cnt; p++) {
+            json_array_append_new(sel_ids, json_integer(it->picked[p]));
         }
 
         json_t *ans_obj = json_object();
-        jset_int(ans_obj, "questionId", qid);
-        jset_int(ans_obj, "position", pos);
-        if (sel_opt_id > 0) jset_int(ans_obj, "selectedOptionId", sel_opt_id);
+        jset_int(ans_obj, "questionId", it->qid);
+        jset_int(ans_obj, "position", it->pos);
+        if (it->picked_cnt > 0) jset_int(ans_obj, "selectedOptionId", it->picked[0]);
         else jset_str(ans_obj, "selectedOptionId", NULL);
         jset_obj(ans_obj, "selectedOptionIds", sel_ids);
-        jset_str(ans_obj, "answerText", ans_text);
-        jset_bool(ans_obj, "isFlagged", is_flagged);
-        jset_str(ans_obj, "answeredAt", ans_at);
-        if (reveal) jset_bool(ans_obj, "isCorrect", is_corr);
+        jset_bool(ans_obj, "isFlagged", it->is_flagged);
+        jset_str(ans_obj, "answeredAt", it->has_answered_at ? it->answered_at : NULL);
+        if (reveal) jset_bool(ans_obj, "isCorrect", eff_corr);
         json_array_append_new(answers_arr, ans_obj);
 
-        json_t *qobj = build_question_for_attempt(qid, pos, reveal);
-        if (qobj) json_array_append_new(questions_arr, qobj);
-    }
-    db_close_stmt(stmt);
+        json_t *qobj = json_object();
+        jset_int(qobj, "id", it->qid);
+        if (it->bank_id > 0) jset_int(qobj, "bankId", it->bank_id);
+        else jset_str(qobj, "bankId", NULL);
+        jset_str(qobj, "topic", it->topic);
+        jset_str(qobj, "difficulty", it->difficulty);
+        jset_str(qobj, "questionType", it->question_type);
+        jset_str(qobj, "content", it->content ? it->content : "");
+        jset_int(qobj, "position", it->pos);
+        jset_obj(qobj, "options", it->options_arr);
+        json_array_append_new(questions_arr, qobj);
 
-    /* Gắn thêm tổng kết điểm (khi đang làm dở EXAM thì giữ điểm = 0) */
-    jset_obj(res, "answers", answers_arr);
-    jset_obj(res, "questions", questions_arr);
-    jset_int(res, "totalQuestions", total);
-    jset_int(res, "answeredCount", answered);
+        free(it->content);
+    }
+
+    int total = (finished && has_snap_score) ? snap_total : item_cnt;
     int out_corr = 0;
     int out_wrong = 0;
     double score10 = 0.0;
     double pct = 0.0;
     if (finished) {
-        out_corr = correct;
-        out_wrong = answered - correct;
-        if (total > 0) {
-            score10 = round2(correct * 10.0 / total);
-            pct = round2(correct * 100.0 / total);
+        out_corr = has_snap_score ? snap_correct : dyn_correct;
+        out_wrong = answered - out_corr;
+        if (out_wrong < 0) out_wrong = 0;
+        if (has_snap_score) {
+            score10 = snap_score10;
+        } else if (total > 0) {
+            score10 = round2(out_corr * 10.0 / total);
         }
+        if (total > 0) pct = round2(out_corr * 100.0 / total);
     }
+
+    jset_obj(res, "answers", answers_arr);
+    jset_obj(res, "questions", questions_arr);
+    jset_int(res, "totalQuestions", total);
+    jset_int(res, "answeredCount", answered);
     jset_int(res, "correctCount", out_corr);
     jset_int(res, "wrongCount", out_wrong);
     jset_int(res, "unansweredCount", total - answered);
@@ -368,7 +412,7 @@ json_t *build_attempt_result(int attempt_id) {
     return res;
 }
 
-/* Sinh viên bấm nộp bài thi: chuyển status sang SUBMITTED, chấm điểm và báo STUDENT_SUBMITTED cho giáo viên */
+/* Sinh viên bấm nộp bài thi: chốt snapshot điểm, chuyển status sang SUBMITTED và báo STUDENT_SUBMITTED */
 int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
                                json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
@@ -380,20 +424,22 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
     int user_id = 0, owner_uid = 0, room_id = 0;
     char status[32] = {0};
     char mode[16] = "EXAM";
-    char room_code[32] = {0};
-    if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) return 0;
+    if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) {
+        return 0;
+    }
 
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT ea.user_id, ea.room_id, ea.status, r.room_code, ea.mode "
-        "FROM exam_attempts ea LEFT JOIN exam_rooms r ON r.id = ea.room_id WHERE ea.id = ? LIMIT 1;");
+        "SELECT ea.user_id, ea.room_id, ea.status, r.mode "
+        "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id WHERE ea.id = ? LIMIT 1;");
     db_set_int(stmt, 1, attempt_id);
     if (db_next_row(stmt)) {
         owner_uid = db_read_int(stmt, 0);
         room_id = db_read_int(stmt, 1);
         snprintf(status, sizeof(status), "%s", db_read_text(stmt, 2));
-        snprintf(room_code, sizeof(room_code), "%s", db_read_text(stmt, 3));
-        const char *m = db_read_text(stmt, 4);
-        if (m[0]) snprintf(mode, sizeof(mode), "%s", m);
+        const char *m = db_read_text(stmt, 3);
+        if (m[0]) {
+            snprintf(mode, sizeof(mode), "%s", m);
+        }
     }
     db_close_stmt(stmt);
     if (owner_uid <= 0) {
@@ -409,30 +455,28 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
     if (strcmp(status, "IN_PROGRESS") == 0) {
         char now_iso[32], meta[128];
         now_iso_utc(now_iso, sizeof(now_iso));
-        sqlite3_stmt *upd = db_prepare(
-            "UPDATE exam_attempts SET status = 'SUBMITTED', submitted_at = ?, graded_at = ? WHERE id = ?;");
-        db_set_text(upd, 1, now_iso);
-        db_set_text(upd, 2, now_iso);
-        db_set_int(upd, 3, attempt_id);
-        db_run_and_close(upd);
-        /* Chỉ ghi log nộp bài cho bài thi chính thức (EXAM); luyện tập không lưu log */
+        db_run_sql("BEGIN IMMEDIATE;");
+        finalize_and_snapshot_attempt(attempt_id, "SUBMITTED", now_iso);
         if (room_id > 0 && strcmp(mode, "EXAM") == 0) {
             const char *ip = "127.0.0.1";
-            if (cli) ip = cli->ip_address;
-            snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
-            log_activity(owner_uid, "SUBMIT_EXAM", "EXAM_ROOM", room_id, ip, meta);
+            if (cli) {
+                ip = cli->ip_address;
+            }
+            snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
+            log_activity(owner_uid, "SUBMIT_EXAM", room_id, attempt_id, ip, meta);
         }
+        db_run_sql("COMMIT;");
         just_submitted = 1;
     }
 
     *out = build_attempt_result(attempt_id);
-    if (just_submitted && room_id > 0 && room_code[0] && *out) {
+    if (just_submitted && room_id > 0 && *out) {
         json_t *ev = json_object();
         jset_str(ev, "eventType", "STUDENT_SUBMITTED");
-        jset_str(ev, "roomCode", room_code);
+        jset_int(ev, "roomId", room_id);
         jset_int(ev, "userId", owner_uid);
         jset_real(ev, "score10", json_number_value(json_object_get(*out, "score10")));
-        broadcast_all(ev);
+        session_queue_broadcast(cli, ev);
     }
     return *out != NULL;
 }
@@ -461,7 +505,6 @@ int handle_attempt_get_result(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Bạn không có quyền xem kết quả bài thi của thí sinh khác");
         return 0;
     }
-    /* Khi sinh viên quay lại tải bài thi đang làm dở sau khi mất mạng thì ghi log ONLINE */
     if (owner_uid == user_id && strcmp(role, "STUDENT") == 0) {
         const char *ip = "127.0.0.1";
         if (cli) ip = cli->ip_address;

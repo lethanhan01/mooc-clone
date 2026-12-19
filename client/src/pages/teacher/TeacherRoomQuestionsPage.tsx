@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Play, Plus, Trash2 } from 'lucide-react'
+import { useParams } from 'react-router-dom'
+import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Form, FormField } from '@/components/ui/Form'
 import { Input } from '@/components/ui/Input'
@@ -13,7 +13,9 @@ import { PageStateCard } from '@/components/shared/PageStateCard'
 import { QuestionOptionsFieldset } from './question-banks/QuestionOptionsFieldset'
 import {
   DIFFICULTY_OPTIONS,
+  addOptionDraft,
   createOptionDrafts,
+  removeOptionDraft,
   toEditorDifficulty,
   toEditorQuestionType,
   toggleOptionCorrectState,
@@ -26,8 +28,8 @@ import {
   useDeleteQuestionMutation,
   useQuestionsListQuery,
   useRoomDetailQuery,
-  useStartRoomMutation,
 } from '@/api'
+import { formatDateTime } from '@/utils/date'
 import type { QuestionResponse } from '@/types'
 import { toast } from '@/utils/toast'
 
@@ -45,9 +47,9 @@ const emptyDraft = (topic = 'Mạng máy tính'): RoomQuestionDraft => ({
   content: '',
   topic,
   difficulty: 'EASY',
-  type: 'SINGLE',
+  type: 'SINGLE_CHOICE',
   autoPromotedMulti: false,
-  options: createOptionDrafts(undefined, 'SINGLE'),
+  options: createOptionDrafts(undefined),
 })
 
 function toDraft(q: QuestionResponse): RoomQuestionDraft {
@@ -59,18 +61,16 @@ function toDraft(q: QuestionResponse): RoomQuestionDraft {
     difficulty: toEditorDifficulty(q.difficulty),
     type,
     autoPromotedMulti: false,
-    options: createOptionDrafts(q.options, type),
+    options: createOptionDrafts(q.options),
   }
 }
 
 export default function TeacherRoomQuestionsPage() {
   const { roomId = '' } = useParams()
-  const navigate = useNavigate()
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId)
   const { data: allQuestions = [], isLoading: isQuestionsLoading } = useQuestionsListQuery()
   const createQuestionMutation = useCreateQuestionMutation()
   const deleteQuestionMutation = useDeleteQuestionMutation()
-  const startRoomMutation = useStartRoomMutation()
 
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [draft, setDraft] = useState<RoomQuestionDraft | null>(null)
@@ -119,31 +119,19 @@ export default function TeacherRoomQuestionsPage() {
     }
   }
 
-  async function handleStartRoom() {
-    if (!room) return
-    try {
-      await startRoomMutation.mutateAsync(room.roomCode)
-      toast.success('Đã mở phòng thi thành công')
-      navigate(`/teacher/rooms/${room.roomCode}/monitor`)
-    } catch {
-      toast.error('Không thể mở phòng thi. Vui lòng kiểm tra quyền hạn.')
-    }
-  }
-
   return (
     <div className="space-y-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <Heading level={1} className="text-xl font-extrabold">Soạn đề & Quản lý câu hỏi · {room.roomCode}</Heading>
-          <Text size="sm" tone="muted">{room.name} · Ngân hàng hiện có {questions.length} câu phù hợp</Text>
+          <Heading level={1} className="text-xl font-extrabold">Soạn đề & Quản lý câu hỏi · #{room.id}</Heading>
+          <Text size="sm" tone="muted">
+            {room.name} · Ngân hàng hiện có {questions.length} câu phù hợp · Tự mở lúc {formatDateTime(room.startsAt)}
+          </Text>
         </div>
         <div className="flex flex-wrap gap-2">
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>Quay lại</ButtonLink>
           <Button type="button" size="sm" variant="primary" leftIcon={<Plus size={14} />} onClick={() => { setDraft(emptyDraft(room.topic)); setSelectedId(null) }}>
             Thêm câu mới
-          </Button>
-          <Button type="button" size="sm" variant="secondary" leftIcon={<Play size={14} />} onClick={handleStartRoom}>
-            Mở phòng thi
           </Button>
         </div>
       </header>
@@ -182,12 +170,16 @@ export default function TeacherRoomQuestionsPage() {
               </div>
               <QuestionOptionsFieldset
                 idPrefix="room-q"
-                type={selected.type}
                 options={selected.options}
                 onContentChange={(index, value) => patchDraft({ options: selected.options.map((o, i) => (i === index ? { ...o, content: value } : o)) })}
                 onToggleCorrect={(index, checked) => {
                   const t = toggleOptionCorrectState({ options: selected.options, index, checked, currentType: selected.type, autoPromotedMulti: selected.autoPromotedMulti })
                   patchDraft({ options: t.options, type: t.nextType, autoPromotedMulti: t.nextAutoPromotedMulti })
+                }}
+                onAddOption={() => patchDraft({ options: addOptionDraft(selected.options) })}
+                onRemoveOption={(index) => {
+                  const r = removeOptionDraft({ options: selected.options, index, currentType: selected.type, autoPromotedMulti: selected.autoPromotedMulti })
+                  patchDraft({ options: r.options, type: r.nextType, autoPromotedMulti: r.nextAutoPromotedMulti })
                 }}
               />
               <footer className="flex flex-wrap gap-2 pt-2">

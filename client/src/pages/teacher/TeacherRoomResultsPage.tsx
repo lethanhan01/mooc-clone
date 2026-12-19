@@ -11,9 +11,16 @@ import { useRoomDetailQuery, useRoomResultsQuery } from '@/api'
 import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
 import { toast } from '@/utils/toast'
+import type { Tone } from '@/utils/tone-styles'
 
 const ATTEMPT_STATUS_LABEL: Record<string, string> = {
   SUBMITTED: 'Đã nộp', AUTO_SUBMITTED: 'Tự động thu bài', IN_PROGRESS: 'Đang làm bài', NOT_STARTED: 'Chưa vào thi',
+}
+
+const ATTEMPT_STATUS_TONE: Record<string, Tone> = {
+  SUBMITTED: 'accent',
+  AUTO_SUBMITTED: 'accent',
+  IN_PROGRESS: 'info',
 }
 
 export default function TeacherRoomResultsPage() {
@@ -22,7 +29,7 @@ export default function TeacherRoomResultsPage() {
   const { data, isLoading: isResultsLoading } = useRoomResultsQuery(roomId)
 
   if (isRoomLoading || isResultsLoading) return <PageStateCard message="Đang tải bảng điểm phòng thi từ máy chủ..." />
-  if (!room) return <PageStateCard message={`Không tìm thấy phòng thi với mã ${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
+  if (!room) return <PageStateCard message={`Không tìm thấy phòng thi #${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
 
   const rows = data?.rows ?? []
   const summary = data?.summary ?? { submittedCount: 0, totalStudents: rows.length, averageScore10: 0, highestScore10: 0, passRate: 0 }
@@ -31,7 +38,7 @@ export default function TeacherRoomResultsPage() {
     if (!room) return
     try {
       await downloadExcelFile(
-        `ket-qua-${room.roomCode}.xlsx`,
+        `ket-qua-phong-${room.id}.xlsx`,
         ['STT', 'MSSV / Tài khoản', 'Họ và tên', 'Email', 'Trạng thái', 'Số câu đúng', 'Tổng số câu', 'Điểm (thang 10)', 'Tỉ lệ (%)', 'Thời điểm nộp'],
         rows.map((r, i) => [
           i + 1,
@@ -45,7 +52,7 @@ export default function TeacherRoomResultsPage() {
           Number(r.correctPercent.toFixed(1)),
           r.submittedAt ? formatDateTime(r.submittedAt) : '',
         ]),
-        { sheetName: room.roomCode, colWidths: [6, 18, 24, 28, 18, 14, 14, 16, 12, 22] }
+        { sheetName: `Phong-${room.id}`, colWidths: [6, 18, 24, 28, 18, 14, 14, 16, 12, 22] }
       )
       toast.success(`Đã xuất file Excel (.xlsx) · ${rows.length} thí sinh`)
     } catch {
@@ -57,13 +64,13 @@ export default function TeacherRoomResultsPage() {
     <div className="space-y-6">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <Heading level={1} className="text-xl font-extrabold sm:text-2xl">Bảng điểm & Kết quả · {room.roomCode}</Heading>
+          <Heading level={1} className="text-xl font-extrabold sm:text-2xl">Bảng điểm & Kết quả · #{room.id}</Heading>
           <Text size="sm" tone="muted">{room.name} · {rows.length} thí sinh</Text>
         </div>
         <div className="flex flex-wrap gap-2">
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>Danh sách phòng</ButtonLink>
           <Button type="button" variant="outline" size="sm" leftIcon={<Download size={14} />} onClick={() => void exportExcel()}>Xuất Excel (.xlsx)</Button>
-          <ButtonLink to={`/teacher/rooms/${room.roomCode}/monitor`} variant="ghost" size="sm">Giám sát</ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.id}/monitor`} variant="ghost" size="sm">Giám sát</ButtonLink>
         </div>
       </header>
       {rows.length > 0 && (
@@ -83,7 +90,7 @@ export default function TeacherRoomResultsPage() {
                 <TableCell>{i + 1}</TableCell>
                 <TableCell className="font-mono text-sm">{r.username}</TableCell>
                 <TableCell className="font-medium">{r.displayName}</TableCell>
-                <TableCell className="text-center"><Badge tone={r.status === 'SUBMITTED' || r.status === 'AUTO_SUBMITTED' ? 'accent' : r.status === 'IN_PROGRESS' ? 'info' : 'neutral'} size="sm">{ATTEMPT_STATUS_LABEL[r.status] ?? r.status}</Badge></TableCell>
+                <TableCell className="text-center"><Badge tone={ATTEMPT_STATUS_TONE[r.status] ?? 'neutral'} size="sm">{ATTEMPT_STATUS_LABEL[r.status] ?? r.status}</Badge></TableCell>
                 <TableCell className="text-right">{r.totalQuestions > 0 ? `${r.correctCount}/${r.totalQuestions}` : '—'}</TableCell>
                 <TableCell className="text-right font-bold text-action-primary">{r.totalQuestions > 0 ? r.score10.toFixed(1) : '—'}</TableCell>
                 <TableCell className="text-right text-xs text-fg-muted">{r.submittedAt ? formatDateTime(r.submittedAt) : '—'}</TableCell>

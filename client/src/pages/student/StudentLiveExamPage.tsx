@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
@@ -6,8 +6,18 @@ import { attemptService, gatewayClient, useAttemptResultQuery, useRoomDetailQuer
 import { useExamStore } from '@/store'
 import { toast } from '@/utils/toast'
 
+function pickEarlierIso(a?: string | null, b?: string | null): string | undefined {
+  const aMs = a ? Date.parse(a) : Number.NaN
+  const bMs = b ? Date.parse(b) : Number.NaN
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) return aMs <= bMs ? a! : b!
+  if (Number.isFinite(aMs)) return a!
+  if (Number.isFinite(bMs)) return b!
+  return undefined
+}
+
 export default function StudentLiveExamPage() {
   const { roomId = '' } = useParams()
+  const numericRoomId = Number(roomId)
   const navigate = useNavigate()
 
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: true })
@@ -15,14 +25,15 @@ export default function StudentLiveExamPage() {
   const submitExamMutation = useSubmitExamMutation()
 
   const activeAttemptId = useExamStore((s) => s.activeAttemptId)
-  const activeRoomCode = useExamStore((s) => s.activeRoomCode)
+  const activeRoomId = useExamStore((s) => s.activeRoomId)
   const cachedAttempt = useExamStore((s) => s.cachedAttempt)
   const startSession = useExamStore((s) => s.startSession)
   const setCachedAttempt = useExamStore((s) => s.setCachedAttempt)
   const syncServerClock = useExamStore((s) => s.syncServerClock)
 
+  const resolvedRoomId = room?.id ?? (Number.isInteger(numericRoomId) && numericRoomId > 0 ? numericRoomId : 0)
   const matchingAttemptId =
-    activeAttemptId && activeRoomCode?.toUpperCase() === roomId.toUpperCase() ? activeAttemptId : null
+    activeAttemptId && activeRoomId === resolvedRoomId && resolvedRoomId > 0 ? activeAttemptId : null
 
   const { data: fetchedAttempt, isLoading: isAttemptLoading, isError: isAttemptError } = useAttemptResultQuery(matchingAttemptId)
   const attemptData = fetchedAttempt ?? (cachedAttempt?.attemptId === matchingAttemptId ? cachedAttempt : undefined)
@@ -33,21 +44,20 @@ export default function StudentLiveExamPage() {
     }
   }, [fetchedAttempt, matchingAttemptId, setCachedAttempt])
 
-  const startedRoomRef = useRef<string | null>(null)
+  const startedRoomRef = useRef<number | null>(null)
   const autoSubmittedRef = useRef(false)
   const hydratedRef = useRef<number | null>(null)
-  const resolvedCode = room?.roomCode ?? roomId
 
   const resultUrlForAttempt = useCallback(
-    (id: number) => `/student/rooms/${resolvedCode}/summary?attemptId=${id}`,
-    [resolvedCode]
+    (id: number) => `/student/rooms/${resolvedRoomId || roomId}/summary?attemptId=${id}`,
+    [resolvedRoomId, roomId]
   )
 
   useEffect(() => {
-    if (!room || matchingAttemptId || startedRoomRef.current === room.roomCode) return
-    startedRoomRef.current = room.roomCode
+    if (!room || matchingAttemptId || startedRoomRef.current === room.id) return
+    startedRoomRef.current = room.id
     startAttemptMutation
-      .mutateAsync({ roomCode: room.roomCode, mode: room.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM' })
+      .mutateAsync({ roomId: room.id, mode: room.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM' })
       .then((res) => {
         if (res.status && res.status !== 'IN_PROGRESS') {
           navigate(resultUrlForAttempt(res.attemptId), { replace: true })
@@ -56,10 +66,10 @@ export default function StudentLiveExamPage() {
         const hydrated = extractInitialAnswersFromAttempt(res)
         startSession({
           attemptId: res.attemptId,
-          roomCode: room.roomCode,
+          roomId: room.id,
           durationSeconds: res.durationSeconds ?? room.durationSeconds,
           remainingSeconds: res.remainingSeconds,
-          endsAt: res.deadlineAt ?? room.endsAt,
+          endsAt: pickEarlierIso(res.deadlineAt, room.endsAt) ?? null,
           serverNow: res.serverNow ?? room.serverNow,
           cachedAttempt: res,
           ...hydrated,
@@ -69,22 +79,30 @@ export default function StudentLiveExamPage() {
       .catch((err) => {
         startedRoomRef.current = null
         toast.error(err instanceof Error ? err.message : 'Không thể khởi tạo lượt thi từ máy chủ')
+        navigate(`/student/rooms/${room.id}/waiting`, { replace: true })
       })
   }, [room, matchingAttemptId, startAttemptMutation, startSession, navigate, resultUrlForAttempt])
 
+  const isPractice = room?.mode === 'PRACTICE' || attemptData?.mode === 'PRACTICE'
+
+  const effectiveEndsAt = useMemo(
+    () => (isPractice ? undefined : pickEarlierIso(attemptData?.deadlineAt, room?.endsAt)),
+    [isPractice, attemptData?.deadlineAt, room?.endsAt]
+  )
+
   useEffect(() => {
-    if (matchingAttemptId && room?.mode !== 'PRACTICE' && room?.endsAt) {
-      syncServerClock({ endsAt: room.endsAt, serverNow: room.serverNow })
+    if (matchingAttemptId && !isPractice && effectiveEndsAt) {
+      syncServerClock({ endsAt: effectiveEndsAt, serverNow: room?.serverNow ?? attemptData?.serverNow })
     }
-  }, [matchingAttemptId, room?.mode, room?.endsAt, room?.serverNow, syncServerClock])
+  }, [matchingAttemptId, isPractice, effectiveEndsAt, room?.serverNow, attemptData?.serverNow, syncServerClock])
 
   useEffect(() => {
     return gatewayClient.onBroadcast((raw) => {
       if (!raw || typeof raw !== 'object') return
-      const ev = raw as { eventType?: string; roomCode?: string }
+      const ev = raw as { eventType?: string; roomId?: number }
       if (
         (ev.eventType === 'FORCE_SUBMIT' || ev.eventType === 'EXAM_ENDED') &&
-        ev.roomCode?.toUpperCase() === resolvedCode.toUpperCase() &&
+        Number(ev.roomId) === resolvedRoomId &&
         matchingAttemptId &&
         !autoSubmittedRef.current
       ) {
@@ -96,9 +114,7 @@ export default function StudentLiveExamPage() {
           .catch(() => navigate(resultUrlForAttempt(matchingAttemptId)))
       }
     })
-  }, [resolvedCode, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
-
-  const isPractice = room?.mode === 'PRACTICE' || attemptData?.mode === 'PRACTICE'
+  }, [resolvedRoomId, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
 
   useEffect(() => {
     if (!matchingAttemptId || isPractice) return
@@ -113,6 +129,7 @@ export default function StudentLiveExamPage() {
   }, [matchingAttemptId, isPractice])
 
   const isRoomEnded = room?.status?.toUpperCase() === 'ENDED' || room?.status === 'finished' || room?.status?.toUpperCase() === 'CANCELLED'
+  const roomTag = resolvedRoomId > 0 ? `#${resolvedRoomId}` : roomId
 
   return (
     <ExamRunner
@@ -120,12 +137,12 @@ export default function StudentLiveExamPage() {
       attemptData={attemptData}
       isLoading={(isRoomLoading || isAttemptLoading) && !attemptData}
       isError={isAttemptError && !attemptData}
-      roomKey={resolvedCode}
+      roomId={resolvedRoomId > 0 ? resolvedRoomId : null}
       fallbackDurationSeconds={room?.durationSeconds ?? 1800}
-      endsAt={isPractice ? undefined : room?.endsAt}
+      endsAt={effectiveEndsAt}
       serverNow={room?.serverNow}
       title={room?.name ?? attemptData?.roomName ?? (isPractice ? 'Phòng luyện tập' : 'Bài thi trực tuyến')}
-      badgeLabel={isPractice ? `Luyện tập · ${resolvedCode}` : `Phiên trực tuyến · ${resolvedCode}`}
+      badgeLabel={isPractice ? `Luyện tập · ${roomTag}` : `Phiên trực tuyến · ${roomTag}`}
       badgeTone={isPractice ? 'info' : 'accent'}
       loadingMessage="Đang đồng bộ đề thi từ máy chủ…"
       errorMessage="Không thể tải đề thi từ máy chủ"
@@ -136,7 +153,7 @@ export default function StudentLiveExamPage() {
       confirmTitle={isPractice ? 'Nộp bài luyện tập?' : 'Nộp bài thi?'}
       confirmVariant={isPractice ? 'primary' : 'danger'}
       confirmLabel="Xác nhận nộp bài"
-      autoSubmitMessage="Phòng thi đã đóng — bài đã được nộp"
+      autoSubmitMessage="Hết giờ hoặc phòng thi đã đóng — bài đã được nộp"
       manualSubmitSuccessMessage={isPractice ? 'Đã nộp bài luyện tập' : 'Nộp bài thi thành công'}
       forceEnded={isRoomEnded}
       unlimitedTime={isPractice}

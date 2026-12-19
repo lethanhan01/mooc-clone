@@ -69,10 +69,9 @@ export function computeRemainingSecondsFromClockOffset(endsAtMs: number, clockOf
 
 export interface ExamSessionState {
   activeAttemptId: number | null
-  activeRoomCode: string | null
+  activeRoomId: number | null
   answers: Record<number, number>
   multiAnswers: Record<number, number[]>
-  textAnswers: Record<number, string>
   submittedAnswers: Record<number, string>
   flaggedQuestionIds: number[]
   remainingSeconds: number
@@ -83,11 +82,10 @@ export interface ExamSessionState {
   pendingSyncFlags: Record<number, boolean>
   pendingSubmitAttemptId: number | null
   startSession: (params: {
-    attemptId: number; roomCode?: string | null; durationSeconds: number; remainingSeconds?: number
+    attemptId: number; roomId?: number | null; durationSeconds: number; remainingSeconds?: number
     endsAt?: string | null; serverNow?: string | null; cachedAttempt?: AttemptResultResponse | null
     initialAnswers?: Record<number, number>; initialMultiAnswers?: Record<number, number[]>
-    initialTextAnswers?: Record<number, string>; initialSubmitted?: Record<number, string>
-    initialFlags?: number[]
+    initialSubmitted?: Record<number, string>; initialFlags?: number[]
   }) => void
   setCachedAttempt: (attempt: AttemptResultResponse | null) => void
   queuePendingAnswer: (payload: SubmitAnswerRequest) => void
@@ -99,7 +97,6 @@ export interface ExamSessionState {
   syncServerClock: (params: { endsAt?: string | null; serverNow?: string | null; clientNowMs?: number }) => void
   selectAnswer: (questionId: number, optionId: number) => void
   toggleMultiAnswer: (questionId: number, optionId: number) => void
-  setTextAnswer: (questionId: number, text: string) => void
   toggleFlag: (questionId: number) => void
   decrementTimer: (clientNowMs?: number) => void
   clearSession: () => void
@@ -138,16 +135,16 @@ const examDiskStorage = {
 export const useExamStore = create<ExamSessionState>()(
   persist(
     (set) => ({
-      activeAttemptId: null, activeRoomCode: null,
-      answers: {}, multiAnswers: {}, textAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
+      activeAttemptId: null, activeRoomId: null,
+      answers: {}, multiAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
       remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
       cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
 
       startSession: ({
-        attemptId, roomCode = null, durationSeconds, remainingSeconds: serverRemaining,
+        attemptId, roomId = null, durationSeconds, remainingSeconds: serverRemaining,
         endsAt = null, serverNow = null, cachedAttempt = undefined,
         initialAnswers = {}, initialMultiAnswers = {},
-        initialTextAnswers = {}, initialSubmitted = {}, initialFlags = [],
+        initialSubmitted = {}, initialFlags = [],
       }) => set((state) => {
         const nowMs = Date.now()
         const parsedEndsAt = endsAt ? Date.parse(endsAt) : Number.NaN
@@ -170,10 +167,9 @@ export const useExamStore = create<ExamSessionState>()(
 
         return {
           activeAttemptId: attemptId,
-          activeRoomCode: roomCode,
+          activeRoomId: roomId,
           answers: sameAttempt ? { ...initialAnswers, ...state.answers } : initialAnswers,
           multiAnswers: sameAttempt ? { ...initialMultiAnswers, ...state.multiAnswers } : initialMultiAnswers,
-          textAnswers: sameAttempt ? { ...initialTextAnswers, ...state.textAnswers } : initialTextAnswers,
           submittedAnswers: sameAttempt ? { ...initialSubmitted, ...state.submittedAnswers } : initialSubmitted,
           flaggedQuestionIds: mergedFlags,
           remainingSeconds,
@@ -228,7 +224,6 @@ export const useExamStore = create<ExamSessionState>()(
         const next = cur.includes(optionId) ? cur.filter((id) => id !== optionId) : [...cur, optionId]
         return { multiAnswers: { ...s.multiAnswers, [questionId]: next } }
       }),
-      setTextAnswer: (questionId, text) => set((s) => ({ textAnswers: { ...s.textAnswers, [questionId]: text } })),
       toggleFlag: (questionId) => set((s) => ({
         flaggedQuestionIds: s.flaggedQuestionIds.includes(questionId)
           ? s.flaggedQuestionIds.filter((id) => id !== questionId)
@@ -242,8 +237,8 @@ export const useExamStore = create<ExamSessionState>()(
       clearSession: () => {
         try { examDiskStorage.removeItem('mooc_exam_active_session') } catch { /* ignore */ }
         set({
-          activeAttemptId: null, activeRoomCode: null,
-          answers: {}, multiAnswers: {}, textAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
+          activeAttemptId: null, activeRoomId: null,
+          answers: {}, multiAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
           remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
           cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
         })

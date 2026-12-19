@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { FileUp, Plus } from 'lucide-react'
+import { Download, FileUp, Pencil, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
@@ -16,17 +16,25 @@ import {
   useDeleteQuestionMutation,
   useQuestionsByBankQuery,
   useUpdateBankMutation,
-  useUpdateSubjectMutation,
 } from '@/api'
+import { exportQuestionsToExcel } from '@/utils/excel'
 import { toast } from '@/utils/toast'
 import { toEditorQuestionType } from './question-editor.utils'
+
+function formatOptionsSummary(options: Array<{ position: number; isCorrect?: boolean | null }>): string {
+  const sorted = [...options].sort((a, b) => a.position - b.position)
+  const correct = sorted
+    .map((o, idx) => (o.isCorrect ? String.fromCodePoint(65 + idx) : null))
+    .filter(Boolean)
+    .join(', ')
+  return `${sorted.length} đáp án · Đúng: ${correct || '—'}`
+}
 
 export default function TeacherQuestionBankDetailPage() {
   const { bankId = '' } = useParams()
   const { data: bank, isLoading: isBankLoading } = useBankDetailQuery(bankId)
   const { data: fetchedQuestions = [], isLoading: isQuestionsLoading } = useQuestionsByBankQuery(bankId)
   const updateBankMutation = useUpdateBankMutation()
-  const updateSubjectMutation = useUpdateSubjectMutation()
   const deleteQuestionMutation = useDeleteQuestionMutation()
 
   const [keyword, setKeyword] = useState('')
@@ -34,12 +42,11 @@ export default function TeacherQuestionBankDetailPage() {
   const [difficultyFilter, setDifficultyFilter] = useState('')
   const [topicFilter, setTopicFilter] = useState('')
   const [deleteQuestionId, setDeleteQuestionId] = useState<number | null>(null)
-  const [metaDraft, setMetaDraft] = useState<{ bankId: string; bankName: string; subjectName: string } | null>(null)
-  const [metaErrors, setMetaErrors] = useState<{ bankName?: string; subjectName?: string }>({})
+  const [metaDraft, setMetaDraft] = useState<{ bankId: string; description: string; tags: string } | null>(null)
 
   const bankQuestions = bank?.questions?.length ? bank.questions : fetchedQuestions
-  const bankName = metaDraft?.bankId === bankId ? metaDraft.bankName : (bank?.name ?? '')
-  const subjectName = metaDraft?.bankId === bankId ? metaDraft.subjectName : (bank?.subjectName ?? '')
+  const description = metaDraft?.bankId === bankId ? metaDraft.description : (bank?.description ?? '')
+  const tagsText = metaDraft?.bankId === bankId ? metaDraft.tags : (bank?.tags.join(', ') ?? '')
 
   if (isBankLoading || isQuestionsLoading) return <PageStateCard message="Đang tải chi tiết bộ câu hỏi..." />
   if (!bank) {
@@ -58,20 +65,16 @@ export default function TeacherQuestionBankDetailPage() {
   async function handleSaveMeta(e: React.FormEvent) {
     e.preventDefault()
     if (!bank) return
-    const nextBankName = bankName.trim()
-    const nextSubjectName = subjectName.trim()
-    const nextErrors: { bankName?: string; subjectName?: string } = {}
-    if (!nextBankName) nextErrors.bankName = 'Nhập tên bộ đề'
-    if (!nextSubjectName) nextErrors.subjectName = 'Nhập tên môn học'
-    setMetaErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
-
     try {
-      await updateBankMutation.mutateAsync({ id: bank.id, name: nextBankName, subjectName: nextSubjectName })
-      if (bank.subjectId) await updateSubjectMutation.mutateAsync({ subjectId: bank.subjectId, name: nextSubjectName })
-      toast.success('Đã lưu tên bộ đề và môn học')
+      await updateBankMutation.mutateAsync({
+        id: bank.id,
+        description: description.trim(),
+        tags: tagsText.split(',').map((t) => t.trim()).filter(Boolean),
+      })
+      setMetaDraft(null)
+      toast.success('Đã lưu mô tả và tags của ngân hàng câu hỏi')
     } catch {
-      toast.error('Không thể cập nhật thông tin bộ đề')
+      toast.error('Không thể cập nhật thông tin ngân hàng câu hỏi')
     }
   }
 
@@ -81,23 +84,25 @@ export default function TeacherQuestionBankDetailPage() {
     <div className="space-y-4">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
-          <Heading level={1} className="text-lg font-bold">{bank.name}</Heading>
-          <Text size="sm" tone="muted">{[bank.subjectCode, bank.subjectName, bank.description].filter(Boolean).join(' · ')}</Text>
-          <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật thông tin bộ đề" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
-            <FormField id="bank-name" label="Tên bộ đề" error={metaErrors.bankName} required className="sm:min-w-56 sm:flex-1">
+          <Heading level={1} className="text-lg font-bold">{bank.subjectCode} — {bank.subjectName}</Heading>
+          <Text size="sm" tone="muted">
+            {[bank.semesterCode ? `Học kỳ ${bank.semesterCode}` : null, bank.description].filter(Boolean).join(' · ')}
+          </Text>
+          <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật mô tả và tags ngân hàng" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
+            <FormField id="bank-desc" label="Mô tả ngân hàng" className="sm:min-w-56 sm:flex-1">
               <Input
-                id="bank-name"
-                value={bankName}
-                onChange={(e) => { setMetaDraft({ bankId, bankName: e.target.value, subjectName }); setMetaErrors((p) => ({ ...p, bankName: undefined })) }}
-                required
+                id="bank-desc"
+                value={description}
+                placeholder="Mô tả ngắn gọn về ngân hàng môn học"
+                onChange={(e) => setMetaDraft({ bankId, description: e.target.value, tags: tagsText })}
               />
             </FormField>
-            <FormField id="bank-subject-name" label="Tên môn học" error={metaErrors.subjectName} required className="sm:min-w-56 sm:flex-1">
+            <FormField id="bank-tags" label="Tags (cách nhau bởi dấu phẩy)" className="sm:min-w-56 sm:flex-1">
               <Input
-                id="bank-subject-name"
-                value={subjectName}
-                onChange={(e) => { setMetaDraft({ bankId, bankName, subjectName: e.target.value }); setMetaErrors((p) => ({ ...p, subjectName: undefined })) }}
-                required
+                id="bank-tags"
+                value={tagsText}
+                placeholder="giữa kỳ, cuối kỳ"
+                onChange={(e) => setMetaDraft({ bankId, description, tags: e.target.value })}
               />
             </FormField>
             <SubmitButton variant="outline" size="sm" className="min-h-11 shrink-0" loading={updateBankMutation.isPending}>
@@ -106,8 +111,26 @@ export default function TeacherQuestionBankDetailPage() {
           </Form>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            leftIcon={<Download size={14} />}
+            disabled={visibleQuestions.length === 0}
+            onClick={async () => {
+              try {
+                const safeCode = (bank.subjectCode || `bank-${bank.id}`).toLowerCase().replace(/[^a-z0-9-_]/g, '-')
+                await exportQuestionsToExcel(`ngan-hang-${safeCode}.xlsx`, visibleQuestions)
+                toast.success(`Đã xuất ${visibleQuestions.length} câu hỏi ra file Excel (.xlsx)`)
+              } catch {
+                toast.error('Không thể xuất file Excel')
+              }
+            }}
+          >
+            Xuất Excel ({visibleQuestions.length} câu)
+          </Button>
           <ButtonLink to={`/teacher/question-banks/${bank.id}/import`} variant="outline" size="sm" leftIcon={<FileUp size={14} />}>Nạp Excel</ButtonLink>
-          <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="outline" size="sm" leftIcon={<Plus size={14} />}>Thêm câu</ButtonLink>
+          <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="primary" size="sm" leftIcon={<Plus size={14} />}>Thêm câu</ButtonLink>
         </div>
       </header>
 
@@ -143,7 +166,7 @@ export default function TeacherQuestionBankDetailPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Nội dung</TableHead>
+              <TableHead>Nội dung &amp; Đáp án</TableHead>
               <TableHead>Loại</TableHead>
               <TableHead>Độ khó</TableHead>
               <TableHead>Chủ đề</TableHead>
@@ -158,16 +181,29 @@ export default function TeacherQuestionBankDetailPage() {
                     to={`/teacher/question-banks/${bank.id}/questions/${q.id}`}
                     variant="ghost"
                     size="sm"
-                    className="h-auto min-h-11 justify-start whitespace-normal px-0 text-left font-normal text-fg-primary"
+                    className="h-auto min-h-8 justify-start whitespace-normal px-0 text-left font-normal text-fg-primary"
                   >
                     {q.content}
                   </ButtonLink>
+                  <Text size="xs" tone="muted" className="mt-0.5 block">
+                    {formatOptionsSummary(q.options)}
+                  </Text>
                 </TableCell>
                 <TableCell>{toEditorQuestionType(q.questionType)}</TableCell>
                 <TableCell>{q.difficulty}</TableCell>
                 <TableCell>{q.topic}</TableCell>
                 <TableCell className="text-right">
-                  <Button type="button" variant="danger" size="sm" onClick={() => setDeleteQuestionId(q.id)}>Xóa</Button>
+                  <div className="flex justify-end gap-2">
+                    <ButtonLink
+                      to={`/teacher/question-banks/${bank.id}/questions/${q.id}`}
+                      variant="outline"
+                      size="sm"
+                      leftIcon={<Pencil size={12} />}
+                    >
+                      Sửa
+                    </ButtonLink>
+                    <Button type="button" variant="danger" size="sm" onClick={() => setDeleteQuestionId(q.id)}>Xóa</Button>
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

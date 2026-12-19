@@ -37,9 +37,9 @@ static int import_one_student(const json_t *row, int *out_is_new, int *out_user_
     const char *email = jstr(row, "email", "");
     if (!username[0] || !name[0] || !email[0] || !strchr(email, '@')) return 0;
 
-    /* Kiểm tra đã có tài khoản trùng username hoặc email chưa */
+    /* Kiểm tra đã có tài khoản trùng username hoặc email chưa (ăn index COLLATE NOCASE) */
     sqlite3_stmt *chk = db_prepare(
-        "SELECT id FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1;");
+        "SELECT id FROM users WHERE username = ? OR email = ? LIMIT 1;");
     db_set_text(chk, 1, username);
     db_set_text(chk, 2, email);
     int existing_id = db_get_int_and_close(chk);
@@ -78,13 +78,14 @@ static int import_one_student(const json_t *row, int *out_is_new, int *out_user_
     return 1;
 }
 
-/* Thêm 1 sinh viên vào bảng room_members (nếu chưa có) rồi đẩy id vào mảng kết quả */
-static void add_room_member(int room_id, int sid, const char *now_iso, json_t *ids_arr, int *assigned_cnt) {
+/* Phân công 1 sinh viên vào bảng room_members (bảo toàn joined_at nếu SV đang ở phòng chờ) */
+static void add_room_member(int room_id, int sid, json_t *ids_arr, int *assigned_cnt) {
     if (sid <= 0) return;
-    sqlite3_stmt *ins = db_prepare("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);");
+    sqlite3_stmt *ins = db_prepare(
+        "INSERT INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES (?, ?, 1, NULL) "
+        "ON CONFLICT(room_id, user_id) DO UPDATE SET is_assigned = 1;");
     db_set_int(ins, 1, room_id);
     db_set_int(ins, 2, sid);
-    db_set_text(ins, 3, now_iso);
     if (db_run_and_close(ins) < 0) return;
     json_array_append_new(ids_arr, json_integer(sid));
     (*assigned_cnt)++;
@@ -141,16 +142,25 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         return *out != NULL;
     }
 
-    /* Xóa 1 tài khoản sinh viên theo studentId */
+    /* Xóa 1 tài khoản sinh viên theo studentId (chặn nếu đã có lượt làm bài) */
     if (strcmp(action, "delete") == 0) {
         int student_id = jint(req, "studentId", 0);
         if (student_id <= 0) {
             snprintf(err, err_sz, "Thiếu ID sinh viên");
             return 0;
         }
+        sqlite3_stmt *chk_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE user_id = ?;");
+        db_set_int(chk_att, 1, student_id);
+        if (db_get_int_and_close(chk_att) > 0) {
+            snprintf(err, err_sz, "Không thể xóa sinh viên đã có lượt làm bài");
+            return 0;
+        }
         sqlite3_stmt *del = db_prepare("DELETE FROM users WHERE id = ? AND system_role = 'STUDENT';");
         db_set_int(del, 1, student_id);
-        db_run_and_close(del);
+        if (db_run_and_close(del) < 0) {
+            snprintf(err, err_sz, "Không thể xóa sinh viên");
+            return 0;
+        }
         *out = json_object();
         jset_bool(*out, "deleted", 1);
         return *out != NULL;
@@ -158,34 +168,48 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
 
     /* Phân công sinh viên vào phòng: assign (ghi đè danh sách chọn sẵn) hoặc import-assign (thêm từ Excel) */
     if (strcmp(action, "assign") == 0 || strcmp(action, "import-assign") == 0) {
-        const char *room_code = jstr(req, "roomCode", "");
         int room_id = jint(req, "roomId", 0);
-        if (room_id <= 0 && room_code[0]) {
-            sqlite3_stmt *st = db_prepare("SELECT id FROM exam_rooms WHERE upper(room_code) = upper(?) LIMIT 1;");
-            db_set_text(st, 1, room_code);
-            room_id = db_get_int_and_close(st);
-        }
         if (room_id <= 0) {
             snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
             return 0;
         }
+        sqlite3_stmt *rchk = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE id = ?;");
+        db_set_int(rchk, 1, room_id);
+        if (db_get_int_and_close(rchk) == 0) {
+            snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
+            return 0;
+        }
 
-        char now_iso[32];
-        now_iso_utc(now_iso, sizeof(now_iso));
+        int has_max = 0;
+        int max_part = 0;
+        sqlite3_stmt *mst = db_prepare("SELECT max_participants FROM exam_rooms WHERE id = ? LIMIT 1;");
+        db_set_int(mst, 1, room_id);
+        if (db_next_row(mst) && !db_is_null(mst, 0)) {
+            has_max = 1;
+            max_part = db_read_int(mst, 0);
+        }
+        db_close_stmt(mst);
+
         int assigned_cnt = 0;
         int created_cnt = 0;
         json_t *assigned_ids = json_array();
 
         db_run_sql("BEGIN IMMEDIATE;");
         if (strcmp(action, "assign") == 0) {
-            sqlite3_stmt *del = db_prepare("DELETE FROM room_members WHERE room_id = ?;");
-            db_set_int(del, 1, room_id);
-            db_run_and_close(del);
+            sqlite3_stmt *clr = db_prepare("UPDATE room_members SET is_assigned = 0 WHERE room_id = ?;");
+            db_set_int(clr, 1, room_id);
+            db_run_and_close(clr);
+
             json_t *ids = json_object_get(req, "studentIds");
             int n = json_array_size(ids);
             for (int i = 0; i < n; i++) {
-                add_room_member(room_id, json_integer_value(json_array_get(ids, i)), now_iso, assigned_ids, &assigned_cnt);
+                add_room_member(room_id, json_integer_value(json_array_get(ids, i)), assigned_ids, &assigned_cnt);
             }
+
+            sqlite3_stmt *prune = db_prepare(
+                "DELETE FROM room_members WHERE room_id = ? AND is_assigned = 0 AND joined_at IS NULL;");
+            db_set_int(prune, 1, room_id);
+            db_run_and_close(prune);
         } else {
             json_t *rows = json_object_get(req, "students");
             int n = json_array_size(rows);
@@ -193,8 +217,20 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
                 int is_new = 0, sid = 0;
                 if (import_one_student(json_array_get(rows, i), &is_new, &sid)) {
                     if (is_new) created_cnt++;
-                    add_room_member(room_id, sid, now_iso, assigned_ids, &assigned_cnt);
+                    add_room_member(room_id, sid, assigned_ids, &assigned_cnt);
                 }
+            }
+        }
+
+        if (has_max && max_part > 0) {
+            sqlite3_stmt *cnt_st = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ?;");
+            db_set_int(cnt_st, 1, room_id);
+            int total_members = db_get_int_and_close(cnt_st);
+            if (total_members > max_part) {
+                db_run_sql("ROLLBACK;");
+                json_decref(assigned_ids);
+                snprintf(err, err_sz, "Số lượng sinh viên vượt quá giới hạn tối đa của phòng (%d)", max_part);
+                return 0;
             }
         }
         db_run_sql("COMMIT;");
