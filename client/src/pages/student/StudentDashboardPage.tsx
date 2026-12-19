@@ -22,7 +22,7 @@ export default function StudentDashboardPage() {
             Khóa học của tôi
           </Heading>
           <Text size="sm" tone="muted">
-            Xin chào {user?.fullName ?? user?.email ?? 'sinh viên'} — các kỳ thi trực tuyến từ máy chủ
+            Xin chào {user?.fullName || user?.username || ''} — các kỳ thi trực tuyến từ máy chủ
           </Text>
         </div>
         <ButtonLink to="/student/history" variant="outline" size="sm" leftIcon={<History size={14} />}>
@@ -48,7 +48,7 @@ export default function StudentDashboardPage() {
               <li key={room.id}>
                 <CourseCard
                   title={room.roomName}
-                  department={subject?.department ?? 'Khoa CNTT'}
+                  department={subject?.department ?? ''}
                   code={`${room.roomCode}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''}`}
                   statusLabel={`${room.mode === 'PRACTICE' ? 'Luyện tập (làm nhiều lần)' : 'Thi chính thức'} · ${roomStatusLabel(room.status)}`}
                   ended={ended}

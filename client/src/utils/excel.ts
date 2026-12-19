@@ -33,14 +33,19 @@ export async function readExcelMatrix(input: File | ArrayBuffer | Uint8Array): P
 }
 
 export function parseStudentExcelMatrix(matrix: string[][]): StudentExcelRow[] {
-  return matrix
-    .slice(1)
-    .map(([username = '', fullName = '', email = '']) => ({
-      username: username.trim(),
-      fullName: fullName.trim(),
-      email: email.trim(),
-    }))
-    .filter((r) => r.username || r.email)
+  const out: StudentExcelRow[] = []
+  const rows = matrix.slice(1)
+  for (let i = 0; i < rows.length; i++) {
+    const [rawUser = '', rawName = '', rawEmail = ''] = rows[i]
+    const username = rawUser.trim()
+    const fullName = rawName.trim()
+    const email = rawEmail.trim()
+    if (!username || !fullName || !email || !email.includes('@')) {
+      throw new Error(`Dòng ${i + 2} trong file Excel thiếu MSSV, họ tên hoặc email hợp lệ (chứa @).`)
+    }
+    out.push({ username, fullName, email })
+  }
+  return out
 }
 
 export async function parseStudentExcelFile(file: File): Promise<StudentExcelRow[]> {
@@ -48,54 +53,68 @@ export async function parseStudentExcelFile(file: File): Promise<StudentExcelRow
   return parseStudentExcelMatrix(matrix)
 }
 
-function normalizeDifficultyCell(raw?: string): DifficultyLevel {
+function normalizeDifficultyCell(raw: string | undefined, rowNumber: number): DifficultyLevel {
   const up = (raw ?? '').trim().toUpperCase()
   if (up === 'EASY' || up === 'DỄ' || up === 'DE') return 'EASY'
+  if (up === 'MEDIUM' || up === 'TRUNG BÌNH' || up === 'TRUNG BINH' || up === 'TB') return 'MEDIUM'
   if (up === 'HARD' || up === 'KHÓ' || up === 'KHO') return 'HARD'
-  return 'MEDIUM'
+  throw new Error(`Dòng ${rowNumber} trong file Excel có độ khó không hợp lệ (chỉ nhận EASY/MEDIUM/HARD hoặc Dễ/Trung bình/Khó).`)
 }
 
 export function parseQuestionExcelMatrix(matrix: string[][], bankId: number): CreateQuestionRequest[] {
   const out: CreateQuestionRequest[] = []
-  for (const cols of matrix.slice(1)) {
+  const rows = matrix.slice(1)
+  for (let r = 0; r < rows.length; r++) {
+    const rowNum = r + 2
+    const cols = rows[r]
     const content = cols[0]?.trim() ?? ''
-    if (!content) continue
-    const rawOpts = [cols[1] ?? '', cols[2] ?? '', cols[3] ?? '', cols[4] ?? ''].filter((s) => s.trim())
+    if (!content) {
+      throw new Error(`Dòng ${rowNum} trong file Excel bị trống nội dung câu hỏi.`)
+    }
+    const rawOpts = [cols[1] ?? '', cols[2] ?? '', cols[3] ?? '', cols[4] ?? ''].map((s) => s.trim()).filter(Boolean)
     const answerCell = (cols[5] ?? '').trim()
-    const difficulty = normalizeDifficultyCell(cols[6])
-    const topic = cols[7]?.trim() || 'Chung'
+    const difficulty = normalizeDifficultyCell(cols[6], rowNum)
+    const topic = (cols[7] ?? '').trim()
+    if (!topic) {
+      throw new Error(`Dòng ${rowNum} trong file Excel bị trống cột Chủ đề.`)
+    }
 
-    if (rawOpts.length <= 1 && (answerCell || rawOpts.length === 1)) {
-      const fillText = (rawOpts.length === 1 ? rawOpts[0] : answerCell).trim()
-      if (!fillText) continue
+    if (rawOpts.length === 0) {
+      if (!answerCell) {
+        throw new Error(`Dòng ${rowNum} trong file Excel thiếu đáp án đúng.`)
+      }
       out.push({
         bankId,
         content,
         topic,
         difficulty,
         questionType: 'FILL',
-        options: [{ content: fillText, position: 1, isCorrect: true }],
+        options: [{ content: answerCell, position: 1, isCorrect: true }],
       })
       continue
     }
 
-    if (rawOpts.length === 0) continue
+    if (!answerCell) {
+      throw new Error(`Dòng ${rowNum} trong file Excel thiếu cột Đáp án đúng.`)
+    }
     const correct = new Set(
-      (answerCell || 'A')
+      answerCell
         .toUpperCase()
         .split(/[,;\s]+/)
         .filter(Boolean)
         .map((l) => l.charCodeAt(0) - 65)
         .filter((i) => i >= 0 && i < rawOpts.length)
     )
-    if (correct.size === 0) correct.add(0)
+    if (correct.size === 0) {
+      throw new Error(`Dòng ${rowNum} trong file Excel có đáp án đúng không hợp lệ (${answerCell}).`)
+    }
     out.push({
       bankId,
       content,
       topic,
       difficulty,
       questionType: correct.size > 1 ? 'MULTI' : 'SINGLE_CHOICE',
-      options: rawOpts.map((c, idx) => ({ content: c.trim(), position: idx + 1, isCorrect: correct.has(idx) })),
+      options: rawOpts.map((c, idx) => ({ content: c, position: idx + 1, isCorrect: correct.has(idx) })),
     })
   }
   return out

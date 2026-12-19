@@ -41,7 +41,7 @@ export default function TeacherSystemLogsPage() {
               Nhật ký kiểm toán hệ thống (Audit Logs)
             </Heading>
             <Text size="sm" tone="muted">
-              Ghi nhận các hoạt động đăng nhập, tạo phòng, nộp bài từ CSDL máy chủ
+              Chỉ theo dõi sinh viên làm bài thi chính thức (chọn đáp án, rời tab, offline/online, nộp bài)
             </Text>
           </div>
           <Button

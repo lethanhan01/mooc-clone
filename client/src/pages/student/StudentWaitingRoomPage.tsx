@@ -121,7 +121,7 @@ export default function StudentWaitingRoomPage() {
             <Text size="sm" className="block space-y-2">
               <span className="block">1. Phòng luyện tập <strong>không giới hạn thời gian</strong> và được <strong>làm lại vô số lần</strong>.</span>
               <span className="block">2. Trong khi làm bài, bạn có thể bấm nút <strong>Xem đáp án</strong> ngay dưới câu hỏi hoặc nộp bài để xem lại chi tiết.</span>
-              <span className="block">3. Lịch sử từng lần làm bài đều được lưu vào mục Lịch sử & Biểu đồ.</span>
+              <span className="block">3. Lịch sử từng lần làm bài đều được lưu vào mục Lịch sử làm bài.</span>
             </Text>
           </InfoNoticeBanner>
         ) : (

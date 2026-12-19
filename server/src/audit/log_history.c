@@ -4,120 +4,146 @@
 #include <stdio.h>
 #include <string.h>
 
-void log_activity_locked(int actor_user_id, const char *action, const char *entity_type,
+/* Ghi 1 dòng nhật ký hoạt động vào cả bảng audit_logs (SQLite) lẫn file logs/server.log */
+void log_activity(int actor_user_id, const char *action, const char *entity_type,
                          int entity_id, const char *ip_address, const char *metadata_text) {
+    if (!action || !action[0]) return;
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
-    const char *ip = (ip_address && ip_address[0]) ? ip_address : "127.0.0.1";
-    const char *meta = (metadata_text && metadata_text[0]) ? metadata_text : "";
+    const char *ip = ip_address;
+    if (!ip || !ip[0]) ip = "127.0.0.1";
+    const char *meta = metadata_text;
+    if (!meta) meta = "";
+    const char *ent = entity_type;
+    if (!ent) ent = "";
 
-    db_exec("INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, "
-            "ip_address, metadata, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?);",
-            "NssNsss", actor_user_id, action ? action : "UNKNOWN",
-            entity_type ? entity_type : "", entity_id, ip, meta, now_iso);
+    sqlite3_stmt *st = db_prepare(
+        "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, "
+        "ip_address, metadata, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?);");
+    db_set_int_or_null(st, 1, actor_user_id);
+    db_set_text(st, 2, action);
+    db_set_text(st, 3, ent);
+    db_set_int_or_null(st, 4, entity_id);
+    db_set_text(st, 5, ip);
+    db_set_text(st, 6, meta);
+    db_set_text(st, 7, now_iso);
+    db_run_and_close(st);
 
     FILE *f = fopen("logs/server.log", "a");
     if (f) {
         fprintf(f, "[%s] user=%d action=%s entity=%s#%d ip=%s meta=%s\n",
-                now_iso, actor_user_id, action ? action : "",
-                entity_type ? entity_type : "", entity_id, ip, meta);
+                now_iso, actor_user_id, action, ent, entity_id, ip, meta);
         fclose(f);
     }
 }
 
+/* Nếu sinh viên đang thi chính thức (EXAM) mà log gần nhất là OFFLINE thì ghi thêm log ONLINE */
+void log_student_online_if_needed(int user_id, const char *ip_address) {
+    if (user_id <= 0) return;
+
+    sqlite3_stmt *st = db_prepare(
+        "SELECT ea.id, ea.room_id, r.room_code "
+        "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
+        "WHERE ea.user_id = ? AND ea.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
+        "ORDER BY ea.id DESC LIMIT 1;");
+    db_set_int(st, 1, user_id);
+    int attempt_id = 0, room_id = 0;
+    char room_code[32] = {0};
+    if (db_next_row(st)) {
+        attempt_id = db_read_int(st, 0);
+        room_id = db_read_int(st, 1);
+        snprintf(room_code, sizeof(room_code), "%s", db_read_text(st, 2));
+    }
+    db_close_stmt(st);
+    if (attempt_id <= 0 || room_id <= 0) return;
+
+    st = db_prepare(
+        "SELECT action FROM audit_logs "
+        "WHERE actor_user_id = ? AND entity_type = 'EXAM_ROOM' AND entity_id = ? "
+        "  AND action IN ('OFFLINE', 'ONLINE') "
+        "ORDER BY id DESC LIMIT 1;");
+    db_set_int(st, 1, user_id);
+    db_set_int(st, 2, room_id);
+    int was_offline = (db_next_row(st) && strcmp(db_read_text(st, 0), "OFFLINE") == 0);
+    db_close_stmt(st);
+
+    if (was_offline) {
+        char meta[128];
+        snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+        log_activity(user_id, "ONLINE", "EXAM_ROOM", room_id, ip_address, meta);
+    }
+}
+
+/* Lấy tối đa 200 dòng nhật ký mới nhất (có thể lọc theo roomId hoặc roomCode) */
 int handle_get_audit_logs(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
     (void)cli;
     (void)err;
     (void)err_sz;
-    const char *room_code = req ? jstr(req, "roomCode", "") : "";
-    int room_id = req ? jint(req, "roomId", 0) : 0;
+    const char *room_code = "";
+    int room_id = 0;
+    if (req) {
+        room_code = jstr(req, "roomCode", "");
+        room_id = jint(req, "roomId", 0);
+    }
 
     if (room_id <= 0 && room_code[0]) {
-        room_id = db_scalar("SELECT id FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", room_code);
+        sqlite3_stmt *r_st = db_prepare("SELECT id FROM exam_rooms WHERE upper(room_code) = upper(?) LIMIT 1;");
+        db_set_text(r_st, 1, room_code);
+        room_id = db_get_int_and_close(r_st);
     }
 
-    int filter_by_room = (room_code[0] || room_id > 0);
-    sqlite3_stmt *stmt = filter_by_room
-        ? db_query("SELECT a.id, a.actor_user_id, u.display_name, "
-                   "a.action, a.entity_type, a.entity_id, a.ip_address, a.metadata, a.occurred_at "
-                   "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
-                   "WHERE (a.entity_type='EXAM_ROOM' AND a.entity_id=?) "
-                   "   OR (? != '' AND lower(a.metadata) LIKE '%' || lower(?) || '%') "
-                   "ORDER BY a.id DESC LIMIT 200;", "iss", room_id, room_code, room_code)
-        : db_query("SELECT a.id, a.actor_user_id, u.display_name, "
-                   "a.action, a.entity_type, a.entity_id, a.ip_address, a.metadata, a.occurred_at "
-                   "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
-                   "ORDER BY a.id DESC LIMIT 200;", NULL);
+    /* Lấy nhật ký (nếu có mã/id phòng thì lọc theo phòng đó) */
+    sqlite3_stmt *st = NULL;
+    if (room_code[0]) {
+        char pattern[64];
+        snprintf(pattern, sizeof(pattern), "%%%s%%", room_code);
+        st = db_prepare(
+            "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
+            "       a.entity_type, a.entity_id, a.ip_address, a.metadata, a.occurred_at "
+            "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
+            "WHERE (a.entity_type = 'EXAM_ROOM' AND a.entity_id = ?) OR a.metadata LIKE ? "
+            "ORDER BY a.id DESC LIMIT 2000;");
+        db_set_int(st, 1, room_id);
+        db_set_text(st, 2, pattern);
+    } else if (room_id > 0) {
+        st = db_prepare(
+            "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
+            "       a.entity_type, a.entity_id, a.ip_address, a.metadata, a.occurred_at "
+            "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
+            "WHERE a.entity_type = 'EXAM_ROOM' AND a.entity_id = ? "
+            "ORDER BY a.id DESC LIMIT 2000;");
+        db_set_int(st, 1, room_id);
+    } else {
+        st = db_prepare(
+            "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
+            "       a.entity_type, a.entity_id, a.ip_address, a.metadata, a.occurred_at "
+            "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
+            "ORDER BY a.id DESC LIMIT 200;");
+    }
 
     json_t *arr = json_array();
-    if (stmt) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            const char *disp = stmt_str(stmt, 2);
-            json_array_append_new(arr, json_pack(
-                "{s:i, s:o, s:s, s:s, s:s, s:o, s:s, s:s, s:s}",
-                "id", sqlite3_column_int(stmt, 0),
-                "actorUserId", jcol_id(stmt, 1),
-                "actorDisplayName", disp[0] ? disp : "Hệ thống",
-                "action", stmt_str(stmt, 3),
-                "entityType", stmt_str(stmt, 4),
-                "entityId", jcol_id(stmt, 5),
-                "ipAddress", stmt_str(stmt, 6),
-                "metadata", stmt_str(stmt, 7),
-                "occurredAt", stmt_str(stmt, 8)));
-        }
-        sqlite3_finalize(stmt);
+    while (db_next_row(st)) {
+        json_t *row = json_object();
+        jset_int(row, "id", db_read_int(st, 0));
+        if (db_is_null(st, 1)) jset_str(row, "actorUserId", NULL);
+        else jset_int(row, "actorUserId", db_read_int(st, 1));
+        jset_str(row, "actorDisplayName", db_read_text(st, 2));
+        jset_str(row, "action", db_read_text(st, 3));
+        jset_str(row, "entityType", db_read_text(st, 4));
+        if (db_is_null(st, 5)) jset_str(row, "entityId", NULL);
+        else jset_int(row, "entityId", db_read_int(st, 5));
+        jset_str(row, "ipAddress", db_read_text(st, 6));
+        jset_str(row, "metadata", db_read_text(st, 7));
+        jset_str(row, "occurredAt", db_read_text(st, 8));
+        json_array_append_new(arr, row);
     }
+    db_close_stmt(st);
     *out = arr;
     return *out != NULL;
 }
 
-typedef struct {
-    char subject[128];
-    double sum_score10;
-    int attempts;
-    int total_q;
-    int correct_q;
-} SubjectAvg;
-
-static int is_generic_subject(const char *s) {
-    return !s || !s[0] || strcmp(s, "Tổng hợp") == 0 || strcmp(s, "Tổng hợp nhiều môn") == 0;
-}
-
-static void add_subject_name(char list[][128], int *count, int max, const char *name) {
-    if (is_generic_subject(name)) return;
-    for (int i = 0; i < *count; i++) {
-        if (strcmp(list[i], name) == 0) return;
-    }
-    if (*count < max) snprintf(list[(*count)++], 128, "%s", name);
-}
-
-static void record_subject_avg(SubjectAvg *avgs, int *count, int max,
-                               const char *subject, double score10, int total_q, int correct_q) {
-    if (is_generic_subject(subject)) return;
-    int idx = -1;
-    for (int i = 0; i < *count; i++) {
-        if (strcmp(avgs[i].subject, subject) == 0) {
-            idx = i;
-            break;
-        }
-    }
-    if (idx < 0 && *count < max) {
-        idx = (*count)++;
-        snprintf(avgs[idx].subject, sizeof(avgs[idx].subject), "%s", subject);
-        avgs[idx].sum_score10 = 0.0;
-        avgs[idx].attempts = 0;
-        avgs[idx].total_q = 0;
-        avgs[idx].correct_q = 0;
-    }
-    if (idx >= 0) {
-        avgs[idx].sum_score10 += score10;
-        avgs[idx].attempts++;
-        avgs[idx].total_q += total_q;
-        avgs[idx].correct_q += correct_q;
-    }
-}
-
+/* Lấy danh sách lịch sử thi/luyện tập cơ bản của sinh viên (không tính KPI/biểu đồ theo môn) */
 int handle_get_my_attempts(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
     int user_id = 0;
@@ -125,163 +151,60 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    const char *filter_subj = jstr(req, "subject", "");
-    int filtering = (filter_subj[0] && strcmp(filter_subj, "ALL") != 0 && strcmp(filter_subj, "__ALL__") != 0);
-
-    int total_items = 0;
-    int exam_count = 0;
-    int graded_count = 0;
-    int sum_corr = 0;
-    int sum_tot = 0;
-    double sum_s10 = 0.0;
-    double max_s10 = 0.0;
-
-    char avail[32][128];
-    int avail_cnt = 0;
-    SubjectAvg avgs[32];
-    int avg_cnt = 0;
     json_t *items = json_array();
 
-    sqlite3_stmt *stmt = db_query(
+    sqlite3_stmt *st = db_prepare(
         "SELECT ea.id, ea.room_id, r.room_code, r.name, r.topic, "
-        "ea.mode, ea.status, ea.started_at, ea.submitted_at "
+        "       ea.mode, ea.status, ea.started_at, ea.submitted_at "
         "FROM exam_attempts ea LEFT JOIN exam_rooms r ON r.id = ea.room_id "
-        "WHERE ea.user_id = ? ORDER BY ea.id DESC;", "i", user_id);
-    if (stmt) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            int attempt_id = sqlite3_column_int(stmt, 0);
-            int room_id = sqlite3_column_int(stmt, 1);
-            const char *room_code = stmt_str(stmt, 2);
-            const char *raw_name = stmt_str(stmt, 3);
-            const char *room_topic = stmt_str(stmt, 4);
-            const char *mode = stmt_str(stmt, 5);
-            const char *status = stmt_str(stmt, 6);
-            const char *started_at = stmt_str(stmt, 7);
-            const char *submitted_at = jcol_str(stmt, 8);
+        "WHERE ea.user_id = ? ORDER BY ea.id DESC;");
+    db_set_int(st, 1, user_id);
+    while (db_next_row(st)) {
+        int attempt_id = db_read_int(st, 0);
+        int room_id = db_read_int(st, 1);
+        const char *room_code = db_read_text(st, 2);
+        const char *raw_name = db_read_text(st, 3);
+        const char *room_topic = db_read_text(st, 4);
+        const char *mode = db_read_text(st, 5);
+        const char *status = db_read_text(st, 6);
+        const char *started_at = db_read_text(st, 7);
+        const char *submitted_at = NULL;
+        if (!db_is_null(st, 8)) submitted_at = db_read_text(st, 8);
 
-            int total = 0, answered = 0, correct = 0, tcnt = 0;
-            TopicStat tstats[32];
-            grade_attempt_summary_locked(attempt_id, &total, &answered, &correct, tstats, &tcnt, 32);
+        /* Chấm lại tổng số câu, số câu đã trả lời và số câu đúng của lượt thi này */
+        int total = 0, answered = 0, correct = 0;
+        grade_attempt_summary(attempt_id, &total, &answered, &correct, NULL, NULL, 0);
 
-            double score10 = total > 0 ? round2(correct * 10.0 / total) : 0.0;
-            double pct = total > 0 ? round2(correct * 100.0 / total) : 0.0;
-            const char *subject = room_topic[0] ? room_topic
-                : (tcnt == 1 ? tstats[0].topic : (tcnt > 1 ? "Tổng hợp nhiều môn" : "Tổng hợp"));
-
-            for (int i = 0; i < tcnt; i++) {
-                add_subject_name(avail, &avail_cnt, 32, tstats[i].topic);
-            }
-            add_subject_name(avail, &avail_cnt, 32, room_topic);
-            add_subject_name(avail, &avail_cnt, 32, subject);
-
-            if (strcmp(status, "IN_PROGRESS") != 0) {
-                if (tcnt > 0) {
-                    for (int i = 0; i < tcnt; i++) {
-                        double ts10 = tstats[i].total > 0 ? round2(tstats[i].correct * 10.0 / tstats[i].total) : 0.0;
-                        record_subject_avg(avgs, &avg_cnt, 32, tstats[i].topic, ts10, tstats[i].total, tstats[i].correct);
-                    }
-                } else {
-                    record_subject_avg(avgs, &avg_cnt, 32, subject, score10, total, correct);
-                }
-            }
-
-            int match = !filtering || strcmp(subject, filter_subj) == 0 || (room_topic[0] && strcmp(room_topic, filter_subj) == 0);
-            int bd_idx = -1;
-            for (int i = 0; i < tcnt; i++) {
-                if (filtering && strcmp(tstats[i].topic, filter_subj) == 0) {
-                    match = 1;
-                    bd_idx = i;
-                }
-            }
-            if (!match) continue;
-
-            int partial = (filtering && bd_idx >= 0 && (tcnt > 1 || (room_topic[0] && strcmp(room_topic, filter_subj) != 0)));
-            int eff_tot = partial ? tstats[bd_idx].total : total;
-            int eff_corr = partial ? tstats[bd_idx].correct : correct;
-            double eff_s10 = eff_tot > 0 ? round2(eff_corr * 10.0 / eff_tot) : 0.0;
-            double eff_pct = eff_tot > 0 ? round2(eff_corr * 100.0 / eff_tot) : 0.0;
-
-            total_items++;
-            if (strcmp(mode, "EXAM") == 0) exam_count++;
-            if (strcmp(status, "IN_PROGRESS") != 0) {
-                graded_count++;
-                sum_s10 += eff_s10;
-                if (eff_s10 > max_s10) max_s10 = eff_s10;
-                sum_corr += eff_corr;
-                sum_tot += eff_tot;
-            }
-
-            json_t *topics = json_array();
-            int has_rtopic = 0;
-            for (int i = 0; i < tcnt; i++) {
-                json_array_append_new(topics, json_string(tstats[i].topic));
-                if (room_topic[0] && strcmp(tstats[i].topic, room_topic) == 0) has_rtopic = 1;
-            }
-            if (room_topic[0] && !has_rtopic) json_array_append_new(topics, json_string(room_topic));
-
-            char name_buf[256];
-            if (raw_name[0]) snprintf(name_buf, sizeof(name_buf), "%s", raw_name);
-            else if (tcnt == 1) snprintf(name_buf, sizeof(name_buf), "Luyện tập · %s", tstats[0].topic);
-            else snprintf(name_buf, sizeof(name_buf), "Phiên luyện tập");
-
-            json_array_append_new(items, json_pack(
-                "{s:i, s:o, s:s?, s:s, s:s, s:s, s:o, s:o, s:s, s:s, "
-                "s:i, s:i, s:i, s:i, s:f, s:f, s:f, s:i, s:i, s:f, s:b, s:s, s:s?}",
-                "attemptId", attempt_id,
-                "roomId", jnull_id(room_id),
-                "roomCode", (room_id > 0 && room_code[0]) ? room_code : NULL,
-                "roomName", name_buf,
-                "subject", subject,
-                "displaySubject", filtering ? filter_subj : subject,
-                "topics", topics,
-                "topicBreakdowns", topic_stats_to_json(tstats, tcnt),
-                "mode", mode,
-                "status", status,
-                "totalQuestions", total,
-                "answeredCount", answered,
-                "correctCount", correct,
-                "wrongCount", answered - correct,
-                "score10", score10,
-                "correctPercent", pct,
-                "effectiveScore10", eff_s10,
-                "effectiveCorrectCount", eff_corr,
-                "effectiveTotalQuestions", eff_tot,
-                "effectivePercent", eff_pct,
-                "isPartialSubjectScore", partial,
-                "startedAt", started_at,
-                "submittedAt", submitted_at));
+        double score10 = 0.0;
+        double pct = 0.0;
+        if (total > 0) {
+            score10 = round2(correct * 10.0 / total);
+            pct = round2(correct * 100.0 / total);
         }
-        sqlite3_finalize(stmt);
-    }
 
-    json_t *avail_arr = json_array();
-    for (int i = 0; i < avail_cnt; i++) {
-        json_array_append_new(avail_arr, json_string(avail[i]));
+        json_t *item = json_object();
+        jset_int(item, "attemptId", attempt_id);
+        if (room_id > 0) jset_int(item, "roomId", room_id);
+        else jset_str(item, "roomId", NULL);
+        if (room_id > 0 && room_code[0]) jset_str(item, "roomCode", room_code);
+        else jset_str(item, "roomCode", NULL);
+        jset_str(item, "roomName", raw_name);
+        jset_str(item, "subject", room_topic);
+        jset_str(item, "mode", mode);
+        jset_str(item, "status", status);
+        jset_int(item, "totalQuestions", total);
+        jset_int(item, "answeredCount", answered);
+        jset_int(item, "correctCount", correct);
+        jset_int(item, "wrongCount", answered - correct);
+        jset_real(item, "score10", score10);
+        jset_real(item, "correctPercent", pct);
+        jset_str(item, "startedAt", started_at);
+        jset_str(item, "submittedAt", submitted_at);
+        json_array_append_new(items, item);
     }
+    db_close_stmt(st);
 
-    json_t *avg_arr = json_array();
-    for (int i = 0; i < avg_cnt; i++) {
-        json_array_append_new(avg_arr, json_pack(
-            "{s:s, s:s, s:f, s:f, s:i, s:i}",
-            "subject", avgs[i].subject,
-            "shortSubject", avgs[i].subject,
-            "averageScore10", round2(avgs[i].sum_score10 / avgs[i].attempts),
-            "averageAccuracy", avgs[i].total_q > 0 ? round2(avgs[i].correct_q * 100.0 / avgs[i].total_q) : 0.0,
-            "attemptCount", avgs[i].attempts,
-            "totalQuestions", avgs[i].total_q));
-    }
-
-    *out = json_pack(
-        "{s:o, s:o, s:o, s:{s:i, s:i, s:i, s:f, s:f, s:f}}",
-        "items", items,
-        "availableSubjects", avail_arr,
-        "subjectAverages", avg_arr,
-        "summary",
-            "totalCount", total_items,
-            "examCount", exam_count,
-            "practiceCount", total_items - exam_count,
-            "averageScore10", graded_count > 0 ? round2(sum_s10 / graded_count) : 0.0,
-            "highestScore10", graded_count > 0 ? round2(max_s10) : 0.0,
-            "averageAccuracy", sum_tot > 0 ? round2(sum_corr * 100.0 / sum_tot) : 0.0);
+    *out = json_object();
+    jset_obj(*out, "items", items);
     return *out != NULL;
 }

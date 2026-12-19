@@ -49,8 +49,8 @@ export default function StudentExamSummaryPage() {
           Thông tin
         </Heading>
         <InfoRow label="Họ tên" value={result?.displayName ?? user?.fullName ?? '—'} />
-        <InfoRow label="Tên tài khoản" value={result?.username ?? user?.username ?? user?.email ?? '—'} />
-        <InfoRow label="Email" value={user?.email ?? '—'} />
+        <InfoRow label="Tên tài khoản" value={result?.username ?? user?.username ?? '—'} />
+        <InfoRow label="Email" value={user?.email || '—'} />
         <InfoRow label="Bài thi" value={title} />
       </Card>
 

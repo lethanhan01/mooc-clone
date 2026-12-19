@@ -38,6 +38,9 @@ export interface GatewayApi {
   request: <T = unknown>(msgType: number, payload?: unknown) => Promise<T>
   onPush: (callback: (data: unknown) => void) => () => void
   isDesktop: boolean
+  readSessionFile: () => string | null
+  writeSessionFile: (jsonText: string) => boolean
+  deleteSessionFile: () => boolean
 }
 
 declare global {
@@ -63,9 +66,9 @@ function readAuthCtx() {
   try {
     const raw = sessionStorage.getItem(AUTH_STORAGE_KEY)
     if (!raw) return {}
-    const u = (JSON.parse(raw) as { state?: { user?: { username?: string; studentId?: string | null; token?: string } | null } })?.state?.user
+    const u = (JSON.parse(raw) as { state?: { user?: { username?: string; token?: string } | null } })?.state?.user
     if (!u) return {}
-    const username = u.username || u.studentId || undefined
+    const username = u.username || undefined
     return { ...(username ? { username } : {}), ...(u.token ? { token: u.token } : {}) }
   } catch { return {} }
 }
@@ -111,7 +114,7 @@ export const queryKeys = {
   students: { all: ['students'] as const, list: () => ['students', 'list'] as const },
   attempts: {
     all: ['attempts'] as const,
-    list: (userId?: string, subject?: string) => ['attempts', 'list', userId ?? 'anon', subject ?? ''] as const,
+    list: (userId?: string) => ['attempts', 'list', userId ?? 'anon'] as const,
     detail: (id: string) => ['attempts', 'detail', id] as const,
   },
   auditLogs: { all: ['auditLogs'] as const, list: () => ['auditLogs', 'list'] as const },
@@ -135,6 +138,7 @@ function useMut<TData, TVariables>(
 export const authService = {
   register: (p: RegisterRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_REGISTER_REQ, p),
   login: (p: LoginRequest) => gatewayClient.request<AuthResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, p),
+  getMe: () => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'me' }),
   changePassword: (p: ChangePasswordRequest) => gatewayClient.request<{ success: boolean; message: string }>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'change-password', ...p }),
   updateProfile: (p: UpdateProfileRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'update-profile', ...p }),
   async logout() {
@@ -169,7 +173,7 @@ export const attemptService = {
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
   reportTabSwitch: (attemptId: number) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'tab-switch', attemptId }),
   getResult: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, action: 'result' }),
-  getMyAttempts: (subject?: string) => gatewayClient.request<AttemptHistoryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'my-attempts', ...(subject ? { subject } : {}) }),
+  getMyAttempts: () => gatewayClient.request<AttemptHistoryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'my-attempts' }),
 }
 
 export const academicService = {
@@ -272,9 +276,9 @@ export const useAttemptResultQuery = (attemptId: number | string | null | undefi
   const idNum = attemptId ? Number(attemptId) : null
   return useQuery({ queryKey: queryKeys.attempts.detail(String(attemptId)), queryFn: () => attemptService.getResult(idNum!), enabled: Boolean(idNum && !Number.isNaN(idNum)) })
 }
-export const useMyAttemptsQuery = (subject?: string) => {
+export const useMyAttemptsQuery = () => {
   const userId = useAuthStore((s) => s.user?.userId)
-  return useQuery({ queryKey: queryKeys.attempts.list(userId, subject), queryFn: () => attemptService.getMyAttempts(subject), enabled: Boolean(userId) })
+  return useQuery({ queryKey: queryKeys.attempts.list(userId), queryFn: () => attemptService.getMyAttempts(), enabled: Boolean(userId) })
 }
 
 export const useStudentsListQuery = () => useQuery({ queryKey: queryKeys.students.list(), queryFn: studentAdminService.listStudents })

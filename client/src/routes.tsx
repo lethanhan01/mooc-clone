@@ -11,7 +11,6 @@ const LoginPage = lazy(() => import('@/pages/auth/LoginPage'))
 const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage'))
 const ProfilePage = lazy(() => import('@/pages/ProfilePage'))
 
-const TeacherDashboardPage = lazy(() => import('@/pages/teacher/TeacherDashboardPage'))
 const TeacherRoomsPage = lazy(() => import('@/pages/teacher/TeacherRoomsPage'))
 const TeacherRoomCreatePage = lazy(() => import('@/pages/teacher/TeacherRoomCreatePage'))
 const TeacherRoomQuestionsPage = lazy(() => import('@/pages/teacher/TeacherRoomQuestionsPage'))
@@ -51,8 +50,7 @@ export function AppRoutes() {
         <Route element={<DashboardLayout />}>
           <Route path="/profile" element={<ProfilePage />} />
           <Route element={<ProtectedRoute allowedRoles={['teacher']} />}>
-            <Route path="/teacher" element={<Navigate to="/teacher/dashboard" replace />} />
-            <Route path="/teacher/dashboard" element={<TeacherDashboardPage />} />
+            <Route path="/teacher" element={<Navigate to="/teacher/rooms" replace />} />
             <Route path="/teacher/question-banks" element={<TeacherQuestionBanksPage />} />
             <Route path="/teacher/question-banks/:bankId" element={<TeacherQuestionBankDetailPage />} />
             <Route path="/teacher/question-banks/:bankId/import" element={<TeacherQuestionImportPage />} />

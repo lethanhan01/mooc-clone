@@ -16,7 +16,6 @@ ClientSession g_clients[MAX_CLIENTS];
 AuthSession g_sessions[MAX_SESSIONS];
 pthread_mutex_t g_clients_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_db_mutex = PTHREAD_MUTEX_INITIALIZER;
-volatile int g_running = 1;
 
 static int g_pass = 0;
 
@@ -35,8 +34,8 @@ static void test_protocol_framing_and_sticky_stream(void) {
     const char *msg1 = "{\"msg\":254,\"seq\":1,\"data\":{}}";
     const char *msg2 = "{\"msg\":1,\"seq\":2,\"data\":{\"usernameOrEmail\":\"admin\"}}";
 
-    ASSERT_TRUE(send_buf(sv[0], NULL, msg1, strlen(msg1)) == 1, "send_buf msg1");
-    ASSERT_TRUE(send_buf(sv[0], NULL, msg2, strlen(msg2)) == 1, "send_buf msg2");
+    ASSERT_TRUE(send_frame(sv[0], NULL, msg1, strlen(msg1)) == 1, "send_frame msg1");
+    ASSERT_TRUE(send_frame(sv[0], NULL, msg2, strlen(msg2)) == 1, "send_frame msg2");
 
     const char *msg3 = "{\"msg\":16,\"seq\":3,\"data\":{\"roomCode\":\"ABC\"}}";
     int len3_raw = strlen(msg3);
@@ -49,12 +48,12 @@ static void test_protocol_framing_and_sticky_stream(void) {
     ASSERT_TRUE(send_all(sv[0], msg3 + 5, len3_raw - 5) == 1, "rest payload");
 
     int l1 = 0, l2 = 0, l3 = 0;
-    char *r1 = recv_buf(sv[1], &l1);
-    char *r2 = recv_buf(sv[1], &l2);
-    char *r3 = recv_buf(sv[1], &l3);
-    ASSERT_TRUE(r1 && strcmp(r1, msg1) == 0, "recv_buf msg1");
-    ASSERT_TRUE(r2 && strcmp(r2, msg2) == 0, "recv_buf msg2");
-    ASSERT_TRUE(r3 && strcmp(r3, msg3) == 0, "recv_buf fragmented msg3");
+    char *r1 = recv_frame(sv[1], &l1);
+    char *r2 = recv_frame(sv[1], &l2);
+    char *r3 = recv_frame(sv[1], &l3);
+    ASSERT_TRUE(r1 && strcmp(r1, msg1) == 0, "recv_frame msg1");
+    ASSERT_TRUE(r2 && strcmp(r2, msg2) == 0, "recv_frame msg2");
+    ASSERT_TRUE(r3 && strcmp(r3, msg3) == 0, "recv_frame fragmented msg3");
 
     free(r1); free(r2); free(r3);
     close(sv[0]); close(sv[1]);
@@ -118,6 +117,7 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
     ASSERT_TRUE(handle_auth_login(&teacher_cli, req, &out, err, sizeof(err)) == 1, "teacher login");
     ASSERT_TRUE(strcmp(jstr(out, "role", ""), "TEACHER") == 0, "teacher role");
+    ASSERT_TRUE(strcmp(jstr(out, "email", ""), "admin@mooc.local") == 0, "teacher email");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s, s:s, s:s, s:s}", "username", "sv01", "email", "sv01@mooc.local",
@@ -128,6 +128,7 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:s, s:s}", "usernameOrEmail", "sv01", "password", "pass123456");
     ASSERT_TRUE(handle_auth_login(&student_cli, req, &out, err, sizeof(err)) == 1, "student login");
     ASSERT_TRUE(strcmp(jstr(out, "role", ""), "STUDENT") == 0, "student role");
+    ASSERT_TRUE(strcmp(jstr(out, "email", ""), "sv01@mooc.local") == 0, "student email");
     json_decref(req); json_decref(out); out = NULL;
 
     /* 2. Create real Subject, Bank & Seeded Questions (0 mock rows in DB) */
@@ -145,7 +146,8 @@ static void test_business_modules_and_timer(void) {
     for (int i = 0; i < 4; i++) {
         char qt[64];
         snprintf(qt, sizeof(qt), "Câu hỏi chính thức #%d", i + 1);
-        req = json_pack("{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b}]}",
+        req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b}]}}",
+                        "question",
                         "bankId", base_bid, "topic", "Mạng máy tính", "difficulty", seed_diffs[i],
                         "questionType", "SINGLE_CHOICE", "content", qt,
                         "options", "content", "Đúng", "isCorrect", 1, "content", "Sai", "isCorrect", 0);
@@ -261,13 +263,27 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(jint(out, "createdCount", 0) == 1, "1 student created");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:s, s:s, s:i}", "action", "create", "name", "Bank Test MULTI/FILL", "subjectId", subj_id);
+    /* Strict fail-fast checks: missing email/fullName or bad email must fail instead of auto-filling */
+    req = json_pack("{s:s, s:[{s:s, s:s}]}",
+                    "action", "import",
+                    "students", "username", "sv_bad", "fullName", "Thiếu Email");
+    ASSERT_TRUE(handle_student_admin(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject student missing email");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:[{s:s, s:s, s:s}]}",
+                    "action", "import",
+                    "students", "username", "sv_bad2", "fullName", "Email Sai", "email", "not-an-email");
+    ASSERT_TRUE(handle_student_admin(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject student bad email");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank Test MULTI/FILL", "subjectId", subj_id);
     ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create bank");
     int new_bid = jint(out, "id", 0);
     ASSERT_TRUE(new_bid > 0, "new bank id");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b},{s:s,s:b}]}",
+    req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b},{s:s,s:b}]}}",
+                    "question",
                     "bankId", new_bid, "topic", "Mạng đa chọn", "difficulty", "EASY",
                     "questionType", "MULTI", "content", "Chọn 2 giao thức tầng Transport?",
                     "options",
@@ -280,7 +296,8 @@ static void test_business_modules_and_timer(void) {
     int mopt2 = jint(json_array_get(json_object_get(out, "options"), 1), "id", 0);
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}",
+    req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}}",
+                    "question",
                     "bankId", new_bid, "topic", "Mạng điền từ", "difficulty", "MEDIUM",
                     "questionType", "FILL", "content", "Cổng mặc định HTTP là số mấy?",
                     "options", "content", "80", "isCorrect", 1);
@@ -288,10 +305,43 @@ static void test_business_modules_and_timer(void) {
     int fqid = jint(out, "id", 0);
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:s, s:s, s:i, s:i}", "roomCode", "MF100", "name", "Phòng Multi Fill",
+    /* Reject question with bad difficulty or empty option content */
+    req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}}",
+                    "question",
+                    "bankId", new_bid, "topic", "Test", "difficulty", "SUPER_HARD",
+                    "questionType", "SINGLE", "content", "Câu lỗi",
+                    "options", "content", "A", "isCorrect", 1);
+    ASSERT_TRUE(handle_question_create(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject bad difficulty");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}}",
+                    "question",
+                    "bankId", new_bid, "topic", "Test", "difficulty", "EASY",
+                    "questionType", "SINGLE", "content", "Câu lỗi",
+                    "options", "content", "", "isCorrect", 1);
+    ASSERT_TRUE(handle_question_create(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject empty option");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Room without totalQuestions/easy+med+hard, bad mode, or out-of-range roomCount must fail */
+    req = json_pack("{s:s, s:s, s:i, s:i}", "roomCode", "NOQ1", "name", "Thiếu câu",
                     "bankId", new_bid, "durationSeconds", 600);
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject room without question count");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i, s:s}", "roomCode", "BADM", "name", "Sai mode",
+                    "bankId", new_bid, "totalQuestions", 2, "durationSeconds", 600, "mode", "CHEAT");
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject invalid room mode");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i, s:i}", "roomCode", "BADN", "name", "Quá phòng",
+                    "bankId", new_bid, "totalQuestions", 2, "durationSeconds", 600, "roomCount", 99);
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject roomCount > 20");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i}", "roomCode", "MF100", "name", "Phòng Multi Fill",
+                    "bankId", new_bid, "totalQuestions", 2, "durationSeconds", 600);
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create bank room");
-    ASSERT_TRUE(jint(out, "totalQuestions", 0) == 2, "bank room derives 2 questions");
+    ASSERT_TRUE(jint(out, "totalQuestions", 0) == 2, "bank room has 2 questions");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s}", "roomCode", "MF100");
@@ -354,15 +404,26 @@ static void test_business_modules_and_timer(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_object();
-    ASSERT_TRUE(handle_get_my_attempts(&student_cli, req, &out, err, sizeof(err)) == 1, "my attempts summary");
+    ASSERT_TRUE(handle_get_my_attempts(&student_cli, req, &out, err, sizeof(err)) == 1, "my attempts list");
     ASSERT_TRUE(json_array_size(json_object_get(out, "items")) >= 1, "my attempts items non-empty");
-    ASSERT_TRUE(jint(json_object_get(out, "summary"), "totalCount", 0) >= 1, "my attempts summary.totalCount");
-    ASSERT_TRUE(json_array_size(json_object_get(out, "subjectAverages")) >= 1, "my attempts subjectAverages non-empty");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s, s:s}", "action", "logs", "roomCode", "MF100");
     ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, req, &out, err, sizeof(err)) == 1, "room logs");
-    ASSERT_TRUE(json_array_size(out) >= 1, "room logs non-empty");
+    int mf_log_cnt = json_array_size(out);
+    ASSERT_TRUE(mf_log_cnt >= 4, "MF100 exam logs recorded");
+    int saw_ans_detail = 0;
+    for (int i = 0; i < mf_log_cnt; i++) {
+        json_t *lg = json_array_get(out, i);
+        const char *act = jstr(lg, "action", "");
+        ASSERT_TRUE(strcmp(act, "CREATE_ROOM") != 0 && strcmp(act, "START_ROOM") != 0 &&
+                    strcmp(act, "LOGIN") != 0 && strcmp(act, "JOIN_ROOM") != 0,
+                    "no teacher/auth/waiting logs");
+        if (strcmp(act, "ANSWER_CHANGE") == 0 && strstr(jstr(lg, "metadata", ""), "answer=") != NULL) {
+            saw_ans_detail = 1;
+        }
+    }
+    ASSERT_TRUE(saw_ans_detail == 1, "ANSWER_CHANGE includes chosen answer");
     json_decref(req); json_decref(out); out = NULL;
 
     /* 6. PRIVATE room enforcement, server stats, and session logout */
@@ -413,9 +474,9 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_attempt_start(&student_cli, req, &out, err, sizeof(err)) == 0, "reject unroomed standalone practice");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:s, s:s, s:s, s:i, s:s, s:s, s:i}",
+    req = json_pack("{s:s, s:s, s:s, s:i, s:i, s:s, s:s, s:i}",
                     "roomCode", "PRAC1", "name", "Phòng Luyện Tập Tự Do", "mode", "PRACTICE",
-                    "bankId", new_bid, "visibility", "PRIVATE", "topic", "Mạng", "durationSeconds", 0);
+                    "bankId", new_bid, "totalQuestions", 2, "visibility", "PRIVATE", "topic", "Mạng", "durationSeconds", 0);
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create PRACTICE room");
     ASSERT_TRUE(jint(out, "durationSeconds", -1) == 0, "PRACTICE room unlimited duration=0");
     json_decref(req); json_decref(out); out = NULL;
@@ -454,6 +515,11 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(p_aid2 > p_aid1, "PRACTICE allows unlimited retries");
     json_decref(req); json_decref(out); out = NULL;
 
+    req = json_pack("{s:s, s:s}", "action", "logs", "roomCode", "PRAC1");
+    ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, req, &out, err, sizeof(err)) == 1, "PRAC1 logs query");
+    ASSERT_TRUE(json_array_size(out) == 0, "PRACTICE must NOT create any logs");
+    json_decref(req); json_decref(out); out = NULL;
+
     /* 8. Balanced equal difficulty split (totalQuestions) + per-student draw */
     req = json_pack("{s:s, s:i, s:s, s:s, s:s}",
                     "action", "create-bank", "subjectId", subj_id, "name", "Ngân hàng Cân Bằng",
@@ -467,7 +533,8 @@ static void test_business_modules_and_timer(void) {
         for (int k = 0; k < 4; k++) {
             char qtxt[64];
             snprintf(qtxt, sizeof(qtxt), "Câu hỏi %s #%d", diffs[d], k + 1);
-            req = json_pack("{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b}]}",
+            req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b}]}}",
+                            "question",
                             "bankId", eq_bid, "topic", "Balanced", "difficulty", diffs[d],
                             "questionType", "SINGLE", "content", qtxt,
                             "options",
@@ -532,6 +599,29 @@ static void test_business_modules_and_timer(void) {
             else if (strcmp(df, "HARD") == 0) c_h++;
         }
         ASSERT_TRUE(c_e == 3 && c_m == 3 && c_h == 3, "each student draw has equal 3 EASY, 3 MEDIUM, 3 HARD");
+        if (s_i == 0) {
+            int eq_aid = jint(out, "attemptId", 0);
+            int eq_rid = 0;
+            json_t *rreq = json_pack("{s:s}", "roomCode", "EQ06");
+            json_t *rout = NULL;
+            ASSERT_TRUE(handle_room_list(&teacher_cli, rreq, &rout, err, sizeof(err)) == 1, "EQ06 id lookup");
+            eq_rid = jint(rout, "id", 0);
+            json_decref(rreq); json_decref(rout);
+            log_activity(student_cli.user_id, "OFFLINE", "EXAM_ROOM", eq_rid, "127.0.0.1", "roomCode=EQ06");
+            json_t *greq = json_pack("{s:i}", "attemptId", eq_aid);
+            json_t *gout = NULL;
+            ASSERT_TRUE(handle_attempt_get_result(&student_cli, greq, &gout, err, sizeof(err)) == 1, "resume after offline");
+            json_decref(greq); json_decref(gout);
+            json_t *lreq = json_pack("{s:s, s:s}", "action", "logs", "roomCode", "EQ06");
+            json_t *lout = NULL;
+            ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, lreq, &lout, err, sizeof(err)) == 1, "EQ06 logs");
+            int saw_online = 0;
+            for (int li = 0; li < (int)json_array_size(lout); li++) {
+                if (strcmp(jstr(json_array_get(lout, li), "action", ""), "ONLINE") == 0) saw_online = 1;
+            }
+            ASSERT_TRUE(saw_online == 1, "ONLINE recorded when student returns after OFFLINE");
+            json_decref(lreq); json_decref(lout);
+        }
         json_decref(req); json_decref(out); out = NULL;
     }
 

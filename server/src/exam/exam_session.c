@@ -2,30 +2,44 @@
 #include "handlers.h"
 #include "server.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #define SUBMIT_GRACE_PERIOD_SEC 2
 #define MAX_PICK_QUESTIONS 64
 
+/* Bốc ngẫu nhiên want câu hỏi thỏa bộ lọc (bank_id, topic, độ khó) và không trùng câu đã bốc */
 static void pick_questions(int bank_id, const char *topic, const char *diff,
                            int want, int max_q, int *qids, int *qcnt) {
     if (want <= 0 || *qcnt >= max_q) return;
-    const char *t = topic ? topic : "";
-    const char *d = diff ? diff : "";
+    const char *t = "";
+    if (topic) t = topic;
+    const char *d = "";
+    if (diff) d = diff;
 
-    sqlite3_stmt *stmt = db_query(
-        "SELECT id FROM questions WHERE status='ACTIVE' "
-        "AND (? <= 0 OR bank_id = ?) "
-        "AND (? = '' OR lower(topic) LIKE '%' || lower(?) || '%') "
-        "AND (? = '' OR difficulty = ?) "
-        "ORDER BY RANDOM() LIMIT ?;",
-        "iissssi", bank_id, bank_id, t, t, d, d, max_q);
+    /* Chỉ thêm điều kiện lọc nào có truyền vào */
+    char sql[256] = "SELECT id FROM questions WHERE status = 'ACTIVE'";
+    if (bank_id > 0) strcat(sql, " AND bank_id = ?");
+    if (t[0]) strcat(sql, " AND topic LIKE ?");
+    if (d[0]) strcat(sql, " AND difficulty = ?");
+    strcat(sql, " ORDER BY RANDOM() LIMIT ?;");
+
+    sqlite3_stmt *stmt = db_prepare(sql);
+    int pos = 1;
+    if (bank_id > 0) db_set_int(stmt, pos++, bank_id);
+    char pattern[160];
+    if (t[0]) {
+        snprintf(pattern, sizeof(pattern), "%%%s%%", t);
+        db_set_text(stmt, pos++, pattern);
+    }
+    if (d[0]) db_set_text(stmt, pos++, d);
+    db_set_int(stmt, pos++, max_q);
     if (!stmt) return;
 
     int added = 0;
-    while (sqlite3_step(stmt) == SQLITE_ROW && added < want && *qcnt < max_q) {
-        int qid = sqlite3_column_int(stmt, 0);
+    while (db_next_row(stmt) && added < want && *qcnt < max_q) {
+        int qid = db_read_int(stmt, 0);
         int dup = 0;
         for (int i = 0; i < *qcnt; i++) {
             if (qids[i] == qid) {
@@ -38,21 +52,20 @@ static void pick_questions(int bank_id, const char *topic, const char *diff,
             added++;
         }
     }
-    sqlite3_finalize(stmt);
+    db_close_stmt(stmt);
 }
 
+/* Trộn ngẫu nhiên thứ tự mảng câu hỏi bằng hàm rand() cơ bản */
 static void shuffle_qids(int *qids, int n) {
     for (int i = n - 1; i > 0; i--) {
-        int r = 0;
-        sqlite3_randomness(sizeof(r), &r);
-        r = r & 0x7fffffff;
-        int j = r % (i + 1);
+        int j = rand() % (i + 1);
         int tmp = qids[i];
         qids[i] = qids[j];
         qids[j] = tmp;
     }
 }
 
+/* Bắt đầu lượt làm bài (hoặc tiếp tục lượt đang làm dở nếu sinh viên bấm F5) */
 int handle_attempt_start(ClientSession *cli, const json_t *req,
                          json_t **out, char *err, int err_sz) {
     const char *room_code = jstr(req, "roomCode", "");
@@ -77,76 +90,97 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     char room_mode[16] = "EXAM";
     char room_topic[128] = {0};
 
-    sqlite3_stmt *stmt = db_query(
+    /* Bước 1: Đọc cấu hình phòng thi (trạng thái, chế độ EXAM/PRACTICE, số câu từng mức độ) */
+    sqlite3_stmt *stmt = db_prepare(
         "SELECT id, status, visibility, duration_seconds, ends_epoch, "
-        "bank_id, topic, easy_count, medium_count, hard_count, mode "
-        "FROM exam_rooms WHERE upper(room_code)=upper(?) LIMIT 1;", "s", room_code);
-    if (stmt) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            room_id = sqlite3_column_int(stmt, 0);
-            snprintf(status, sizeof(status), "%s", stmt_str(stmt, 1));
-            snprintf(visibility, sizeof(visibility), "%s", stmt_str(stmt, 2));
-            dur_sec = sqlite3_column_int(stmt, 3);
-            ends_epoch = sqlite3_column_int64(stmt, 4);
-            bank_id = sqlite3_column_int(stmt, 5);
-            snprintf(room_topic, sizeof(room_topic), "%s", stmt_str(stmt, 6));
-            easy_cnt = sqlite3_column_int(stmt, 7);
-            med_cnt = sqlite3_column_int(stmt, 8);
-            hard_cnt = sqlite3_column_int(stmt, 9);
-            const char *m = stmt_str(stmt, 10);
-            if (m[0]) snprintf(room_mode, sizeof(room_mode), "%s", m);
-        }
-        sqlite3_finalize(stmt);
+        "       bank_id, topic, easy_count, medium_count, hard_count, mode "
+        "FROM exam_rooms WHERE upper(room_code) = upper(?) LIMIT 1;");
+    db_set_text(stmt, 1, room_code);
+    if (db_next_row(stmt)) {
+        room_id = db_read_int(stmt, 0);
+        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 1));
+        snprintf(visibility, sizeof(visibility), "%s", db_read_text(stmt, 2));
+        dur_sec = db_read_int(stmt, 3);
+        ends_epoch = db_read_int(stmt, 4);
+        bank_id = db_read_int(stmt, 5);
+        snprintf(room_topic, sizeof(room_topic), "%s", db_read_text(stmt, 6));
+        easy_cnt = db_read_int(stmt, 7);
+        med_cnt = db_read_int(stmt, 8);
+        hard_cnt = db_read_int(stmt, 9);
+        const char *m = db_read_text(stmt, 10);
+        if (m[0]) snprintf(room_mode, sizeof(room_mode), "%s", m);
     }
+    db_close_stmt(stmt);
 
     if (room_id <= 0) {
         snprintf(err, err_sz, "Không tìm thấy phòng: %s", room_code);
         return 0;
     }
 
+    /* Bước 2: Chặn nếu phòng đã hết giờ hoặc đã kết thúc */
     int is_practice = (strcmp(room_mode, "PRACTICE") == 0);
     if (!is_practice && strcmp(status, "RUNNING") == 0 && ends_epoch > 0 && now_t >= ends_epoch) {
-        finish_room_by_code_locked(room_code, 1);
+        finish_room_by_code(room_code, 1);
         snprintf(status, sizeof(status), "ENDED");
     }
     if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) {
         snprintf(err, err_sz, "Phòng thi đã kết thúc");
         return 0;
     }
+    /* Bước 3: Kiểm tra quyền vào phòng (PRIVATE phải được phân công; PUBLIC tự ghi danh) */
+    sqlite3_stmt *mem_chk = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ? AND user_id = ?;");
+    db_set_int(mem_chk, 1, room_id);
+    db_set_int(mem_chk, 2, user_id);
+    int is_member = db_get_int_and_close(mem_chk) > 0;
     if (strcmp(visibility, "PRIVATE") == 0) {
-        if (!db_scalar("SELECT 1 FROM room_members WHERE room_id=? AND user_id=? LIMIT 1;", "ii", room_id, user_id)) {
+        if (!is_member) {
             snprintf(err, err_sz, "Phòng riêng tư: bạn chưa được giáo viên thêm vào phòng");
             return 0;
         }
-    } else if (db_scalar("SELECT COUNT(*) FROM room_members WHERE room_id=? AND user_id=?;", "ii", room_id, user_id) == 0) {
+    } else {
         char j_iso[32];
         format_iso_utc(now_t, j_iso, sizeof(j_iso));
-        db_exec("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);", "iis", room_id, user_id, j_iso);
+        sqlite3_stmt *ins = db_prepare("INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?);");
+        db_set_int(ins, 1, room_id);
+        db_set_int(ins, 2, user_id);
+        db_set_text(ins, 3, j_iso);
+        db_run_and_close(ins);
     }
 
-    int existing_id = db_scalar(
-        "SELECT id FROM exam_attempts WHERE user_id=? AND room_id=? AND status='IN_PROGRESS' ORDER BY id DESC LIMIT 1;",
-        "ii", user_id, room_id);
+    /* Bước 4: Nếu đã có bài đang làm (hoặc đã nộp ở chế độ EXAM) thì trả lại bài cũ (hỗ trợ F5) */
+    sqlite3_stmt *ex_st = db_prepare(
+        "SELECT id FROM exam_attempts WHERE user_id = ? AND room_id = ? AND status = 'IN_PROGRESS' ORDER BY id DESC LIMIT 1;");
+    db_set_int(ex_st, 1, user_id);
+    db_set_int(ex_st, 2, room_id);
+    int existing_id = db_get_int_and_close(ex_st);
     if (existing_id <= 0 && !is_practice) {
-        existing_id = db_scalar(
-            "SELECT id FROM exam_attempts WHERE user_id=? AND room_id=? AND status IN ('SUBMITTED', 'AUTO_SUBMITTED') ORDER BY id DESC LIMIT 1;",
-            "ii", user_id, room_id);
+        ex_st = db_prepare(
+            "SELECT id FROM exam_attempts WHERE user_id = ? AND room_id = ? "
+            "AND status IN ('SUBMITTED', 'AUTO_SUBMITTED') ORDER BY id DESC LIMIT 1;");
+        db_set_int(ex_st, 1, user_id);
+        db_set_int(ex_st, 2, room_id);
+        existing_id = db_get_int_and_close(ex_st);
     }
     if (existing_id > 0) {
-        *out = build_attempt_result_locked(existing_id);
+        if (!is_practice) {
+            const char *ip = "127.0.0.1";
+            if (cli) ip = cli->ip_address;
+            log_student_online_if_needed(user_id, ip);
+        }
+        *out = build_attempt_result(existing_id);
         return *out != NULL;
     }
 
+    /* Bước 5: Chưa có bài -> bốc câu hỏi theo 3 mức EASY / MEDIUM / HARD rồi bù nếu còn thiếu */
     int qids[MAX_PICK_QUESTIONS];
     int qcnt = 0;
-    if (easy_cnt + med_cnt + hard_cnt <= 0) {
-        easy_cnt = 4;
-        med_cnt = 3;
-        hard_cnt = 3;
-    }
     int target = easy_cnt + med_cnt + hard_cnt;
-    if (target > MAX_PICK_QUESTIONS) target = MAX_PICK_QUESTIONS;
-    const char *eff_topic = (bank_id <= 0) ? room_topic : "";
+    if (target <= 0 || target > MAX_PICK_QUESTIONS) {
+        snprintf(err, err_sz, "Số lượng câu hỏi của phòng không hợp lệ (1–64)");
+        return 0;
+    }
+    const char *eff_topic = "";
+    if (bank_id <= 0) eff_topic = room_topic;
     if (bank_id > 0 || eff_topic[0]) {
         pick_questions(bank_id, eff_topic, "EASY", easy_cnt, target, qids, &qcnt);
         pick_questions(bank_id, eff_topic, "MEDIUM", med_cnt, target, qids, &qcnt);
@@ -163,56 +197,77 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     char deadline_iso[32] = "";
     format_iso_utc(now_t, started_iso, sizeof(started_iso));
     if (!is_practice && dur_sec > 0) {
-        deadline_epoch = (ends_epoch > 0) ? ends_epoch : (now_t + dur_sec);
+        if (ends_epoch > 0) deadline_epoch = ends_epoch;
+        else deadline_epoch = now_t + dur_sec;
         format_iso_utc(deadline_epoch, deadline_iso, sizeof(deadline_iso));
     }
 
-    sqlite3_exec(g_db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-    const char *eff_mode = is_practice ? "PRACTICE" : "EXAM";
-    int attempt_id = db_exec_insert(
+    /* Bước 6: Tạo bản ghi lượt thi (exam_attempts) và danh sách ô trả lời rỗng (attempt_answers) */
+    db_run_sql("BEGIN IMMEDIATE;");
+    const char *eff_mode = "EXAM";
+    if (is_practice) eff_mode = "PRACTICE";
+    sqlite3_stmt *ins_a = db_prepare(
         "INSERT INTO exam_attempts (user_id, room_id, mode, status, started_at, deadline_at, deadline_epoch) "
-        "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, ?);",
-        "iNsssl", user_id, room_id, eff_mode, started_iso, deadline_iso, deadline_epoch);
+        "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, ?);");
+    db_set_int(ins_a, 1, user_id);
+    db_set_int_or_null(ins_a, 2, room_id);
+    db_set_text(ins_a, 3, eff_mode);
+    db_set_text(ins_a, 4, started_iso);
+    db_set_text(ins_a, 5, deadline_iso);
+    db_set_int(ins_a, 6, deadline_epoch);
+    int attempt_id = db_insert_and_close(ins_a);
     if (attempt_id <= 0) {
-        sqlite3_exec(g_db, "ROLLBACK;", NULL, NULL, NULL);
+        db_run_sql("ROLLBACK;");
         snprintf(err, err_sz, "Không thể khởi tạo lượt làm bài");
         return 0;
     }
     for (int i = 0; i < qcnt; i++) {
-        db_exec("INSERT INTO attempt_answers (attempt_id, question_id, position, selected_option_id, answer_text) "
-                "VALUES (?, ?, ?, NULL, '');", "iii", attempt_id, qids[i], i + 1);
+        sqlite3_stmt *ins_q = db_prepare(
+            "INSERT INTO attempt_answers (attempt_id, question_id, position, selected_option_id, answer_text) "
+            "VALUES (?, ?, ?, NULL, '');");
+        db_set_int(ins_q, 1, attempt_id);
+        db_set_int(ins_q, 2, qids[i]);
+        db_set_int(ins_q, 3, i + 1);
+        db_run_and_close(ins_q);
     }
-    sqlite3_exec(g_db, "COMMIT;", NULL, NULL, NULL);
+    db_run_sql("COMMIT;");
 
-    char meta[128];
-    snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
-    log_activity_locked(user_id, is_practice ? "START_PRACTICE" : "START_EXAM",
-                        "EXAM_ROOM", room_id, cli ? cli->ip_address : "127.0.0.1", meta);
-    *out = build_attempt_result_locked(attempt_id);
+    /* Chỉ ghi log bắt đầu thi cho bài thi chính thức (EXAM); luyện tập không lưu log */
+    if (!is_practice) {
+        char meta[128];
+        snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+        const char *ip = "127.0.0.1";
+        if (cli) ip = cli->ip_address;
+        log_activity(user_id, "START_EXAM", "EXAM_ROOM", room_id, ip, meta);
+    }
+    *out = build_attempt_result(attempt_id);
     return *out != NULL;
 }
 
+/* Kiểm tra lượt thi có còn hợp lệ để lưu đáp án / cắm cờ / ghi log chuyển tab hay không */
 static int check_active_attempt(ClientSession *cli, const json_t *req, int attempt_id,
                                 int *out_owner_uid, int *out_room_id, char *out_rcode,
-                                int rcode_sz, char *err, int err_sz) {
+                                int rcode_sz, char *out_mode, int mode_sz,
+                                char *err, int err_sz) {
     int user_id = 0, owner_uid = 0, room_id = 0;
     long deadline_epoch = 0;
     char status[32] = {0};
+    char mode[16] = "EXAM";
     char room_code[32] = {0};
     if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) return 0;
 
-    sqlite3_stmt *stmt = db_query(
-        "SELECT user_id, room_id, status, deadline_epoch FROM exam_attempts WHERE id=? LIMIT 1;",
-        "i", attempt_id);
-    if (stmt) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            owner_uid = sqlite3_column_int(stmt, 0);
-            room_id = sqlite3_column_int(stmt, 1);
-            snprintf(status, sizeof(status), "%s", stmt_str(stmt, 2));
-            deadline_epoch = sqlite3_column_int64(stmt, 3);
-        }
-        sqlite3_finalize(stmt);
+    sqlite3_stmt *stmt = db_prepare(
+        "SELECT user_id, room_id, status, deadline_epoch, mode FROM exam_attempts WHERE id = ? LIMIT 1;");
+    db_set_int(stmt, 1, attempt_id);
+    if (db_next_row(stmt)) {
+        owner_uid = db_read_int(stmt, 0);
+        room_id = db_read_int(stmt, 1);
+        snprintf(status, sizeof(status), "%s", db_read_text(stmt, 2));
+        deadline_epoch = db_read_int(stmt, 3);
+        const char *m = db_read_text(stmt, 4);
+        if (m[0]) snprintf(mode, sizeof(mode), "%s", m);
     }
+    db_close_stmt(stmt);
     if (owner_uid <= 0) {
         snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %d", attempt_id);
         return 0;
@@ -226,21 +281,21 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
         return 0;
     }
 
+    /* Kiểm tra phòng thi và hạn nộp bài (có cộng 2 giây bù trễ mạng SUBMIT_GRACE_PERIOD_SEC) */
     long now_epoch = time(NULL);
     if (room_id > 0) {
         char rstatus[32] = {0};
         long rends = 0;
-        stmt = db_query("SELECT room_code, status, ends_epoch FROM exam_rooms WHERE id=? LIMIT 1;", "i", room_id);
-        if (stmt) {
-            if (sqlite3_step(stmt) == SQLITE_ROW) {
-                snprintf(room_code, sizeof(room_code), "%s", stmt_str(stmt, 0));
-                snprintf(rstatus, sizeof(rstatus), "%s", stmt_str(stmt, 1));
-                rends = sqlite3_column_int64(stmt, 2);
-            }
-            sqlite3_finalize(stmt);
+        stmt = db_prepare("SELECT room_code, status, ends_epoch FROM exam_rooms WHERE id = ? LIMIT 1;");
+        db_set_int(stmt, 1, room_id);
+        if (db_next_row(stmt)) {
+            snprintf(room_code, sizeof(room_code), "%s", db_read_text(stmt, 0));
+            snprintf(rstatus, sizeof(rstatus), "%s", db_read_text(stmt, 1));
+            rends = db_read_int(stmt, 2);
         }
+        db_close_stmt(stmt);
         if (strcmp(rstatus, "RUNNING") == 0 && rends > 0 && now_epoch > rends + SUBMIT_GRACE_PERIOD_SEC) {
-            finish_room_by_code_locked(room_code, 1);
+            finish_room_by_code(room_code, 1);
             snprintf(err, err_sz, "Phòng thi đã kết thúc, không thể nộp thêm đáp án");
             return 0;
         }
@@ -257,17 +312,23 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
     if (out_owner_uid) *out_owner_uid = owner_uid;
     if (out_room_id) *out_room_id = room_id;
     if (out_rcode) snprintf(out_rcode, rcode_sz, "%s", room_code);
+    if (out_mode) snprintf(out_mode, mode_sz, "%s", mode);
     return 1;
 }
 
+/* Lưu đáp án của 1 câu hỏi khi sinh viên chọn (hỗ trợ cả chọn 1, chọn nhiều và điền từ) */
 int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
     int question_id = jint(req, "questionId", 0);
     int selected_opt_id = jint(req, "selectedOptionId", 0);
-    if (selected_opt_id < 0) selected_opt_id = 0;
+    if (selected_opt_id < 0) {
+        snprintf(err, err_sz, "selectedOptionId không hợp lệ");
+        return 0;
+    }
     const char *raw_text = jstr(req, "answerText", "");
 
+    /* Nếu là câu nhiều đáp án (selectedOptionIds) thì ghép thành chuỗi "1,3,5" để lưu vào answer_text */
     char ans_text_buf[512] = {0};
     json_t *sel_arr = json_object_get(req, "selectedOptionIds");
     if (json_is_array(sel_arr)) {
@@ -279,7 +340,9 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
             if (opt_id > 0) {
                 if (idx == 0 && selected_opt_id <= 0) selected_opt_id = opt_id;
                 char tmp[32];
-                snprintf(tmp, sizeof(tmp), "%s%d", idx++ > 0 ? "," : "", opt_id);
+                if (idx > 0) snprintf(tmp, sizeof(tmp), ",%d", opt_id);
+                else snprintf(tmp, sizeof(tmp), "%d", opt_id);
+                idx++;
                 int cur = strlen(ans_text_buf);
                 if (cur + 1 < cap) strncat(ans_text_buf, tmp, cap - cur - 1);
             }
@@ -296,44 +359,85 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
     int owner_uid = 0;
     int room_id = 0;
     char room_code[32] = {0};
-    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id, room_code, sizeof(room_code), err, err_sz)) {
+    char attempt_mode[16] = "EXAM";
+    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id, room_code, sizeof(room_code),
+                              attempt_mode, sizeof(attempt_mode), err, err_sz)) {
         return 0;
     }
 
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
-    int changed = db_exec("UPDATE attempt_answers SET selected_option_id=?, answer_text=?, answered_at=? "
-                          "WHERE attempt_id=? AND question_id=?;",
-                          "Nssii", selected_opt_id, ans_text_buf, now_iso, attempt_id, question_id);
+    sqlite3_stmt *upd = db_prepare(
+        "UPDATE attempt_answers SET selected_option_id = ?, answer_text = ?, answered_at = ? "
+        "WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int_or_null(upd, 1, selected_opt_id);
+    db_set_text(upd, 2, ans_text_buf);
+    db_set_text(upd, 3, now_iso);
+    db_set_int(upd, 4, attempt_id);
+    db_set_int(upd, 5, question_id);
+    int changed = db_run_and_close(upd);
     if (changed == 0) {
-        int next_pos = db_scalar("SELECT COUNT(*) FROM attempt_answers WHERE attempt_id=?;", "i", attempt_id) + 1;
-        db_exec("INSERT INTO attempt_answers (attempt_id, question_id, position, selected_option_id, answer_text, answered_at) "
-                "VALUES (?, ?, ?, ?, ?, ?);",
-                "iiiNss", attempt_id, question_id, next_pos, selected_opt_id, ans_text_buf, now_iso);
+        sqlite3_stmt *cnt = db_prepare("SELECT COUNT(*) FROM attempt_answers WHERE attempt_id = ?;");
+        db_set_int(cnt, 1, attempt_id);
+        int next_pos = db_get_int_and_close(cnt) + 1;
+
+        sqlite3_stmt *ins = db_prepare(
+            "INSERT INTO attempt_answers (attempt_id, question_id, position, selected_option_id, answer_text, answered_at) "
+            "VALUES (?, ?, ?, ?, ?, ?);");
+        db_set_int(ins, 1, attempt_id);
+        db_set_int(ins, 2, question_id);
+        db_set_int(ins, 3, next_pos);
+        db_set_int_or_null(ins, 4, selected_opt_id);
+        db_set_text(ins, 5, ans_text_buf);
+        db_set_text(ins, 6, now_iso);
+        db_run_and_close(ins);
     }
 
+    /* Nếu là bài thi trong phòng: chỉ ghi log chọn đáp án cho thi chính thức (EXAM), luyện tập không lưu log */
     if (room_id > 0) {
-        char meta[128];
-        snprintf(meta, sizeof(meta), "roomCode=%s questionId=%d", room_code, question_id);
-        log_activity_locked(owner_uid, "ANSWER_CHANGE", "EXAM_ROOM", room_id,
-                            cli ? cli->ip_address : "127.0.0.1", meta);
+        if (strcmp(attempt_mode, "EXAM") == 0) {
+            const char *ip = "127.0.0.1";
+            if (cli) ip = cli->ip_address;
+            log_student_online_if_needed(owner_uid, ip);
 
-        int total_q = db_scalar("SELECT COUNT(*) FROM attempt_answers WHERE attempt_id=?;", "i", attempt_id);
-        int answered_q = db_scalar(
-            "SELECT COUNT(*) FROM attempt_answers WHERE attempt_id=? AND (selected_option_id > 0 OR answer_text != '');",
-            "i", attempt_id);
+            char ans_detail[128];
+            if (ans_text_buf[0]) snprintf(ans_detail, sizeof(ans_detail), "%.120s", ans_text_buf);
+            else if (selected_opt_id > 0) snprintf(ans_detail, sizeof(ans_detail), "%d", selected_opt_id);
+            else snprintf(ans_detail, sizeof(ans_detail), "(trống)");
+
+            char meta[256];
+            snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d questionId=%d answer=%s",
+                     room_code, attempt_id, question_id, ans_detail);
+            log_activity(owner_uid, "ANSWER_CHANGE", "EXAM_ROOM", room_id, ip, meta);
+        }
+
+        sqlite3_stmt *t_st = db_prepare("SELECT COUNT(*) FROM attempt_answers WHERE attempt_id = ?;");
+        db_set_int(t_st, 1, attempt_id);
+        int total_q = db_get_int_and_close(t_st);
+
+        sqlite3_stmt *a_st = db_prepare(
+            "SELECT COUNT(*) FROM attempt_answers "
+            "WHERE attempt_id = ? AND (selected_option_id > 0 OR answer_text != '');");
+        db_set_int(a_st, 1, attempt_id);
+        int answered_q = db_get_int_and_close(a_st);
+
         if (room_code[0]) {
-            session_queue_broadcast(cli, json_pack(
-                "{s:s, s:s, s:i, s:i, s:i}",
-                "eventType", "ANSWER_PROGRESS", "roomCode", room_code,
-                "userId", owner_uid, "answeredCount", answered_q, "totalQuestions", total_q));
+            json_t *ev = json_object();
+            jset_str(ev, "eventType", "ANSWER_PROGRESS");
+            jset_str(ev, "roomCode", room_code);
+            jset_int(ev, "userId", owner_uid);
+            jset_int(ev, "answeredCount", answered_q);
+            jset_int(ev, "totalQuestions", total_q);
+            broadcast_all(ev);
         }
     }
 
-    *out = json_pack("{s:b}", "saved", 1);
+    *out = json_object();
+    jset_bool(*out, "saved", 1);
     return *out != NULL;
 }
 
+/* Bật/tắt cờ đánh dấu xem lại (flag) cho 1 câu hỏi trong lượt làm bài */
 int handle_attempt_toggle_flag(ClientSession *cli, const json_t *req,
                                json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
@@ -343,14 +447,19 @@ int handle_attempt_toggle_flag(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Thiếu attemptId hoặc questionId");
         return 0;
     }
-    if (!check_active_attempt(cli, req, attempt_id, NULL, NULL, NULL, 0, err, err_sz)) return 0;
+    if (!check_active_attempt(cli, req, attempt_id, NULL, NULL, NULL, 0, NULL, 0, err, err_sz)) return 0;
 
-    db_exec("UPDATE attempt_answers SET is_flagged=? WHERE attempt_id=? AND question_id=?;",
-            "iii", flagged, attempt_id, question_id);
-    *out = json_pack("{s:b}", "isFlagged", flagged);
+    sqlite3_stmt *upd = db_prepare("UPDATE attempt_answers SET is_flagged = ? WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int(upd, 1, flagged);
+    db_set_int(upd, 2, attempt_id);
+    db_set_int(upd, 3, question_id);
+    db_run_and_close(upd);
+    *out = json_object();
+    jset_bool(*out, "isFlagged", flagged);
     return *out != NULL;
 }
 
+/* Ghi nhận sự kiện sinh viên chuyển tab/rời cửa sổ thi rồi báo realtime cho giáo viên */
 int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
                               json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
@@ -362,28 +471,36 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
     int owner_uid = 0;
     int room_id = 0;
     char room_code[32] = {0};
+    char attempt_mode[16] = "EXAM";
     char disp[128] = {0};
-    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id, room_code, sizeof(room_code), err, err_sz)) {
+    if (!check_active_attempt(cli, req, attempt_id, &owner_uid, &room_id, room_code, sizeof(room_code),
+                              attempt_mode, sizeof(attempt_mode), err, err_sz)) {
         return 0;
     }
 
-    sqlite3_stmt *stmt = db_query("SELECT display_name FROM users WHERE id=? LIMIT 1;", "i", owner_uid);
-    if (stmt) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) snprintf(disp, sizeof(disp), "%s", stmt_str(stmt, 0));
-        sqlite3_finalize(stmt);
+    /* Chỉ ghi log và cảnh báo rời cửa sổ cho bài thi chính thức (EXAM) */
+    if (room_id > 0 && room_code[0] && strcmp(attempt_mode, "EXAM") == 0) {
+        sqlite3_stmt *stmt = db_prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1;");
+        db_set_int(stmt, 1, owner_uid);
+        if (db_next_row(stmt)) snprintf(disp, sizeof(disp), "%s", db_read_text(stmt, 0));
+        db_close_stmt(stmt);
+
+        const char *ip = "127.0.0.1";
+        if (cli) ip = cli->ip_address;
+        log_student_online_if_needed(owner_uid, ip);
+        char meta[128];
+        snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
+        log_activity(owner_uid, "TAB_SWITCH", "EXAM_ROOM", room_id, ip, meta);
+
+        json_t *ev = json_object();
+        jset_str(ev, "eventType", "TAB_SWITCH");
+        jset_str(ev, "roomCode", room_code);
+        jset_int(ev, "userId", owner_uid);
+        jset_str(ev, "displayName", disp);
+        broadcast_all(ev);
     }
 
-    char meta[128];
-    snprintf(meta, sizeof(meta), "roomCode=%s attemptId=%d", room_code, attempt_id);
-    log_activity_locked(owner_uid, "TAB_SWITCH", room_id > 0 ? "EXAM_ROOM" : "EXAM_ATTEMPT",
-                        room_id > 0 ? room_id : attempt_id, cli ? cli->ip_address : "127.0.0.1", meta);
-
-    if (room_id > 0 && room_code[0]) {
-        session_queue_broadcast(cli, json_pack(
-            "{s:s, s:s, s:i, s:s}",
-            "eventType", "TAB_SWITCH", "roomCode", room_code, "userId", owner_uid, "displayName", disp));
-    }
-
-    *out = json_pack("{s:b}", "logged", 1);
+    *out = json_object();
+    jset_bool(*out, "logged", 1);
     return *out != NULL;
 }

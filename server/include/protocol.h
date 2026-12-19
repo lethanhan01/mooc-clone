@@ -34,7 +34,7 @@
 
 int send_all(int fd, const void *buf, int len);
 int recv_all(int fd, void *buf, int len);
-int send_buf(int fd, pthread_mutex_t *send_lock, const char *buf, int len);
-char *recv_buf(int fd, int *out_len);
+int send_frame(int fd, pthread_mutex_t *send_lock, const char *buf, int len);
+char *recv_frame(int fd, int *out_len);
 
 #endif

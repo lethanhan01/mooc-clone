@@ -122,7 +122,7 @@ export default function TeacherRoomAssignPage() {
         />
         {excelRows.length > 0 && (
           <Text size="xs" tone="muted">
-            Sẵn sàng gắn {excelRows.length} thí sinh: {excelRows.slice(0, 3).map((r) => r.username || r.email).join(', ')}{excelRows.length > 3 ? ` và ${excelRows.length - 3} SV khác` : ''}
+            Sẵn sàng gắn {excelRows.length} thí sinh: {excelRows.slice(0, 3).map((r) => r.username).join(', ')}{excelRows.length > 3 ? ` và ${excelRows.length - 3} SV khác` : ''}
           </Text>
         )}
         <Button type="button" variant="primary" size="sm" disabled={importAssignMutation.isPending || excelRows.length === 0} onClick={() => void handleImportExcel()}>

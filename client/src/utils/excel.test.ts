@@ -62,4 +62,50 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     expect(parsed[2].difficulty).toBe('HARD')
     expect(parsed[2].options[0]?.content).toBe('443')
   })
+
+  it('throws clear errors instead of auto-filling invalid student or question rows', () => {
+    expect(() =>
+      parseStudentExcelMatrix([
+        ['MSSV', 'Họ và tên', 'Email'],
+        ['SV001', 'Nguyễn Văn A', ''],
+      ])
+    ).toThrow(/Dòng 2/)
+
+    expect(() =>
+      parseStudentExcelMatrix([
+        ['MSSV', 'Họ và tên', 'Email'],
+        ['', 'Nguyễn Văn A', 'a@b.c'],
+      ])
+    ).toThrow(/Dòng 2/)
+
+    expect(() =>
+      parseQuestionExcelMatrix(
+        [
+          ['Nội dung', 'A', 'B', 'C', 'D', 'Đáp án', 'Độ khó', 'Chủ đề'],
+          ['Câu 1', '1', '2', '', '', '', 'EASY', 'Toán'],
+        ],
+        1
+      )
+    ).toThrow(/thiếu cột Đáp án đúng/)
+
+    expect(() =>
+      parseQuestionExcelMatrix(
+        [
+          ['Nội dung', 'A', 'B', 'C', 'D', 'Đáp án', 'Độ khó', 'Chủ đề'],
+          ['Câu 1', '1', '2', '', '', 'A', 'SIEU_KHO', 'Toán'],
+        ],
+        1
+      )
+    ).toThrow(/độ khó không hợp lệ/)
+
+    expect(() =>
+      parseQuestionExcelMatrix(
+        [
+          ['Nội dung', 'A', 'B', 'C', 'D', 'Đáp án', 'Độ khó', 'Chủ đề'],
+          ['Câu 1', '1', '2', '', '', 'A', 'EASY', ''],
+        ],
+        1
+      )
+    ).toThrow(/trống cột Chủ đề/)
+  })
 })

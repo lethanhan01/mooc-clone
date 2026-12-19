@@ -57,7 +57,7 @@ export function CourseCard({
         <p className="m-0 flex items-center gap-2 text-sm text-fg-muted">
           <Building2 size={14} aria-hidden />
           <span>
-            {department} · {code}
+            {department ? `${department} · ${code}` : code}
           </span>
         </p>
         <p className="m-0 flex items-center gap-2 text-sm text-fg-muted">

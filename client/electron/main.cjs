@@ -196,6 +196,35 @@ async function sendAgentRequest(msgType, payload = {}) {
   })
 }
 
+const EXAM_SESSION_FILE = path.join(__dirname, '..', 'data', 'active_exam_session.json')
+
+// Lưu/đọc/xóa trực tiếp 1 file JSON thật trên ổ đĩa (client/data/active_exam_session.json)
+ipcMain.on('exam-session:read', (ev) => {
+  try {
+    ev.returnValue = fs.existsSync(EXAM_SESSION_FILE) ? fs.readFileSync(EXAM_SESSION_FILE, 'utf8') : null
+  } catch {
+    ev.returnValue = null
+  }
+})
+ipcMain.on('exam-session:write', (ev, jsonText) => {
+  try {
+    fs.mkdirSync(path.dirname(EXAM_SESSION_FILE), { recursive: true })
+    const pretty = JSON.stringify(JSON.parse(jsonText), null, 2)
+    fs.writeFileSync(EXAM_SESSION_FILE, pretty, 'utf8')
+    ev.returnValue = true
+  } catch {
+    ev.returnValue = false
+  }
+})
+ipcMain.on('exam-session:delete', (ev) => {
+  try {
+    if (fs.existsSync(EXAM_SESSION_FILE)) fs.unlinkSync(EXAM_SESSION_FILE)
+    ev.returnValue = true
+  } catch {
+    ev.returnValue = false
+  }
+})
+
 ipcMain.handle('gateway:request', (_ev, msgType, payload) =>
   sendAgentRequest(msgType, payload ?? {})
 )

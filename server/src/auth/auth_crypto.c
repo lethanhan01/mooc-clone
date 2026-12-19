@@ -1,39 +1,43 @@
 #include "auth.h"
-#include "db.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+/* Sinh chuỗi hex ngẫu nhiên (dùng làm muối salt, token đăng nhập và mật khẩu tạm) */
 void auth_random_hex(char *out_hex, int num_bytes) {
-    static const char hex[] = "0123456789abcdef";
-    char buf[64];
+    unsigned char buf[64];
     if (num_bytes > 64) num_bytes = 64;
 
+    /* Ưu tiên đọc byte ngẫu nhiên từ /dev/urandom của Linux; nếu thiếu thì bù bằng rand() */
     FILE *f = fopen("/dev/urandom", "rb");
-    int got = f ? fread(buf, 1, num_bytes, f) : 0;
-    if (f) fclose(f);
-
-    if (got < num_bytes) {
-        long t = time(NULL);
-        for (int i = got; i < num_bytes; i++) {
-            buf[i] = (t >> (i % 8)) ^ (i * 31);
-        }
+    int got = 0;
+    if (f) {
+        got = fread(buf, 1, num_bytes, f);
+        fclose(f);
     }
 
+    for (int i = got; i < num_bytes; i++) {
+        buf[i] = rand() % 256;
+    }
+
+    /* Đổi từng byte sang 2 ký tự hex (ví dụ 175 -> "af") */
     for (int i = 0; i < num_bytes; i++) {
-        out_hex[i * 2] = hex[(buf[i] >> 4) & 0x0F];
-        out_hex[i * 2 + 1] = hex[buf[i] & 0x0F];
+        sprintf(out_hex + i * 2, "%02x", buf[i]);
     }
     out_hex[num_bytes * 2] = '\0';
 }
 
+/* Băm SHA-256 chuỗi (salt + password) bằng lệnh sha256sum sẵn có của Linux (khỏi cài OpenSSL) */
 void auth_hash_password(const char *salt, const char *password, char *out_hex) {
-    const char *s = salt ? salt : "";
-    const char *p = password ? password : "";
+    const char *s = "";
+    if (salt) s = salt;
+    const char *p = "";
+    if (password) p = password;
     int slen = strlen(s);
     int plen = strlen(p);
     int total = slen + plen;
+    /* Mỗi ký tự đổi thành dạng mã octal "\0xxx" để tránh lỗi ký tự đặc biệt trong lệnh shell */
     char *cmd = malloc(total * 5 + 36);
     if (!cmd) {
         memset(out_hex, '0', 64);
@@ -43,11 +47,14 @@ void auth_hash_password(const char *salt, const char *password, char *out_hex) {
 
     int pos = sprintf(cmd, "printf '%%b' '");
     for (int i = 0; i < total; i++) {
-        int c = ((i < slen) ? s[i] : p[i - slen]) & 0xFF;
+        unsigned char c;
+        if (i < slen) c = s[i];
+        else c = p[i - slen];
         pos += sprintf(cmd + pos, "\\0%03o", c);
     }
     sprintf(cmd + pos, "' | sha256sum");
 
+    /* Chạy lệnh shell và đọc 64 ký tự hex kết quả băm */
     FILE *fp = popen(cmd, "r");
     free(cmd);
     memset(out_hex, '0', 64);
@@ -62,27 +69,9 @@ void auth_hash_password(const char *salt, const char *password, char *out_hex) {
     }
 }
 
+/* Kiểm tra mật khẩu nhập vào có khớp với chuỗi băm đã lưu trong DB không */
 int auth_verify_password(const char *salt, const char *password, const char *expected_hex) {
     char actual[65];
     auth_hash_password(salt, password, actual);
     return strcmp(actual, expected_hex) == 0;
-}
-
-json_t *build_user_profile_json(int id, const char *username, const char *email,
-                                const char *display_name, const char *role,
-                                const char *status, const char *created_at) {
-    return json_pack("{s:i, s:s, s:s, s:s, s:s, s:s, s:s}",
-                     "id", id,
-                     "username", username ? username : "",
-                     "email", email ? email : "",
-                     "displayName", display_name ? display_name : "",
-                     "role", role ? role : "",
-                     "status", status ? status : "",
-                     "createdAt", created_at ? created_at : "");
-}
-
-int user_exists_locked(const char *username, const char *email, int exclude_id) {
-    return db_scalar(
-        "SELECT id FROM users WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) "
-        "AND id != ? LIMIT 1;", "ssi", username ? username : "", email ? email : "", exclude_id) > 0;
 }

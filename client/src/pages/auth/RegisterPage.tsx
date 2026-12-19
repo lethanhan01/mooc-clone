@@ -28,6 +28,7 @@ export default function RegisterPage() {
     if (!fullName.trim()) next.fullName = 'Vui lòng nhập họ và tên'
     if (!username.trim()) next.username = 'Vui lòng nhập tên đăng nhập'
     if (!email.trim()) next.email = 'Vui lòng nhập email'
+    else if (!email.trim().includes('@')) next.email = 'Địa chỉ email không hợp lệ'
     if (password.length < 6) next.password = 'Mật khẩu tối thiểu 6 ký tự'
     if (confirm !== password) next.confirm = 'Xác nhận mật khẩu không khớp'
     if (Object.keys(next).length > 0) {

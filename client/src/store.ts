@@ -12,7 +12,7 @@ export function onLogout(listener: () => void): () => void {
 }
 
 export function getHomePathForRoles(roles: Role[] = []): string {
-  return roles.includes('teacher') ? '/teacher/dashboard' : '/student/dashboard'
+  return roles.includes('teacher') ? '/teacher/rooms' : '/student/dashboard'
 }
 
 export function mapAuthResponseToUser(authData: AuthResponse): AuthUser {
@@ -22,7 +22,7 @@ export function mapAuthResponseToUser(authData: AuthResponse): AuthUser {
   return {
     userId: String(authData.userId),
     username,
-    email: username.includes('@') ? username : `${username}@mooc.local`,
+    email: authData.email ?? '',
     fullName: authData.displayName || username,
     roles: [mappedRole],
     ...(authData.token ? { token: authData.token } : {}),
@@ -102,6 +102,36 @@ export interface ExamSessionState {
   setCurrentIndex: (index: number) => void
   decrementTimer: (clientNowMs?: number) => void
   clearSession: () => void
+}
+
+const examDiskStorage = {
+  getItem: (name: string): string | null => {
+    if (typeof window !== 'undefined' && window.gatewayApi?.readSessionFile) {
+      return window.gatewayApi.readSessionFile()
+    }
+    return localStorage.getItem(name)
+  },
+  setItem: (name: string, value: string): void => {
+    try {
+      const parsed = JSON.parse(value) as { state?: { activeAttemptId?: number | null } }
+      if (!parsed.state?.activeAttemptId) {
+        examDiskStorage.removeItem(name)
+        return
+      }
+    } catch { /* ignore */ }
+    if (typeof window !== 'undefined' && window.gatewayApi?.writeSessionFile) {
+      window.gatewayApi.writeSessionFile(value)
+      return
+    }
+    localStorage.setItem(name, value)
+  },
+  removeItem: (name: string): void => {
+    if (typeof window !== 'undefined' && window.gatewayApi?.deleteSessionFile) {
+      window.gatewayApi.deleteSessionFile()
+      return
+    }
+    localStorage.removeItem(name)
+  },
 }
 
 export const useExamStore = create<ExamSessionState>()(
@@ -210,7 +240,7 @@ export const useExamStore = create<ExamSessionState>()(
           : Math.max(0, s.remainingSeconds - 1),
       })),
       clearSession: () => {
-        try { localStorage.removeItem('mooc_exam_active_session') } catch { /* ignore */ }
+        try { examDiskStorage.removeItem('mooc_exam_active_session') } catch { /* ignore */ }
         set({
           activeAttemptId: null, activeRoomCode: null, currentIndex: 0,
           answers: {}, multiAnswers: {}, textAnswers: {}, flaggedQuestionIds: [],
@@ -219,7 +249,10 @@ export const useExamStore = create<ExamSessionState>()(
         })
       },
     }),
-    { name: 'mooc_exam_active_session' }
+    {
+      name: 'mooc_exam_active_session',
+      storage: createJSONStorage(() => examDiskStorage),
+    }
   )
 )
 

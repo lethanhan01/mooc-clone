@@ -8,4 +8,7 @@ contextBridge.exposeInMainWorld('gatewayApi', {
     ipcRenderer.on('gateway:push', listener)
     return () => ipcRenderer.removeListener('gateway:push', listener)
   },
+  readSessionFile: () => ipcRenderer.sendSync('exam-session:read'),
+  writeSessionFile: (jsonText) => ipcRenderer.sendSync('exam-session:write', jsonText),
+  deleteSessionFile: () => ipcRenderer.sendSync('exam-session:delete'),
 })

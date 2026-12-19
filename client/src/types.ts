@@ -23,7 +23,7 @@ export interface UserProfileResponse {
   id: number; username: string; email: string; displayName: string; role: string; status: string; createdAt: string
 }
 export interface AuthResponse {
-  userId: number | string; username: string; displayName: string; role: string; token?: string
+  userId: number | string; username: string; email: string; displayName: string; role: string; token?: string
 }
 export interface StudentAccountDto {
   id: number; username: string; fullName: string; displayName: string; email: string; status: string; tempPassword: string; createdAt: string
@@ -132,25 +132,13 @@ export interface AttemptTopicBreakdown {
 
 export interface AttemptHistoryItem {
   attemptId: number; roomId?: number | null; roomCode?: string | null; roomName: string; subject: string
-  displaySubject: string; topics: string[]; mode: AttemptMode | string; status: AttemptStatus | string
+  mode: AttemptMode | string; status: AttemptStatus | string
   totalQuestions: number; answeredCount: number; correctCount: number; wrongCount: number
-  score10: number; correctPercent: number; effectiveScore10: number; effectiveCorrectCount: number
-  effectiveTotalQuestions: number; effectivePercent: number; isPartialSubjectScore: boolean
-  startedAt: string; submittedAt?: string | null; topicBreakdowns: AttemptTopicBreakdown[]
-}
-export interface HistorySummaryStats {
-  totalCount: number; examCount: number; practiceCount: number
-  averageScore10: number; highestScore10: number; averageAccuracy: number
-}
-export interface SubjectAveragePoint {
-  subject: string; shortSubject: string; averageScore10: number; averageAccuracy: number
-  attemptCount: number; totalQuestions: number
+  score10: number; correctPercent: number
+  startedAt: string; submittedAt?: string | null
 }
 export interface AttemptHistoryResponse {
   items: AttemptHistoryItem[]
-  availableSubjects: string[]
-  subjectAverages: SubjectAveragePoint[]
-  summary: HistorySummaryStats
 }
 
 export interface AttemptQuestionResponse extends QuestionResponse { position?: number }
