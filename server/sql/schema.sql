@@ -24,16 +24,17 @@ CREATE TABLE IF NOT EXISTS semesters (
 
 CREATE TABLE IF NOT EXISTS subjects (
     id          INTEGER PRIMARY KEY,
-    code        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    code        TEXT NOT NULL COLLATE NOCASE,
     name        TEXT NOT NULL,
     semester_id INTEGER NOT NULL REFERENCES semesters(id) ON DELETE CASCADE,
-    department  TEXT NOT NULL DEFAULT 'CNTT'
+    department  TEXT NOT NULL DEFAULT 'CNTT',
+    UNIQUE (semester_id, code)
 );
 
 CREATE TABLE IF NOT EXISTS question_banks (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL,
-    subject_id  INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    subject_id  INTEGER NOT NULL UNIQUE REFERENCES subjects(id) ON DELETE CASCADE,
     description TEXT NOT NULL DEFAULT '',
     -- shortcut: CSV tags để giữ schema gọn; tách bảng bank_tags nếu cần lọc SQL theo tag
     tags        TEXT NOT NULL DEFAULT '',
@@ -147,7 +148,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 -- Chỉ mục cho các truy vấn nóng và khóa ngoại
 CREATE INDEX IF NOT EXISTS ix_subjects_semester ON subjects (semester_id);
-CREATE INDEX IF NOT EXISTS ix_question_banks_subject ON question_banks (subject_id);
 CREATE INDEX IF NOT EXISTS ix_questions_bank_status ON questions (bank_id, status);
 CREATE INDEX IF NOT EXISTS ix_exam_rooms_bank ON exam_rooms (bank_id);
 CREATE INDEX IF NOT EXISTS ix_exam_rooms_status_ends ON exam_rooms (status, ends_epoch);

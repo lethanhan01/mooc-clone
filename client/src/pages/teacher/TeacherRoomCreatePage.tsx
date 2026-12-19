@@ -165,7 +165,23 @@ export default function TeacherRoomCreatePage() {
             <Input id="room-code" value={roomCode} placeholder="Nhập mã phòng" disabled={isEdit} onChange={(e) => setRoomCode(e.target.value)} />
           </FormField>
           <FormField id="room-subject" label="Môn thi" error={errors.subjectId} required>
-            <select id="room-subject" className={SELECT_CLS} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+            <select
+              id="room-subject"
+              className={SELECT_CLS}
+              value={subjectId}
+              onChange={(e) => {
+                const nextSubId = e.target.value
+                setSubjectId(nextSubId)
+                const matchedBank = banks.find((b) => String(b.subjectId) === nextSubId)
+                if (matchedBank) {
+                  setQuestionBankId(String(matchedBank.id))
+                  setErrors((prev) => ({ ...prev, bank: undefined }))
+                  if (!isEdit && !questionsTouched && matchedBank.questionCount > 0) {
+                    setTotalQuestions(Math.min(64, matchedBank.questionCount))
+                  }
+                }
+              }}
+            >
               <option value="">— Chọn môn thi —</option>
               {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
             </select>

@@ -20,6 +20,7 @@ const TeacherRoomAssignPage = lazy(() => import('@/pages/teacher/TeacherRoomAssi
 const TeacherRoomLogsPage = lazy(() => import('@/pages/teacher/TeacherRoomLogsPage'))
 const TeacherStudentsImportPage = lazy(() => import('@/pages/teacher/TeacherStudentsImportPage'))
 const TeacherSystemLogsPage = lazy(() => import('@/pages/teacher/TeacherSystemLogsPage'))
+const TeacherAcademicPage = lazy(() => import('@/pages/teacher/TeacherAcademicPage'))
 const TeacherQuestionBanksPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBanksPage'))
 const TeacherQuestionBankDetailPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBankDetailPage'))
 const TeacherQuestionImportPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionImportPage'))
@@ -51,6 +52,7 @@ export function AppRoutes() {
           <Route path="/profile" element={<ProfilePage />} />
           <Route element={<ProtectedRoute allowedRoles={['teacher']} />}>
             <Route path="/teacher" element={<Navigate to="/teacher/rooms" replace />} />
+            <Route path="/teacher/academic" element={<TeacherAcademicPage />} />
             <Route path="/teacher/question-banks" element={<TeacherQuestionBanksPage />} />
             <Route path="/teacher/question-banks/:bankId" element={<TeacherQuestionBankDetailPage />} />
             <Route path="/teacher/question-banks/:bankId/import" element={<TeacherQuestionImportPage />} />

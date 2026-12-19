@@ -82,16 +82,17 @@ static const char *normalize_question_type(const char *qtype) {
     return NULL;
 }
 
-/* Kiểm tra dữ liệu 1 câu hỏi có đủ trường bắt buộc và hợp lệ hay không (không tự điền thay) */
+/* Kiểm tra dữ liệu 1 câu hỏi có đủ trường bắt buộc và hợp lệ hay không (2..8 phương án) */
 static int is_valid_question(const char *topic, const char *difficulty, const char *qtype,
                              const char *content, const json_t *options) {
     const char *norm_type = normalize_question_type(qtype);
     if (!topic[0] || !content[0] || !norm_type) return 0;
-    if (!json_is_array(options) || json_array_size(options) < 2) return 0;
+    if (!json_is_array(options)) return 0;
+    int n = (int)json_array_size(options);
+    if (n < 2 || n > 8) return 0;
     if (strcmp(difficulty, "EASY") != 0 && strcmp(difficulty, "MEDIUM") != 0 &&
         strcmp(difficulty, "HARD") != 0) return 0;
 
-    int n = json_array_size(options);
     int correct_cnt = 0;
     for (int i = 0; i < n; i++) {
         json_t *opt = json_array_get(options, i);
@@ -102,6 +103,13 @@ static int is_valid_question(const char *topic, const char *difficulty, const ch
     if (strcmp(norm_type, "SINGLE_CHOICE") == 0 && correct_cnt != 1) return 0;
     if (strcmp(norm_type, "MULTIPLE_CHOICE") == 0 && correct_cnt < 1) return 0;
     return 1;
+}
+
+static int bank_exists(int bank_id) {
+    if (bank_id <= 0) return 0;
+    sqlite3_stmt *chk = db_prepare("SELECT COUNT(*) FROM question_banks WHERE id = ?;");
+    db_set_int(chk, 1, bank_id);
+    return db_get_int_and_close(chk) > 0;
 }
 
 /* Lưu 1 câu hỏi vào DB: nếu câu cũ đã từng có trong bài thi thì Clone-on-Edit để giữ lịch sử */
@@ -192,7 +200,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
     return qid;
 }
 
-/* Nhập hàng loạt câu hỏi từ Excel/JSON vào bộ đề trong 1 transaction */
+/* Nhập hàng loạt câu hỏi từ Excel/JSON vào bộ đề theo cơ chế all-or-nothing trong 1 transaction */
 int handle_question_import(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
     int teacher_id = 0;
@@ -202,17 +210,34 @@ int handle_question_import(ClientSession *cli, const json_t *req,
     }
 
     int bank_id = jint(req, "bankId", 0);
+    if (!bank_exists(bank_id)) {
+        snprintf(err, err_sz, "Không tìm thấy ngân hàng câu hỏi ID: %d", bank_id);
+        return 0;
+    }
     json_t *qlist = json_object_get(req, "questions");
     if (!json_is_array(qlist) || json_array_size(qlist) == 0) {
         snprintf(err, err_sz, "Danh sách câu hỏi import trống");
         return 0;
     }
 
+    int n = (int)json_array_size(qlist);
+    /* Kiểm tra toàn bộ danh sách trước khi ghi: có bất kỳ câu nào lỗi sẽ hủy toàn bộ */
+    for (int i = 0; i < n; i++) {
+        json_t *qobj = json_array_get(qlist, i);
+        const char *content = jstr(qobj, "content", "");
+        const char *topic = jstr(qobj, "topic", "");
+        const char *difficulty = jstr(qobj, "difficulty", "");
+        const char *qtype = jstr(qobj, "questionType", "");
+        json_t *opts = json_object_get(qobj, "options");
+        if (!is_valid_question(topic, difficulty, qtype, content, opts)) {
+            snprintf(err, err_sz, "Câu hỏi thứ %d không hợp lệ, đã hủy toàn bộ lần nhập", i + 1);
+            return 0;
+        }
+    }
+
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
     int imported = 0;
-    int skipped = 0;
-    int n = json_array_size(qlist);
 
     db_run_sql("BEGIN IMMEDIATE;");
     for (int i = 0; i < n; i++) {
@@ -222,27 +247,26 @@ int handle_question_import(ClientSession *cli, const json_t *req,
         const char *difficulty = jstr(qobj, "difficulty", "");
         const char *qtype = jstr(qobj, "questionType", "");
         json_t *opts = json_object_get(qobj, "options");
-        if (!is_valid_question(topic, difficulty, qtype, content, opts)) {
-            skipped++;
-            continue;
+        if (save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso) <= 0) {
+            db_run_sql("ROLLBACK;");
+            snprintf(err, err_sz, "Không thể lưu câu hỏi thứ %d, đã hoàn tác toàn bộ", i + 1);
+            return 0;
         }
-        if (save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso) > 0) {
-            imported++;
-        } else {
-            skipped++;
-        }
+        imported++;
     }
-    if (bank_id > 0 && imported > 0) {
-        sqlite3_stmt *upd = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
-        db_set_text(upd, 1, now_iso);
-        db_set_int(upd, 2, bank_id);
-        db_run_and_close(upd);
+    sqlite3_stmt *upd = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
+    db_set_text(upd, 1, now_iso);
+    db_set_int(upd, 2, bank_id);
+    if (db_run_and_close(upd) < 0) {
+        db_run_sql("ROLLBACK;");
+        snprintf(err, err_sz, "Không thể cập nhật thời gian ngân hàng câu hỏi");
+        return 0;
     }
     db_run_sql("COMMIT;");
 
     *out = json_object();
     jset_int(*out, "importedCount", imported);
-    jset_int(*out, "skippedCount", skipped);
+    jset_int(*out, "skippedCount", 0);
     return *out != NULL;
 }
 
@@ -303,8 +327,13 @@ int handle_question_create(ClientSession *cli, const json_t *req,
     const char *qtype = jstr(qobj, "questionType", "");
     const char *content = jstr(qobj, "content", "");
 
+    if (edit_qid <= 0 && !bank_exists(bank_id)) {
+        snprintf(err, err_sz, "Không tìm thấy ngân hàng câu hỏi ID: %d", bank_id);
+        return 0;
+    }
+
     if (!is_valid_question(topic, difficulty, qtype, content, opts)) {
-        snprintf(err, err_sz, "Câu hỏi không hợp lệ (cần chủ đề, nội dung, độ khó EASY/MEDIUM/HARD, loại SINGLE_CHOICE/MULTIPLE_CHOICE và >= 2 phương án có đáp án đúng hợp lệ)");
+        snprintf(err, err_sz, "Câu hỏi không hợp lệ (cần chủ đề, nội dung, độ khó EASY/MEDIUM/HARD, loại SINGLE_CHOICE/MULTIPLE_CHOICE và 2-8 phương án có đáp án đúng hợp lệ)");
         return 0;
     }
 

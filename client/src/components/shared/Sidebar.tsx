@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLocation, NavLink } from 'react-router-dom'
-import { DoorOpen, GraduationCap, History, Layers3, LayoutDashboard, ScrollText, UserPlus } from 'lucide-react'
+import { BookOpen, DoorOpen, GraduationCap, History, Layers3, LayoutDashboard, ScrollText, UserPlus } from 'lucide-react'
 import { useAuthStore, getHomePathForRoles, type Role } from '@/store'
 
 export interface NavItem { label: string; to: string; icon: ReactNode }
@@ -11,6 +11,7 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
     return [{
       label: 'Giáo viên',
       items: [
+        { label: 'Kỳ học & Môn học', to: '/teacher/academic', icon: <BookOpen size={16} /> },
         { label: 'Ngân hàng câu hỏi', to: '/teacher/question-banks', icon: <Layers3 size={16} /> },
         { label: 'Phòng thi', to: '/teacher/rooms', icon: <DoorOpen size={16} /> },
         { label: 'Đăng ký sinh viên', to: '/teacher/students/import', icon: <UserPlus size={16} /> },

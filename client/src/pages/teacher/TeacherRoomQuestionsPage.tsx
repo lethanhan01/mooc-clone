@@ -13,7 +13,9 @@ import { PageStateCard } from '@/components/shared/PageStateCard'
 import { QuestionOptionsFieldset } from './question-banks/QuestionOptionsFieldset'
 import {
   DIFFICULTY_OPTIONS,
+  addOptionDraft,
   createOptionDrafts,
+  removeOptionDraft,
   toEditorDifficulty,
   toEditorQuestionType,
   toggleOptionCorrectState,
@@ -187,6 +189,11 @@ export default function TeacherRoomQuestionsPage() {
                 onToggleCorrect={(index, checked) => {
                   const t = toggleOptionCorrectState({ options: selected.options, index, checked, currentType: selected.type, autoPromotedMulti: selected.autoPromotedMulti })
                   patchDraft({ options: t.options, type: t.nextType, autoPromotedMulti: t.nextAutoPromotedMulti })
+                }}
+                onAddOption={() => patchDraft({ options: addOptionDraft(selected.options) })}
+                onRemoveOption={(index) => {
+                  const r = removeOptionDraft({ options: selected.options, index, currentType: selected.type, autoPromotedMulti: selected.autoPromotedMulti })
+                  patchDraft({ options: r.options, type: r.nextType, autoPromotedMulti: r.nextAutoPromotedMulti })
                 }}
               />
               <footer className="flex flex-wrap gap-2 pt-2">

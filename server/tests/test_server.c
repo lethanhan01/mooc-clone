@@ -131,15 +131,11 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(strcmp(jstr(out, "email", ""), "sv01@mooc.local") == 0, "student email");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 2. Create real Subject, Bank & Seeded Questions (0 mock rows in DB) */
+    /* 2. Create real Subject (auto-creates 1-1 Bank) & Seeded Questions (0 mock rows in DB) */
     req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "SUB1", "name", "Mạng máy tính");
     ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create subject");
-    int subj_id = jint(out, "id", 0);
-    json_decref(req); json_decref(out); out = NULL;
-
-    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank 1", "subjectId", subj_id);
-    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create primary bank");
-    int base_bid = jint(out, "id", 0);
+    int base_bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(base_bid > 0, "auto-created 1-1 primary bank");
     json_decref(req); json_decref(out); out = NULL;
 
     const char *seed_diffs[4] = {"EASY", "EASY", "MEDIUM", "HARD"};
@@ -276,9 +272,9 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_student_admin(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject student bad email");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank Test MULTI/FILL", "subjectId", subj_id);
-    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create bank");
-    int new_bid = jint(out, "id", 0);
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "SUB2", "name", "Bank Test MULTI/FILL");
+    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create subject 2 with 1-1 bank");
+    int new_bid = jint(out, "bankId", 0);
     ASSERT_TRUE(new_bid > 0, "new bank id");
     json_decref(req); json_decref(out); out = NULL;
 
@@ -524,11 +520,12 @@ static void test_business_modules_and_timer(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     /* 8. Balanced equal difficulty split (totalQuestions) + per-student draw */
-    req = json_pack("{s:s, s:i, s:s, s:s, s:s}",
-                    "action", "create-bank", "subjectId", subj_id, "name", "Ngân hàng Cân Bằng",
+    req = json_pack("{s:s, s:s, s:s, s:s, s:s}",
+                    "action", "create-subject", "code", "SUB3", "name", "Ngân hàng Cân Bằng",
                     "description", "Đủ 3 mức độ", "tags", "balanced");
-    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create balanced bank");
-    int eq_bid = jint(out, "id", 0);
+    ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create balanced subject+bank");
+    int eq_bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(eq_bid > 0, "balanced bank id");
     json_decref(req); json_decref(out); out = NULL;
 
     const char *diffs[3] = {"EASY", "MEDIUM", "HARD"};
@@ -743,12 +740,8 @@ static void test_question_clone_on_edit_and_validation(void) {
 
     req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "CS1", "name", "CS");
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sub");
-    int sid = jint(out, "id", 0);
-    json_decref(req); json_decref(out); out = NULL;
-
-    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank Clone", "subjectId", sid);
-    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create bank");
-    int bid = jint(out, "id", 0);
+    int bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(bid > 0, "auto bank");
     json_decref(req); json_decref(out); out = NULL;
 
     /* Reject FILL, TRUE_FALSE, 0 correct, SINGLE with 2 correct */
@@ -870,12 +863,8 @@ static void test_room_transactions_security_and_members(void) {
 
     req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "NET", "name", "Net");
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub");
-    int sid = jint(out, "id", 0);
-    json_decref(req); json_decref(out); out = NULL;
-
-    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Bank Net", "subjectId", sid);
-    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "bank");
-    int bid = jint(out, "id", 0);
+    int bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(bid > 0, "auto bank");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
@@ -999,12 +988,8 @@ static void test_attempt_options_snapshot_and_auto_submit(void) {
 
     req = json_pack("{s:s,s:s,s:s}", "action", "create-subject", "code", "DB1", "name", "DB");
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub");
-    int sid = jint(out, "id", 0);
-    json_decref(req); json_decref(out); out = NULL;
-
-    req = json_pack("{s:s,s:s,s:i}", "action", "create-bank", "name", "Bank Snap", "subjectId", sid);
-    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "bank");
-    int bid = jint(out, "id", 0);
+    int bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(bid > 0, "auto bank");
     json_decref(req); json_decref(out); out = NULL;
 
     /* Create Q1 (SINGLE) and Q2 (outside bank/room) */
@@ -1018,8 +1003,13 @@ static void test_attempt_options_snapshot_and_auto_submit(void) {
     int q1_o2 = jint(json_array_get(json_object_get(out, "options"), 1), "id", 0);
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
-                    "question", "topic", "Other", "difficulty", "HARD",
+    req = json_pack("{s:s,s:s,s:s}", "action", "create-subject", "code", "DB2", "name", "Other DB");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub2");
+    int bid2 = jint(out, "bankId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid2, "topic", "Other", "difficulty", "HARD",
                     "questionType", "SINGLE_CHOICE", "content", "Foreign Q",
                     "options", "content", "X", "isCorrect", 1, "content", "Y", "isCorrect", 0);
     ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "q_foreign");
@@ -1098,12 +1088,8 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
 
     req = json_pack("{s:s,s:s,s:s}", "action", "create-subject", "code", "NP1", "name", "NP");
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "sub");
-    int sid = jint(out, "id", 0);
-    json_decref(req); json_decref(out); out = NULL;
-
-    req = json_pack("{s:s,s:s,s:i}", "action", "create-bank", "name", "Bank NP", "subjectId", sid);
-    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "bank");
-    int bid = jint(out, "id", 0);
+    int bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(bid > 0, "auto bank");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
@@ -1188,6 +1174,140 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     printf("[PASS] test_audit_logs_and_no_n_plus_1_consistency\n");
 }
 
+static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
+    const char *tmp_db = "/tmp/mooc_c_server_academic_1to1.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init academic");
+
+    ClientSession tcli;
+    init_client(&tcli);
+    char err[256] = {0};
+    json_t *req = NULL, *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "teacher login");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 1. Semesters CRUD */
+    req = json_pack("{s:s, s:s, s:s, s:b}", "action", "create-semester", "code", "2025.1", "label", "HK1 2025", "isCurrent", 1);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sem1");
+    int sem1_id = jint(out, "id", 0);
+    ASSERT_TRUE(sem1_id > 0 && jint(out, "isCurrent", 0) == 1, "sem1 isCurrent");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:b}", "action", "create-semester", "code", "2025.2", "label", "HK2 2025", "isCurrent", 1);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sem2");
+    int sem2_id = jint(out, "id", 0);
+    ASSERT_TRUE(sem2_id > 0 && jint(out, "isCurrent", 0) == 1, "sem2 isCurrent");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Update semester label */
+    req = json_pack("{s:s, s:i, s:s}", "action", "update-semester", "semesterId", sem2_id, "label", "HK2 2025-2026");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "update sem2");
+    ASSERT_TRUE(strcmp(jstr(out, "label", ""), "HK2 2025-2026") == 0, "sem2 label updated");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 2. Same subject code allowed in different semesters, blocked in same semester */
+    req = json_pack("{s:s, s:s, s:s, s:i}", "action", "create-subject", "code", "IT4062", "name", "Lập trình mạng", "semesterId", sem1_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create IT4062 in sem1");
+    int sub1_id = jint(out, "id", 0);
+    int bank1_id = jint(out, "bankId", 0);
+    ASSERT_TRUE(sub1_id > 0 && bank1_id > 0, "sub1 + bank1 created 1-1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:i}", "action", "create-subject", "code", "IT4062", "name", "Lập trình mạng", "semesterId", sem1_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 0, "reject duplicate IT4062 in same sem");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:i}", "action", "create-subject", "code", "IT4062", "name", "Lập trình mạng K2", "semesterId", sem2_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "allow IT4062 in sem2");
+    int sub2_id = jint(out, "id", 0);
+    int bank2_id = jint(out, "bankId", 0);
+    ASSERT_TRUE(sub2_id > 0 && bank2_id > 0 && bank2_id != bank1_id, "sub2 + bank2 created 1-1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Block 2nd bank for same subject & block clone-bank */
+    req = json_pack("{s:s, s:s, s:i}", "action", "create-bank", "name", "Second Bank", "subjectId", sub1_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 0, "reject 2nd bank for subject");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "clone-bank", "id", bank1_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 0, "reject clone-bank");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Filter banks by semesterId */
+    req = json_pack("{s:i}", "semesterId", sem1_id);
+    ASSERT_TRUE(handle_bank_list(&tcli, req, &out, err, sizeof(err)) == 1, "list banks by sem1");
+    ASSERT_TRUE(json_array_size(out) == 1 && jint(json_array_get(out, 0), "id", 0) == bank1_id, "sem1 has only bank1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Block deleting semester with subjects */
+    req = json_pack("{s:s, s:i}", "action", "delete-semester", "semesterId", sem2_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 0, "reject delete semester with subjects");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 3. Dynamic options (6 options allowed, 9 rejected) */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b},{s:s,s:b},{s:s,s:b},{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bank1_id, "topic", "TCP", "difficulty", "MEDIUM",
+                    "questionType", "MULTIPLE_CHOICE", "content", "Câu 6 phương án",
+                    "options",
+                        "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0,
+                        "content", "C", "isCorrect", 1, "content", "D", "isCorrect", 0,
+                        "content", "E", "isCorrect", 0, "content", "F", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create 6-option question");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "options")) == 6, "6 options saved");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 4. Import all-or-nothing: invalid bankId rejected; 1 bad row rejects entire batch (0 inserted) */
+    req = json_pack("{s:s, s:i, s:[{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}]}",
+                    "action", "import-questions", "bankId", 99999,
+                    "questions",
+                        "content", "Q", "topic", "T", "difficulty", "EASY", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_import(&tcli, req, &out, err, sizeof(err)) == 0, "reject import to nonexistent bank");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i, s:[{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]},{s:s,s:s,s:s,s:s,s:[{s:s,s:b}]}]}",
+                    "action", "import-questions", "bankId", bank2_id,
+                    "questions",
+                        "content", "Valid Q1", "topic", "T", "difficulty", "EASY", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0,
+                        "content", "Bad Q2", "topic", "T", "difficulty", "EASY", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "Only 1", "isCorrect", 1);
+    ASSERT_TRUE(handle_question_import(&tcli, req, &out, err, sizeof(err)) == 0, "reject batch with 1 invalid row");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Verify 0 questions written to bank2 */
+    req = json_pack("{s:i}", "bankId", bank2_id);
+    ASSERT_TRUE(handle_question_query(&tcli, req, &out, err, sizeof(err)) == 1, "query bank2");
+    ASSERT_TRUE(json_array_size(out) == 0, "all-or-nothing wrote 0 rows");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Valid batch succeeds */
+    req = json_pack("{s:s, s:i, s:[{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}]}",
+                    "action", "import-questions", "bankId", bank2_id,
+                    "questions",
+                        "content", "Valid Q1", "topic", "T", "difficulty", "EASY", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_import(&tcli, req, &out, err, sizeof(err)) == 1, "import valid batch");
+    ASSERT_TRUE(jint(out, "importedCount", 0) == 1 && jint(out, "skippedCount", 0) == 0, "1 imported, 0 skipped");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Delete subject2 + bank2, then delete empty sem2 */
+    req = json_pack("{s:s, s:i}", "action", "delete-subject", "subjectId", sub2_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "delete subject2+bank2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "delete-semester", "semesterId", sem2_id);
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "delete empty sem2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_semester_subject_bank_1to1_and_import_all_or_nothing\n");
+}
+
 int main(void) {
     test_protocol_framing_and_sticky_stream();
     test_sha256_hashing();
@@ -1196,6 +1316,7 @@ int main(void) {
     test_room_transactions_security_and_members();
     test_attempt_options_snapshot_and_auto_submit();
     test_audit_logs_and_no_n_plus_1_consistency();
+    test_semester_subject_bank_1to1_and_import_all_or_nothing();
     test_business_modules_and_timer();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;

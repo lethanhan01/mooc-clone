@@ -14,10 +14,12 @@ import { QuestionTopicFieldset } from './QuestionTopicFieldset'
 import {
   DIFFICULTY_OPTIONS,
   QUESTION_TYPE_OPTIONS,
+  addOptionDraft,
   changeQuestionTypeState,
   createOptionDrafts,
   getAvailableTopics,
   normalizeSingleTopic,
+  removeOptionDraft,
   toEditorDifficulty,
   toEditorQuestionType,
   toggleOptionCorrectState,
@@ -157,6 +159,17 @@ export function QuestionEditorForm({
               setOptions(t.options)
               setType(t.nextType)
               setAutoPromotedMulti(t.nextAutoPromotedMulti)
+              setErrors((p) => ({ ...p, options: undefined }))
+            }}
+            onAddOption={() => {
+              setOptions((prev) => addOptionDraft(prev))
+              setErrors((p) => ({ ...p, options: undefined }))
+            }}
+            onRemoveOption={(index) => {
+              const r = removeOptionDraft({ options, index, currentType: type, autoPromotedMulti })
+              setOptions(r.options)
+              setType(r.nextType)
+              setAutoPromotedMulti(r.nextAutoPromotedMulti)
               setErrors((p) => ({ ...p, options: undefined }))
             }}
           />

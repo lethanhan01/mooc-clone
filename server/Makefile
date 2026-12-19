@@ -30,7 +30,7 @@ TEST_SRCS   = tests/test_server.c $(CORE_SRCS)
 SERVER_OBJS = $(patsubst %.c,$(OBJ_DIR)/%.o,$(SERVER_SRCS))
 TEST_OBJS   = $(patsubst %.c,$(OBJ_DIR)/%.o,$(TEST_SRCS))
 
-.PHONY: all clean run test
+.PHONY: all clean run test seed
 
 all: $(TARGET)
 
@@ -48,6 +48,14 @@ $(OBJ_DIR)/%.o: %.c
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)
+
+seed:
+	@mkdir -p data
+	@rm -f data/exam_system.db data/exam_system.db-wal data/exam_system.db-shm
+	sqlite3 data/exam_system.db "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" < /dev/null
+	sqlite3 data/exam_system.db < sql/schema.sql
+	sqlite3 data/exam_system.db < sql/seed.sql
+	@echo "[DB] Đã khởi tạo schema v1 và nạp dữ liệu mẫu vào data/exam_system.db"
 
 run: $(TARGET)
 	./$(TARGET) 8080

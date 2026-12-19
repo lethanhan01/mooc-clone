@@ -11,6 +11,7 @@ import type {
   CreateBankRequest,
   CreateQuestionRequest,
   CreateRoomRequest,
+  CreateSemesterRequest,
   CreateSubjectRequest,
   ImportQuestionsResponse,
   ImportStudentsResponse,
@@ -22,6 +23,7 @@ import type {
   RoomResultsResponse,
   RoomStatus,
   RoomSummaryDto,
+  SemesterDto,
   ServerStatsDto,
   StartAttemptRequest,
   StudentAccountDto,
@@ -31,6 +33,8 @@ import type {
   UpdateBankRequest,
   UpdateProfileRequest,
   UpdateRoomRequest,
+  UpdateSemesterRequest,
+  UpdateSubjectRequest,
   UserProfileResponse,
 } from '@/types'
 
@@ -101,7 +105,8 @@ export const queryKeys = {
   academic: { all: ['academic'] as const, catalog: () => ['academic', 'catalog'] as const },
   banks: {
     all: ['banks'] as const,
-    list: (subjectId?: number) => ['banks', 'list', subjectId ?? 'all'] as const,
+    list: (filter?: { subjectId?: number; semesterId?: number }) =>
+      ['banks', 'list', filter?.semesterId ?? 'all-sem', filter?.subjectId ?? 'all-sub'] as const,
     detail: (id: string) => ['banks', 'detail', id] as const,
   },
   questions: {
@@ -178,14 +183,21 @@ export const attemptService = {
 
 export const academicService = {
   getCatalog: () => gatewayClient.request<AcademicCatalogResponse>(GATEWAY_OPCODES.BANK_LIST_REQ, { type: 'semesters-subjects' }),
-  getBanks: (subjectId?: number) => gatewayClient.request<QuestionBankDto[]>(GATEWAY_OPCODES.BANK_LIST_REQ, subjectId ? { subjectId } : {}),
+  getBanks: (filter?: { subjectId?: number; semesterId?: number }) =>
+    gatewayClient.request<QuestionBankDto[]>(GATEWAY_OPCODES.BANK_LIST_REQ, {
+      ...(filter?.subjectId ? { subjectId: filter.subjectId } : {}),
+      ...(filter?.semesterId ? { semesterId: filter.semesterId } : {}),
+    }),
   getBankDetail: (bankId: number | string) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_LIST_REQ, { bankId: Number(bankId) }),
+  createSemester: (p: CreateSemesterRequest) => gatewayClient.request<SemesterDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-semester', ...p }),
+  updateSemester: (p: UpdateSemesterRequest) => gatewayClient.request<SemesterDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-semester', ...p }),
+  deleteSemester: (semesterId: number) => gatewayClient.request<{ deleted: boolean }>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-semester', semesterId }),
   createBank: (p: CreateBankRequest) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-bank', ...p }),
   updateBank: (p: UpdateBankRequest) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-bank', ...p }),
-  cloneBank: (id: number) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'clone-bank', id }),
   deleteBank: (id: number) => gatewayClient.request(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-bank', id }),
-  createSubject: (p: CreateSubjectRequest) => gatewayClient.request<SubjectDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-subject', ...p }),
-  updateSubject: (subjectId: number, name: string) => gatewayClient.request(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-subject', subjectId, name }),
+  createSubject: (p: CreateSubjectRequest) => gatewayClient.request<SubjectDto & { bank?: QuestionBankDto }>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-subject', ...p }),
+  updateSubject: (p: UpdateSubjectRequest) => gatewayClient.request<SubjectDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-subject', ...p }),
+  deleteSubject: (subjectId: number) => gatewayClient.request<{ deleted: boolean }>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-subject', subjectId }),
   importQuestionsToBank: (bankId: number, questions: CreateQuestionRequest[]) =>
     gatewayClient.request<ImportQuestionsResponse>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'import-questions', bankId, questions }),
 }
@@ -242,18 +254,22 @@ export const useAssignRoomStudentsMutation = () => useMut(({ roomCode, studentId
 export const useImportAssignRoomMutation = () => useMut(({ roomCode, students }: { roomCode: string; students: StudentExcelRow[] }) => roomService.importAssignStudentsToRoom(roomCode, students), [queryKeys.rooms.all, queryKeys.students.all])
 
 export const useAcademicCatalogQuery = () => useQuery({ queryKey: queryKeys.academic.catalog(), queryFn: academicService.getCatalog })
-export const useBanksListQuery = (subjectId?: number) => useQuery({ queryKey: queryKeys.banks.list(subjectId), queryFn: () => academicService.getBanks(subjectId) })
+export const useBanksListQuery = (filter?: { subjectId?: number; semesterId?: number }) =>
+  useQuery({ queryKey: queryKeys.banks.list(filter), queryFn: () => academicService.getBanks(filter) })
 export const useBankDetailQuery = (bankId: number | string) => {
   const num = Number(bankId)
   return useQuery({ queryKey: queryKeys.banks.detail(String(bankId)), queryFn: () => academicService.getBankDetail(bankId), enabled: Boolean(bankId) && Number.isFinite(num) && num > 0 })
 }
-export const useCreateBankMutation = () => useMut(academicService.createBank, [queryKeys.banks.all])
+export const useCreateSemesterMutation = () => useMut(academicService.createSemester, [queryKeys.academic.all, queryKeys.banks.all])
+export const useUpdateSemesterMutation = () => useMut(academicService.updateSemester, [queryKeys.academic.all, queryKeys.banks.all])
+export const useDeleteSemesterMutation = () => useMut(academicService.deleteSemester, [queryKeys.academic.all, queryKeys.banks.all])
+export const useCreateBankMutation = () => useMut(academicService.createBank, [queryKeys.banks.all, queryKeys.academic.all])
 export const useUpdateBankMutation = () => useMut(academicService.updateBank, [queryKeys.banks.all, queryKeys.academic.all])
-export const useCloneBankMutation = () => useMut(academicService.cloneBank, [queryKeys.banks.all])
-export const useDeleteBankMutation = () => useMut(academicService.deleteBank, [queryKeys.banks.all, queryKeys.questions.all])
-export const useCreateSubjectMutation = () => useMut(academicService.createSubject, [queryKeys.academic.all])
-export const useUpdateSubjectMutation = () => useMut(({ subjectId, name }: { subjectId: number; name: string }) => academicService.updateSubject(subjectId, name), [queryKeys.academic.all, queryKeys.banks.all])
-export const useImportBankQuestionsMutation = () => useMut(({ bankId, questions }: { bankId: number; questions: CreateQuestionRequest[] }) => academicService.importQuestionsToBank(bankId, questions), [queryKeys.banks.all, queryKeys.questions.all])
+export const useDeleteBankMutation = () => useMut(academicService.deleteBank, [queryKeys.banks.all, queryKeys.academic.all, queryKeys.questions.all])
+export const useCreateSubjectMutation = () => useMut(academicService.createSubject, [queryKeys.academic.all, queryKeys.banks.all])
+export const useUpdateSubjectMutation = () => useMut(academicService.updateSubject, [queryKeys.academic.all, queryKeys.banks.all])
+export const useDeleteSubjectMutation = () => useMut(academicService.deleteSubject, [queryKeys.academic.all, queryKeys.banks.all, queryKeys.questions.all])
+export const useImportBankQuestionsMutation = () => useMut(({ bankId, questions }: { bankId: number; questions: CreateQuestionRequest[] }) => academicService.importQuestionsToBank(bankId, questions), [queryKeys.banks.all, queryKeys.questions.all, queryKeys.academic.all])
 
 export const useQuestionsListQuery = () => useQuery({ queryKey: queryKeys.questions.list(), queryFn: questionService.getQuestions })
 export const useQuestionsByBankQuery = (bankId: number | string) => {

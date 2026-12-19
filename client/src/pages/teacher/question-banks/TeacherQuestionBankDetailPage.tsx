@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { FileUp, Plus } from 'lucide-react'
+import { Download, FileUp, Pencil, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
@@ -18,8 +18,18 @@ import {
   useUpdateBankMutation,
   useUpdateSubjectMutation,
 } from '@/api'
+import { exportQuestionsToExcel } from '@/utils/excel'
 import { toast } from '@/utils/toast'
 import { toEditorQuestionType } from './question-editor.utils'
+
+function formatOptionsSummary(options: Array<{ position: number; isCorrect?: boolean | null }>): string {
+  const sorted = [...options].sort((a, b) => a.position - b.position)
+  const correct = sorted
+    .map((o, idx) => (o.isCorrect ? String.fromCodePoint(65 + idx) : null))
+    .filter(Boolean)
+    .join(', ')
+  return `${sorted.length} đáp án · Đúng: ${correct || '—'}`
+}
 
 export default function TeacherQuestionBankDetailPage() {
   const { bankId = '' } = useParams()
@@ -81,8 +91,10 @@ export default function TeacherQuestionBankDetailPage() {
     <div className="space-y-4">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
-          <Heading level={1} className="text-lg font-bold">{bank.name}</Heading>
-          <Text size="sm" tone="muted">{[bank.subjectCode, bank.subjectName, bank.description].filter(Boolean).join(' · ')}</Text>
+          <Heading level={1} className="text-lg font-bold">{bank.subjectCode} — {bank.subjectName}</Heading>
+          <Text size="sm" tone="muted">
+            {[bank.semesterCode ? `Kỳ ${bank.semesterCode}` : null, bank.name !== bank.subjectName ? bank.name : null, bank.description].filter(Boolean).join(' · ')}
+          </Text>
           <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật thông tin bộ đề" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
             <FormField id="bank-name" label="Tên bộ đề" error={metaErrors.bankName} required className="sm:min-w-56 sm:flex-1">
               <Input
@@ -106,8 +118,26 @@ export default function TeacherQuestionBankDetailPage() {
           </Form>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            leftIcon={<Download size={14} />}
+            disabled={visibleQuestions.length === 0}
+            onClick={async () => {
+              try {
+                const safeCode = (bank.subjectCode || `bank-${bank.id}`).toLowerCase().replace(/[^a-z0-9-_]/g, '-')
+                await exportQuestionsToExcel(`ngan-hang-${safeCode}.xlsx`, visibleQuestions)
+                toast.success(`Đã xuất ${visibleQuestions.length} câu hỏi ra file Excel (.xlsx)`)
+              } catch {
+                toast.error('Không thể xuất file Excel')
+              }
+            }}
+          >
+            Xuất Excel ({visibleQuestions.length} câu)
+          </Button>
           <ButtonLink to={`/teacher/question-banks/${bank.id}/import`} variant="outline" size="sm" leftIcon={<FileUp size={14} />}>Nạp Excel</ButtonLink>
-          <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="outline" size="sm" leftIcon={<Plus size={14} />}>Thêm câu</ButtonLink>
+          <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="primary" size="sm" leftIcon={<Plus size={14} />}>Thêm câu</ButtonLink>
         </div>
       </header>
 
@@ -143,7 +173,7 @@ export default function TeacherQuestionBankDetailPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Nội dung</TableHead>
+              <TableHead>Nội dung &amp; Đáp án</TableHead>
               <TableHead>Loại</TableHead>
               <TableHead>Độ khó</TableHead>
               <TableHead>Chủ đề</TableHead>
@@ -158,16 +188,29 @@ export default function TeacherQuestionBankDetailPage() {
                     to={`/teacher/question-banks/${bank.id}/questions/${q.id}`}
                     variant="ghost"
                     size="sm"
-                    className="h-auto min-h-11 justify-start whitespace-normal px-0 text-left font-normal text-fg-primary"
+                    className="h-auto min-h-8 justify-start whitespace-normal px-0 text-left font-normal text-fg-primary"
                   >
                     {q.content}
                   </ButtonLink>
+                  <Text size="xs" tone="muted" className="mt-0.5 block">
+                    {formatOptionsSummary(q.options)}
+                  </Text>
                 </TableCell>
                 <TableCell>{toEditorQuestionType(q.questionType)}</TableCell>
                 <TableCell>{q.difficulty}</TableCell>
                 <TableCell>{q.topic}</TableCell>
                 <TableCell className="text-right">
-                  <Button type="button" variant="danger" size="sm" onClick={() => setDeleteQuestionId(q.id)}>Xóa</Button>
+                  <div className="flex justify-end gap-2">
+                    <ButtonLink
+                      to={`/teacher/question-banks/${bank.id}/questions/${q.id}`}
+                      variant="outline"
+                      size="sm"
+                      leftIcon={<Pencil size={12} />}
+                    >
+                      Sửa
+                    </ButtonLink>
+                    <Button type="button" variant="danger" size="sm" onClick={() => setDeleteQuestionId(q.id)}>Xóa</Button>
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
