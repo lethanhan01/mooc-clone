@@ -173,16 +173,20 @@ static json_t *build_monitor_rows(int room_id) {
         "       COALESCE((SELECT COUNT(DISTINCT aao.question_id) FROM attempt_answer_options aao WHERE aao.attempt_id = la.id), 0), "
         "       COALESCE(la.total_questions, (SELECT COUNT(*) FROM attempt_answers aa WHERE aa.attempt_id = la.id), 0), "
         "       COALESCE(la.score10, 0.0), "
-        "       (SELECT COUNT(*) FROM audit_logs al WHERE al.room_id = ? AND al.actor_user_id = u.id AND al.action = 'TAB_SWITCH') "
+        "       (SELECT COUNT(*) FROM audit_logs al WHERE al.room_id = ? AND al.actor_user_id = u.id AND al.action = 'TAB_SWITCH'), "
+        "       COALESCE(rcp.connection_status, ''), "
+        "       rcp.last_seen_at "
         "FROM participants p "
         "JOIN users u ON u.id = p.user_id "
         "LEFT JOIN latest_att la ON la.user_id = u.id "
+        "LEFT JOIN room_client_presence rcp ON rcp.room_id = ? AND rcp.user_id = u.id "
         "ORDER BY u.id ASC;");
     db_set_int(st, 1, room_id);
     db_set_int(st, 2, room_id);
     db_set_int(st, 3, room_id);
     db_set_int(st, 4, room_id);
     db_set_int(st, 5, room_id);
+    db_set_int(st, 6, room_id);
 
     while (db_next_row(st)) {
         const char *astatus = db_read_text(st, 3);
@@ -199,6 +203,8 @@ static json_t *build_monitor_rows(int room_id) {
         jset_int(row, "totalQuestions", db_read_int(st, 5));
         jset_real(row, "score10", score10);
         jset_int(row, "tabSwitchCount", db_read_int(st, 7));
+        jset_str(row, "connectionStatus", db_read_text(st, 8));
+        jset_str(row, "lastSeenAt", db_is_null(st, 9) ? NULL : db_read_text(st, 9));
         json_array_append_new(rows, row);
     }
     db_close_stmt(st);

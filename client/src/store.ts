@@ -15,7 +15,7 @@
  */
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import type { AttemptResultResponse, AuthResponse, AuthUser, Role, SubmitAnswerRequest } from '@/types'
+import type { AttemptResultResponse, AuthResponse, AuthUser, PendingExamEvent, Role, SubmitAnswerRequest } from '@/types'
 
 /** Re-export kiểu `Role` và `AuthUser` để các component khác có thể import tiện từ `@/store`. */
 export type { Role, AuthUser }
@@ -167,6 +167,8 @@ export interface ExamSessionState {
   pendingSyncAnswers: Record<number, SubmitAnswerRequest>
   /** Hàng đợi trạng thái gắn/gỡ cờ câu hỏi chưa đồng bộ được (`questionId -> flagged`). */
   pendingSyncFlags: Record<number, boolean>
+  /** Hàng đợi sự kiện giám sát (`TAB_SWITCH`) chờ gửi lại khi rớt mạng (tối đa 50 mục). */
+  pendingEvents: PendingExamEvent[]
   /** Lưu ID lượt thi nếu sinh viên bấm nộp bài đúng lúc mất kết nối, để tự gửi lại ngay khi có mạng. */
   pendingSubmitAttemptId: number | null
   /** Khởi tạo hoặc nối lại (resume) một phiên làm bài thi, giữ lại hàng đợi offline nếu cùng `attemptId`. */
@@ -186,6 +188,10 @@ export interface ExamSessionState {
   queuePendingFlag: (questionId: number, flagged: boolean) => void
   /** Gỡ cờ khỏi hàng đợi sau khi server xác nhận thành công. */
   clearPendingFlag: (questionId: number) => void
+  /** Lưu sự kiện giám sát vào hàng đợi chờ gửi lại khi rớt mạng. */
+  queuePendingEvent: (ev: PendingExamEvent) => void
+  /** Xóa sự kiện đã được server ACK khỏi hàng đợi. */
+  clearPendingEvent: (eventId: string) => void
   /** Ghi nhận chữ ký đáp án mới nhất đã được server chấp nhận (hoặc xóa nếu `signature` rỗng). */
   markSubmittedAnswer: (questionId: number, signature: string) => void
   /** Đánh dấu hoặc xóa trạng thái chờ nộp bài ngoại tuyến. */
@@ -251,7 +257,7 @@ export const useExamStore = create<ExamSessionState>()(
       activeAttemptId: null, activeRoomId: null,
       answers: {}, multiAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
       remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
-      cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
+      cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingEvents: [], pendingSubmitAttemptId: null,
 
       startSession: ({
         attemptId, roomId = null, durationSeconds, remainingSeconds: serverRemaining,
@@ -300,6 +306,7 @@ export const useExamStore = create<ExamSessionState>()(
           cachedAttempt: cachedAttempt !== undefined ? cachedAttempt : (sameAttempt ? state.cachedAttempt : null),
           pendingSyncAnswers: pendingAns,
           pendingSyncFlags: pendingFl,
+          pendingEvents: sameAttempt ? state.pendingEvents : [],
           pendingSubmitAttemptId: sameAttempt ? state.pendingSubmitAttemptId : null,
         }
       }),
@@ -323,6 +330,14 @@ export const useExamStore = create<ExamSessionState>()(
         const next = { ...s.pendingSyncFlags }
         delete next[questionId]
         return { pendingSyncFlags: next }
+      }),
+      queuePendingEvent: (ev) => set((s) => {
+        if (s.pendingEvents.some((item) => item.eventId === ev.eventId)) return s
+        return { pendingEvents: [...s.pendingEvents.slice(-49), ev] }
+      }),
+      clearPendingEvent: (eventId) => set((s) => {
+        if (!s.pendingEvents.some((item) => item.eventId === eventId)) return s
+        return { pendingEvents: s.pendingEvents.filter((item) => item.eventId !== eventId) }
       }),
       markSubmittedAnswer: (questionId, signature) => set((s) => {
         const next = { ...s.submittedAnswers }
@@ -366,7 +381,7 @@ export const useExamStore = create<ExamSessionState>()(
           activeAttemptId: null, activeRoomId: null,
           answers: {}, multiAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
           remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
-          cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingSubmitAttemptId: null,
+          cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingEvents: [], pendingSubmitAttemptId: null,
         })
       },
     }),

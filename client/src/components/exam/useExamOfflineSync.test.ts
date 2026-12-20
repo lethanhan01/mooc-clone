@@ -21,6 +21,7 @@ const mockSubmitAnswer = vi.fn()
 const mockToggleFlag = vi.fn()
 const mockSubmitExam = vi.fn()
 const mockGetResult = vi.fn()
+const mockReportTabSwitch = vi.fn()
 const mockToastSuccess = vi.fn()
 let broadcastListener: ((raw: unknown) => void) | null = null
 const mockUnsubscribe = vi.fn(() => {
@@ -39,6 +40,7 @@ vi.mock('@/api', () => ({
     toggleFlag: (...args: unknown[]) => mockToggleFlag(...args),
     submitExam: (...args: unknown[]) => mockSubmitExam(...args),
     getResult: (...args: unknown[]) => mockGetResult(...args),
+    reportTabSwitch: (...args: unknown[]) => mockReportTabSwitch(...args),
   },
   gatewayClient: {
     onBroadcast: (cb: (raw: unknown) => void) => {
@@ -229,5 +231,34 @@ describe('useExamOfflineSync', () => {
 
     expect(mockSubmitAnswer).toHaveBeenCalledWith(42, { questionId: 404, selectedOptionId: 5 })
     expect(mockToastSuccess).toHaveBeenCalledWith('Đã kết nối lại — đáp án lưu trên máy đã được đồng bộ lên server')
+  })
+
+  it('retains pendingEvents on offline error and flushes them with eventId on reconnect', async () => {
+    mockReportTabSwitch.mockRejectedValueOnce(new Error('Mất kết nối server'))
+    useExamStore.getState().queuePendingEvent({ eventId: 'ts-42-evt1', attemptId: 42, action: 'tab-switch' })
+
+    const { result } = renderHook(() =>
+      useExamOfflineSync({
+        attemptId: 42,
+        resultUrlForAttempt: (id) => `/result/${id}`,
+      })
+    )
+
+    let ok = true
+    await act(async () => {
+      ok = await result.current.flushPendingSync(42, false)
+    })
+
+    expect(ok).toBe(false)
+    expect(useExamStore.getState().pendingEvents).toHaveLength(1)
+
+    mockReportTabSwitch.mockResolvedValueOnce({ logged: true, duplicate: false })
+    await act(async () => {
+      broadcastListener?.({ eventType: 'SERVER_RECONNECTED' })
+      await Promise.resolve()
+    })
+
+    expect(mockReportTabSwitch).toHaveBeenCalledWith(42, 'ts-42-evt1')
+    expect(useExamStore.getState().pendingEvents).toEqual([])
   })
 })

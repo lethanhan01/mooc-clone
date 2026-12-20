@@ -162,6 +162,7 @@ export interface RoomSummaryDto {
 export interface RoomMonitorRow {
   userId: number; username: string; displayName: string; attemptStatus: string
   answeredCount: number; totalQuestions: number; score10: number; tabSwitchCount: number
+  connectionStatus?: string; lastSeenAt?: string | null
 }
 
 /** Thông tin chi tiết đầy đủ một phòng thi (cấu hình câu hỏi, lịch thi, danh sách thí sinh gán và bảng giám sát). */
@@ -271,4 +272,9 @@ export interface AttemptResultResponse {
 export interface AuditLogResponse {
   id: number; actorUserId?: number | null; actorDisplayName?: string | null; action: string
   entityType: string; entityId?: number | null; ipAddress?: string | null; metadata?: string | null; occurredAt: string
+}
+
+/** Sự kiện giám sát chờ gửi lại khi kết nối TCP tạm gián đoạn. */
+export interface PendingExamEvent {
+  eventId: string; attemptId: number; action: 'tab-switch'
 }

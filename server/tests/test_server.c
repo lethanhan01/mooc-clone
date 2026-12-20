@@ -1332,8 +1332,38 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     ASSERT_TRUE(handle_attempt_submit_exam(&s[0], req, &out, err, sizeof(err)) == 1, "s0 submit");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i}", "attemptId", aids[1]);
+    req = json_pack("{s:i, s:s}", "attemptId", aids[1], "eventId", "evt-dup-s1-1");
     ASSERT_TRUE(handle_attempt_tab_switch(&s[1], req, &out, err, sizeof(err)) == 1, "s1 tab switch");
+    ASSERT_TRUE(jint(out, "duplicate", -1) == 0, "first eventId not duplicate");
+    json_decref(out); out = NULL;
+    ASSERT_TRUE(handle_attempt_tab_switch(&s[1], req, &out, err, sizeof(err)) == 1, "s1 tab switch duplicate retry");
+    ASSERT_TRUE(jint(out, "duplicate", 0) == 1, "same eventId detected as duplicate");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Ping cập nhật ONLINE, quá hạn 35s trong auto_finish_expired_rooms -> OFFLINE + HEARTBEAT_TIMEOUT */
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_ping(&s[1], req, &out) == 1, "s1 ping heartbeat");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_room_list(&tcli, req, &out, err, sizeof(err)) == 1, "room detail while online");
+    ASSERT_TRUE(strcmp(jstr(json_array_get(json_object_get(out, "monitorRows"), 1), "connectionStatus", ""), "ONLINE") == 0,
+                "s1 connectionStatus ONLINE after ping");
+    json_decref(req); json_decref(out); out = NULL;
+
+    sqlite3_stmt *hb_st = db_prepare(
+        "UPDATE room_client_presence SET last_seen_epoch = ? WHERE room_id = ? AND user_id = ?;");
+    db_set_int(hb_st, 1, (long long)(time(NULL) - 45));
+    db_set_int(hb_st, 2, rid);
+    db_set_int(hb_st, 3, s[1].user_id);
+    ASSERT_TRUE(db_run_and_close(hb_st) == 1, "backdate s1 heartbeat");
+    auto_finish_expired_rooms();
+
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_room_join_or_leave(&s[3], req, &out, err, sizeof(err)) == 1, "s3 join room log");
+    json_decref(req); json_decref(out); out = NULL;
+    req = json_pack("{s:i,s:s}", "roomId", rid, "action", "leave");
+    ASSERT_TRUE(handle_room_join_or_leave(&s[3], req, &out, err, sizeof(err)) == 1, "s3 leave room log");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:i}", "attemptId", aids[2]);
@@ -1351,12 +1381,29 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     ASSERT_TRUE(handle_room_list(&tcli, req, &out, err, sizeof(err)) == 1, "room detail");
     json_t *mrows = json_object_get(out, "monitorRows");
     ASSERT_TRUE(json_array_size(mrows) == 4, "4 monitorRows");
-    ASSERT_TRUE(jint(json_array_get(mrows, 1), "tabSwitchCount", 0) == 1, "s1 tabSwitchCount == 1");
+    ASSERT_TRUE(jint(json_array_get(mrows, 1), "tabSwitchCount", 0) == 1, "s1 tabSwitchCount stays 1 (dedup)");
+    ASSERT_TRUE(strcmp(jstr(json_array_get(mrows, 1), "connectionStatus", ""), "OFFLINE") == 0,
+                "s1 connectionStatus OFFLINE after timeout");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_room_finish(&tcli, req, &out, err, sizeof(err)) == 1, "teacher finish triggers FORCE_SUBMIT");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s,s:i}", "action", "logs", "roomId", rid);
+    ASSERT_TRUE(handle_get_audit_logs(&s[0], req, &out, err, sizeof(err)) == 0, "student blocked from audit logs");
+    json_decref(out); out = NULL;
     ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "logs by roomId");
-    ASSERT_TRUE(json_array_size(out) >= 5, "logs returned");
+    ASSERT_TRUE(json_array_size(out) >= 7, "logs include START/TAB/HB_TIMEOUT/JOIN/LEAVE/FORCE_SUBMIT");
+    int saw_hb = 0, saw_join = 0, saw_leave = 0, saw_force = 0;
+    for (int li = 0; li < (int)json_array_size(out); li++) {
+        const char *act = jstr(json_array_get(out, li), "action", "");
+        if (strcmp(act, "HEARTBEAT_TIMEOUT") == 0) saw_hb = 1;
+        else if (strcmp(act, "JOIN_ROOM") == 0) saw_join = 1;
+        else if (strcmp(act, "LEAVE_ROOM") == 0) saw_leave = 1;
+        else if (strcmp(act, "FORCE_SUBMIT") == 0) saw_force = 1;
+    }
+    ASSERT_TRUE(saw_hb && saw_join && saw_leave && saw_force, "HEARTBEAT_TIMEOUT, JOIN_ROOM, LEAVE_ROOM, FORCE_SUBMIT recorded");
     ASSERT_TRUE(strcmp(jstr(json_array_get(out, 0), "entityType", ""), "EXAM_ROOM") == 0, "derived entityType");
     ASSERT_TRUE(jint(json_array_get(out, 0), "entityId", 0) == rid, "derived entityId == rid");
     json_decref(req); json_decref(out); out = NULL;

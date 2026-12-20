@@ -212,13 +212,11 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         db_set_int(ex_st, 2, room_id);
         existing_id = db_get_int_and_close(ex_st);
     }
-    /* Phát hiện quay lại bài EXAM sau OFFLINE thì ghi log ONLINE tự động */
+    /* Phát hiện quay lại bài EXAM sau OFFLINE thì cập nhật presence và ghi log ONLINE */
     if (existing_id > 0) {
-        if (!is_practice) {
-            const char *ip = "127.0.0.1";
-            if (cli) ip = cli->ip_address;
-            log_student_online_if_needed(user_id, ip);
-        }
+        const char *ip = (cli && cli->ip_address[0]) ? cli->ip_address : "127.0.0.1";
+        presence_touch(room_id, user_id, "ONLINE", ip);
+        if (!is_practice) log_student_online_if_needed(user_id, ip);
         *out = build_attempt_result(existing_id);
         return *out != NULL;
     }
@@ -297,14 +295,12 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     }
     db_run_sql("COMMIT;");
 
+    const char *ip = (cli && cli->ip_address[0]) ? cli->ip_address : "127.0.0.1";
+    presence_touch(room_id, user_id, "ONLINE", ip);
     /* Chỉ ghi log bắt đầu thi cho bài thi chính thức (EXAM); luyện tập không lưu log */
     if (!is_practice) {
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-        const char *ip = "127.0.0.1";
-        if (cli) {
-            ip = cli->ip_address;
-        }
         log_activity(user_id, "START_EXAM", room_id, attempt_id, ip, meta);
     }
     *out = build_attempt_result(attempt_id);
@@ -646,6 +642,8 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
     }
 
     /* Chỉ ghi log và cảnh báo rời cửa sổ cho bài thi chính thức (EXAM) */
+    int is_dup = 0;
+    const char *event_id = jstr(req, "eventId", "");
     if (room_id > 0 && strcmp(attempt_mode, "EXAM") == 0) {
         sqlite3_stmt *stmt = db_prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1;");
         db_set_int(stmt, 1, owner_uid);
@@ -654,24 +652,26 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
         }
         db_close_stmt(stmt);
 
-        const char *ip = "127.0.0.1";
-        if (cli) {
-            ip = cli->ip_address;
-        }
-        log_student_online_if_needed(owner_uid, ip);
+        const char *ip = (cli && cli->ip_address[0]) ? cli->ip_address : "127.0.0.1";
+        presence_touch(room_id, owner_uid, "ONLINE", ip);
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-        log_activity(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta);
-
-        json_t *ev = json_object();
-        jset_str(ev, "eventType", "TAB_SWITCH");
-        jset_int(ev, "roomId", room_id);
-        jset_int(ev, "userId", owner_uid);
-        jset_str(ev, "displayName", disp);
-        session_queue_broadcast(cli, ev);
+        int inserted = log_activity_idemp(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta,
+                                          event_id[0] ? event_id : NULL);
+        if (event_id[0] && !inserted) {
+            is_dup = 1;
+        } else {
+            json_t *ev = json_object();
+            jset_str(ev, "eventType", "TAB_SWITCH");
+            jset_int(ev, "roomId", room_id);
+            jset_int(ev, "userId", owner_uid);
+            jset_str(ev, "displayName", disp);
+            session_queue_broadcast(cli, ev);
+        }
     }
 
     *out = json_object();
     jset_bool(*out, "logged", 1);
+    jset_bool(*out, "duplicate", is_dup);
     return *out != NULL;
 }

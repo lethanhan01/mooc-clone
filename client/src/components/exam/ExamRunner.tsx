@@ -157,7 +157,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     sentTimersRef.current[questionId] = window.setTimeout(() => {
       delete sentTimersRef.current[questionId]
       setSentNoticeIds((prev) => prev.filter((id) => id !== questionId))
-    }, 1500)
+    }, 1000)
   }, [])
 
   // Hủy toàn bộ timer thông báo "Đã gửi" đang chạy khi rời màn hình làm bài

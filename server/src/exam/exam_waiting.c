@@ -53,13 +53,15 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
     sync_room_schedule_by_id(room_id);
 
     char status[32] = {0};
+    char room_mode[16] = "EXAM";
     int max_part = 0;
     int has_max = 0;
     int found = 0;
+    const char *ip = (cli && cli->ip_address[0]) ? cli->ip_address : "127.0.0.1";
 
-    /* Ánh xạ cột SELECT: 0=status, 1=max_participants (nullable) */
+    /* Ánh xạ cột SELECT: 0=status, 1=max_participants (nullable), 2=mode */
     sqlite3_stmt *st = db_prepare(
-        "SELECT status, max_participants FROM exam_rooms WHERE id = ? LIMIT 1;");
+        "SELECT status, max_participants, mode FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(st, 1, room_id);
     if (db_next_row(st)) {
         found = 1;
@@ -68,6 +70,8 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
             has_max = 1;
             max_part = db_read_int(st, 1);
         }
+        const char *m = db_read_text(st, 2);
+        if (m[0]) snprintf(room_mode, sizeof(room_mode), "%s", m);
     }
     db_close_stmt(st);
     if (!found) {
@@ -94,6 +98,14 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
             db_set_int(del, 1, room_id);
             db_set_int(del, 2, user_id);
             db_run_and_close(del);
+        }
+        if (strcmp(role, "STUDENT") == 0) {
+            presence_touch(room_id, user_id, "OFFLINE", ip);
+            if (strcmp(room_mode, "EXAM") == 0) {
+                char meta[64];
+                snprintf(meta, sizeof(meta), "roomId=%d", room_id);
+                log_activity(user_id, "LEAVE_ROOM", room_id, 0, ip, meta);
+            }
         }
         *out = json_object();
         jset_bool(*out, "left", 1);
@@ -153,6 +165,15 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
     db_set_int(ins, 2, user_id);
     db_set_text(ins, 3, joined_at);
     db_run_and_close(ins);
+
+    if (strcmp(role, "STUDENT") == 0) {
+        presence_touch(room_id, user_id, "ONLINE", ip);
+        if (strcmp(room_mode, "EXAM") == 0) {
+            char meta[64];
+            snprintf(meta, sizeof(meta), "roomId=%d", room_id);
+            log_activity(user_id, "JOIN_ROOM", room_id, 0, ip, meta);
+        }
+    }
 
     *out = build_room_summary_by_id(room_id);
     json_t *ev = json_object();

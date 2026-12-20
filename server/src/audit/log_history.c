@@ -14,51 +14,145 @@
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 /* ------------------------------------------------------------------------- */
-/* Hàm: log_activity                                                         */
-/* Mục đích: Ghi 1 sự kiện kiểm toán kép vào bảng audit_logs và server.log.  */
-/* Đầu vào:                                                                  */
-/*   - actor_user_id: ID người thao tác (<= 0 lưu SQL NULL cho đúng FK).     */
-/*   - action: Mã hành động (NULL hoặc rỗng thì thoát ngay không ghi).       */
-/*   - room_id: ID phòng thi liên quan (<= 0 lưu SQL NULL).                  */
-/*   - attempt_id: ID lượt làm bài liên quan (<= 0 lưu SQL NULL).            */
-/*   - ip_address: IP client (NULL/rỗng mặc định thành "127.0.0.1").         */
-/*   - metadata_text: Chuỗi ghi chú bổ sung (NULL đổi thành "").             */
-/* Đầu ra: Không (void).                                                     */
-/* Lưu ý FK: Dùng db_set_int_or_null() cho 3 khóa ngoại tùy chọn để giá trị  */
-/*   0 không làm SQLite từ chối INSERT khi bật PRAGMA foreign_keys=ON.       */
+/* Hàm: log_activity_idemp                                                   */
+/* Mục đích: Ghi 1 sự kiện vào audit_logs kèm event_id chống trùng (nếu có). */
+/* Đầu vào: như log_activity(), thêm event_id (NULL/rỗng nếu server tự sinh).*/
+/* Đầu ra: 1 nếu chèn dòng mới thành công (kèm ghi server.log); 0 nếu trùng. */
 /* ------------------------------------------------------------------------- */
-void log_activity(int actor_user_id, const char *action, int room_id,
-                  int attempt_id, const char *ip_address, const char *metadata_text) {
-    if (!action || !action[0]) return;
+int log_activity_idemp(int actor_user_id, const char *action, int room_id,
+                       int attempt_id, const char *ip_address,
+                       const char *metadata_text, const char *event_id) {
+    if (!action || !action[0]) return 0;
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
-    const char *ip = ip_address;
-    if (!ip || !ip[0]) ip = "127.0.0.1";
-    const char *meta = metadata_text;
-    if (!meta) meta = "";
+    const char *ip = (ip_address && ip_address[0]) ? ip_address : "127.0.0.1";
+    const char *meta = metadata_text ? metadata_text : "";
 
-    /* Kênh 1: Ghi vào bảng SQLite audit_logs để tra cứu và hiển thị UI. */
+    /* Kênh 1: Ghi vào SQLite với INSERT OR IGNORE để chống trùng event_id. */
     sqlite3_stmt *st = db_prepare(
-        "INSERT INTO audit_logs (actor_user_id, action, room_id, attempt_id, "
-        "ip_address, metadata, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?);");
+        "INSERT OR IGNORE INTO audit_logs (actor_user_id, action, room_id, attempt_id, "
+        "ip_address, metadata, event_id, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);");
     db_set_int_or_null(st, 1, actor_user_id);
     db_set_text(st, 2, action);
     db_set_int_or_null(st, 3, room_id);
     db_set_int_or_null(st, 4, attempt_id);
     db_set_text(st, 5, ip);
     db_set_text(st, 6, meta);
-    db_set_text(st, 7, now_iso);
-    db_run_and_close(st);
+    if (event_id && event_id[0]) db_set_text(st, 7, event_id);
+    else sqlite3_bind_null(st, 7);
+    db_set_text(st, 8, now_iso);
+    int changes = db_run_and_close(st);
+    if (changes <= 0) return 0;
 
-    /* Kênh 2: Ghi nối thêm vào tệp văn bản logs/server.log để đối chiếu nhanh.*/
+    /* Kênh 2: Ghi nối thêm vào tệp logs/server.log khi bản ghi thực sự mới. */
     FILE *f = fopen("logs/server.log", "a");
     if (f) {
         fprintf(f, "[%s] user=%d action=%s room=%d attempt=%d ip=%s meta=%s\n",
                 now_iso, actor_user_id, action, room_id, attempt_id, ip, meta);
         fclose(f);
     }
+    return 1;
+}
+
+void log_activity(int actor_user_id, const char *action, int room_id,
+                  int attempt_id, const char *ip_address, const char *metadata_text) {
+    (void)log_activity_idemp(actor_user_id, action, room_id, attempt_id, ip_address, metadata_text, NULL);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hàm: presence_touch                                                       */
+/* Mục đích: Cập nhật trạng thái ONLINE/OFFLINE và last_seen theo phòng thi. */
+/* Đầu ra: 1 nếu connection_status vừa đổi so với trước đó; 0 nếu giữ nguyên.*/
+/* ------------------------------------------------------------------------- */
+int presence_touch(int room_id, int user_id, const char *status, const char *ip_address) {
+    if (room_id <= 0 || user_id <= 0 || !status || !status[0]) return 0;
+
+    char mode[16] = {0};
+    char rstatus[16] = {0};
+    sqlite3_stmt *rst = db_prepare("SELECT mode, status FROM exam_rooms WHERE id = ? LIMIT 1;");
+    db_set_int(rst, 1, room_id);
+    int has_room = 0;
+    if (db_next_row(rst)) {
+        has_room = 1;
+        snprintf(mode, sizeof(mode), "%s", db_read_text(rst, 0));
+        snprintf(rstatus, sizeof(rstatus), "%s", db_read_text(rst, 1));
+    }
+    db_close_stmt(rst);
+    if (!has_room) return 0;
+
+    char old_status[16] = {0};
+    int existed = 0;
+    sqlite3_stmt *pst = db_prepare(
+        "SELECT connection_status FROM room_client_presence WHERE room_id = ? AND user_id = ? LIMIT 1;");
+    db_set_int(pst, 1, room_id);
+    db_set_int(pst, 2, user_id);
+    if (db_next_row(pst)) {
+        existed = 1;
+        snprintf(old_status, sizeof(old_status), "%s", db_read_text(pst, 0));
+    }
+    db_close_stmt(pst);
+
+    long now_ep = (long)time(NULL);
+    char now_iso[32];
+    format_iso_utc((time_t)now_ep, now_iso, sizeof(now_iso));
+
+    sqlite3_stmt *upd = db_prepare(
+        "INSERT INTO room_client_presence (room_id, user_id, connection_status, last_seen_epoch, last_seen_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(room_id, user_id) DO UPDATE SET "
+        "connection_status = excluded.connection_status, "
+        "last_seen_epoch = excluded.last_seen_epoch, "
+        "last_seen_at = excluded.last_seen_at;");
+    db_set_int(upd, 1, room_id);
+    db_set_int(upd, 2, user_id);
+    db_set_text(upd, 3, status);
+    db_set_int(upd, 4, now_ep);
+    db_set_text(upd, 5, now_iso);
+    db_run_and_close(upd);
+
+    if (strcmp(status, "ONLINE") == 0 && strcmp(mode, "EXAM") == 0 && strcmp(rstatus, "RUNNING") == 0) {
+        log_student_online_if_needed(user_id, ip_address);
+    }
+    return (!existed || strcmp(old_status, status) != 0) ? 1 : 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hàm: handle_ping                                                          */
+/* Mục đích: Xử lý OP_PING (0xFE) dùng cho cả test kết nối lẫn heartbeat 15s.*/
+/* ------------------------------------------------------------------------- */
+int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
+    char now_iso[32];
+    now_iso_utc(now_iso, sizeof(now_iso));
+    *out = json_object();
+    jset_str(*out, "status", "OK");
+    jset_str(*out, "serverNow", now_iso);
+
+    int room_id = req ? jint(req, "roomId", 0) : 0;
+    if (room_id <= 0 || !*out) return *out != NULL;
+
+    int uid = 0;
+    char role[16] = {0};
+    if (resolve_actor_user(cli, req, &uid, role, sizeof(role), NULL, 0) &&
+        strcmp(role, "STUDENT") == 0 && uid > 0) {
+        sqlite3_stmt *chk = db_prepare("SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ? LIMIT 1;");
+        db_set_int(chk, 1, room_id);
+        db_set_int(chk, 2, uid);
+        if (db_get_int_and_close(chk)) {
+            const char *ip = cli ? cli->ip_address : "127.0.0.1";
+            if (presence_touch(room_id, uid, "ONLINE", ip)) {
+                json_t *ev = json_object();
+                jset_str(ev, "eventType", "PRESENCE_UPDATED");
+                jset_int(ev, "roomId", room_id);
+                jset_int(ev, "userId", uid);
+                jset_str(ev, "connectionStatus", "ONLINE");
+                session_queue_broadcast(cli, ev);
+            }
+        }
+    }
+    return 1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -102,11 +196,15 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
     /* Bước 2: Xem sự kiện mất/có mạng gần nhất (cột 0 = a.action). */
     st = db_prepare(
         "SELECT action FROM audit_logs "
-        "WHERE room_id = ? AND actor_user_id = ? AND action IN ('OFFLINE', 'ONLINE') "
+        "WHERE room_id = ? AND actor_user_id = ? AND action IN ('OFFLINE', 'HEARTBEAT_TIMEOUT', 'ONLINE') "
         "ORDER BY id DESC LIMIT 1;");
     db_set_int(st, 1, room_id);
     db_set_int(st, 2, user_id);
-    int was_offline = (db_next_row(st) && strcmp(db_read_text(st, 0), "OFFLINE") == 0);
+    int was_offline = 0;
+    if (db_next_row(st)) {
+        const char *last_act = db_read_text(st, 0);
+        was_offline = (strcmp(last_act, "OFFLINE") == 0 || strcmp(last_act, "HEARTBEAT_TIMEOUT") == 0);
+    }
     db_close_stmt(st);
 
     /* Bước 3: Chỉ chuyển trạng thái OFFLINE -> ONLINE một lần. */
@@ -132,9 +230,9 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
 /* ------------------------------------------------------------------------- */
 int handle_get_audit_logs(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
-    (void)cli;
-    (void)err;
-    (void)err_sz;
+    if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên mới có quyền xem nhật ký phòng thi")) {
+        return 0;
+    }
     int room_id = (req != NULL && jhas(req, "roomId")) ? jint(req, "roomId", 0) : 0;
     if (room_id <= 0) {
         *out = json_array();

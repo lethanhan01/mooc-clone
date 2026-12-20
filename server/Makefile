@@ -116,7 +116,7 @@ seed:
 	else \
 		echo "[ERR] Thiếu cả 'sqlite3' lẫn 'python3' để chạy seed." >&2; exit 1; \
 	fi
-	@echo "[DB] Đã khởi tạo schema v2 và nạp dữ liệu mẫu vào data/exam_system.db"
+	@echo "[DB] Đã khởi tạo schema v3 và nạp dữ liệu mẫu vào data/exam_system.db"
 
 # Target `make run`: biên dịch máy chủ (nếu cần) và khởi chạy lắng nghe cổng TCP 8080
 run: $(TARGET)

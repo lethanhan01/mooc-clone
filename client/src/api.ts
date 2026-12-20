@@ -279,6 +279,9 @@ export const roomService = {
   /** Nhập từ Excel và gán thẳng vào phòng thi (tự tạo tài khoản mới nếu sinh viên chưa tồn tại). */
   importAssignStudentsToRoom: (roomId: number, students: StudentExcelRow[]) =>
     gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'import-assign', roomId, students }),
+  /** Gửi heartbeat TCP (OP_PING) cập nhật trạng thái online theo phòng thi. */
+  heartbeat: (roomId?: number) =>
+    gatewayClient.request<{ status: string; serverNow?: string }>(GATEWAY_OPCODES.PING, roomId ? { roomId } : {}),
 }
 
 /** Dịch vụ làm bài thi, nộp đáp án, cắm cờ câu hỏi, báo rời tab và tra cứu kết quả/lịch sử. */
@@ -292,8 +295,13 @@ export const attemptService = {
   /** Đồng bộ trạng thái cắm/gỡ cờ xem lại của một câu hỏi lên server. */
   toggleFlag: (attemptId: number, questionId: number, isFlagged: boolean) =>
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
-  /** Ghi nhận sự kiện thí sinh chuyển tab/mất tiêu điểm cửa sổ phục vụ chống gian lận. */
-  reportTabSwitch: (attemptId: number) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'tab-switch', attemptId }),
+  /** Ghi nhận sự kiện thí sinh chuyển tab/mất tiêu điểm cửa sổ (kèm `eventId` chống trùng). */
+  reportTabSwitch: (attemptId: number, eventId?: string) =>
+    gatewayClient.request<{ logged: boolean; duplicate?: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
+      action: 'tab-switch',
+      attemptId,
+      ...(eventId ? { eventId } : {}),
+    }),
   /** Lấy chi tiết kết quả và đáp án của một lượt làm bài. */
   getResult: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, action: 'result' }),
   /** Lấy danh sách lịch sử các lượt làm bài của sinh viên hiện tại. */

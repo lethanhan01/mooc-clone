@@ -104,6 +104,29 @@ void log_activity(int actor_user_id, const char *action, int room_id,
                   int attempt_id, const char *ip_address, const char *metadata_text);
 
 /**
+ * @brief Ghi nhật ký kèm `event_id` duy nhất để chống ghi trùng khi client retry.
+ *
+ * Dùng `INSERT OR IGNORE`: nếu `event_id` đã tồn tại thì bỏ qua log file và trả `0`.
+ *
+ * @return `1` nếu ghi dòng mới thành công; `0` nếu trùng `event_id` hoặc lỗi/thiếu action.
+ */
+int log_activity_idemp(int actor_user_id, const char *action, int room_id,
+                       int attempt_id, const char *ip_address,
+                       const char *metadata_text, const char *event_id);
+
+/**
+ * @brief Cập nhật trạng thái kết nối (`ONLINE`/`OFFLINE`) vào `room_client_presence`.
+ *
+ * @return `1` nếu trạng thái kết nối vừa thay đổi (để caller broadcast nếu cần); `0` nếu giữ nguyên.
+ */
+int presence_touch(int room_id, int user_id, const char *status, const char *ip_address);
+
+/**
+ * @brief Xử lý `OP_PING` (`0xFE`): trả giờ server và cập nhật heartbeat nếu kèm `roomId`.
+ */
+int handle_ping(ClientSession *cli, const json_t *req, json_t **out);
+
+/**
  * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) vừa mất kết nối trước đó.
  *
  * Chỉ ghi khi log gần nhất thuộc nhóm `('OFFLINE', 'ONLINE')` trong cùng phòng là `'OFFLINE'`

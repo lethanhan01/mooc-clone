@@ -24,7 +24,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { attemptService, gatewayClient, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
+import { isOfflineConnectError } from '@/components/exam/useExamOfflineSync'
+import { attemptService, gatewayClient, roomService, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
 import { useExamStore } from '@/store'
 import { toast } from '@/utils/toast'
 
@@ -187,22 +188,30 @@ export default function StudentLiveExamPage() {
     })
   }, [resolvedRoomId, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
 
-  // Effect 5: Giám sát rời tab/thu nhỏ cửa sổ trong chế độ thi chính thức (`EXAM`)
-  // (bỏ qua trong chế độ luyện tập để học sinh thoải mái tra cứu tài liệu)
+  // Effect 5: Gửi heartbeat 15s + giám sát rời tab (`TAB_SWITCH`) kèm `eventId` chống trùng khi mất mạng
   useEffect(() => {
-    if (!matchingAttemptId || isPractice) return
+    if (!matchingAttemptId || isPractice || resolvedRoomId <= 0) return
+    void roomService.heartbeat(resolvedRoomId).catch(() => {})
+    const hbTimer = window.setInterval(() => {
+      void roomService.heartbeat(resolvedRoomId).catch(() => {})
+    }, 15000)
+
     const onVisibilityChange = () => {
-      // Chỉ gửi cảnh báo khi trang chuyển sang trạng thái bị ẩn (`hidden`)
-      if (document.visibilityState === 'hidden') {
-        // Nuốt lỗi cục bộ bằng `.catch(() => {})` để không làm gián đoạn quá trình làm bài nếu mất mạng
-        attemptService.reportTabSwitch(matchingAttemptId).catch(() => {})
-        toast.warning('Hệ thống đã ghi nhận thao tác rời cửa sổ thi!')
-      }
+      if (document.visibilityState !== 'hidden') return
+      const eventId = `ts-${matchingAttemptId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      attemptService.reportTabSwitch(matchingAttemptId, eventId).catch((err) => {
+        if (isOfflineConnectError(err)) {
+          useExamStore.getState().queuePendingEvent({ eventId, attemptId: matchingAttemptId, action: 'tab-switch' })
+        }
+      })
+      toast.warning('Hệ thống đã ghi nhận thao tác rời cửa sổ thi!')
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
-    // Cleanup listener khi unmount hoặc khi `matchingAttemptId`/`isPractice` thay đổi
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
-  }, [matchingAttemptId, isPractice])
+    return () => {
+      window.clearInterval(hbTimer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [matchingAttemptId, isPractice, resolvedRoomId])
 
   // Cờ báo phòng đã kết thúc/hủy (hỗ trợ cả trạng thái viết hoa lẫn `'finished'`) để `ExamRunner` ép nộp
   const isRoomEnded = room?.status?.toUpperCase() === 'ENDED' || room?.status === 'finished' || room?.status?.toUpperCase() === 'CANCELLED'

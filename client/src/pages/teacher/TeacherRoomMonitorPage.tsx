@@ -51,8 +51,14 @@ const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | '
  */
 const MONITOR_EVENTS = new Set([
   'PARTICIPANT_JOINED', 'STUDENT_LEFT', 'ANSWER_PROGRESS', 'STUDENT_SUBMITTED',
-  'TAB_SWITCH', 'ROOM_STARTED', 'EXAM_ENDED', 'FORCE_SUBMIT',
+  'TAB_SWITCH', 'ROOM_STARTED', 'EXAM_ENDED', 'FORCE_SUBMIT', 'PRESENCE_UPDATED',
 ])
+
+function connectionBadge(status?: string) {
+  if (status === 'ONLINE') return { label: 'Online', tone: 'success' as const }
+  if (status === 'OFFLINE') return { label: 'Mất kết nối', tone: 'danger' as const }
+  return { label: 'Chưa vào', tone: 'neutral' as const }
+}
 
 /**
  * Trang giám sát phòng thi trực tuyến theo cơ chế polling thích ứng + TCP PUSH broadcast.
@@ -107,6 +113,7 @@ export default function TeacherRoomMonitorPage() {
     : participants.map((username, idx) => ({
         userId: idx + 1, username, displayName: username, attemptStatus: 'WAITING',
         answeredCount: 0, totalQuestions: totalQ, score10: 0, tabSwitchCount: 0,
+        connectionStatus: 'ONLINE', lastSeenAt: null,
       }))
   // Xác định phòng đã kết thúc (tương thích cả 'ENDED' mới và 'finished' cũ).
   const isEnded = room.status?.toUpperCase() === 'ENDED' || room.status === 'finished'
@@ -147,6 +154,7 @@ export default function TeacherRoomMonitorPage() {
             <TableRow>
               <TableHead>STT</TableHead>
               <TableHead>Thí sinh</TableHead>
+              <TableHead className="text-center">Kết nối</TableHead>
               <TableHead className="text-center">Trạng thái</TableHead>
               <TableHead className="text-right">Tiến độ</TableHead>
               <TableHead className="text-center">Rời tab</TableHead>
@@ -157,6 +165,7 @@ export default function TeacherRoomMonitorPage() {
             {monitorRows.map((row, idx) => {
               // Tra cứu nhãn/tông màu badge; nếu trạng thái lạ thì fallback về WAITING.
               const badge = ATTEMPT_BADGE[row.attemptStatus] ?? ATTEMPT_BADGE.WAITING
+              const conn = connectionBadge(row.connectionStatus)
               // Chỉ hiển thị điểm số khi thí sinh đã nộp bài (tự nộp hoặc hệ thống thu bài tự động).
               const isSubmitted = row.attemptStatus === 'SUBMITTED' || row.attemptStatus === 'AUTO_SUBMITTED'
               return (
@@ -165,6 +174,10 @@ export default function TeacherRoomMonitorPage() {
                   <TableCell>
                     <p className="font-medium">{row.displayName || row.username}</p>
                     <p className="font-mono text-xs text-fg-muted">{row.username}</p>
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <Badge tone={conn.tone} size="sm">{conn.label}</Badge>
+                    {row.lastSeenAt ? <p className="mt-0.5 text-[11px] text-fg-muted">{formatDateTime(row.lastSeenAt)}</p> : null}
                   </TableCell>
                   <TableCell className="text-center"><Badge tone={badge.tone} size="sm">{badge.label}</Badge></TableCell>
                   <TableCell className="text-right font-mono text-sm">

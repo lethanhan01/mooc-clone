@@ -29,7 +29,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { attemptService, gatewayClient } from '@/api'
 import { useExamStore } from '@/store'
-import type { SubmitAnswerRequest } from '@/types'
+import type { PendingExamEvent, SubmitAnswerRequest } from '@/types'
 import { toast } from '@/utils/toast'
 
 /**
@@ -160,6 +160,29 @@ async function syncPendingFlags(
 }
 
 /**
+ * Bước 2.5: Xả các sự kiện giám sát (`TAB_SWITCH`) đã lưu đệm khi rớt mạng kèm `eventId` chống trùng.
+ */
+async function syncPendingEvents(
+  targetAttemptId: number,
+  events: PendingExamEvent[],
+  onFinished: (attemptId: number) => void
+): Promise<boolean> {
+  for (const ev of events) {
+    if (ev.attemptId !== targetAttemptId) continue
+    try {
+      await attemptService.reportTabSwitch(targetAttemptId, ev.eventId)
+      useExamStore.getState().clearPendingEvent(ev.eventId)
+    } catch (err) {
+      if (isOfflineConnectError(err)) return false
+      const stillInProgress = await checkAttemptStillInProgress(targetAttemptId, onFinished)
+      if (!stillInProgress) return false
+      useExamStore.getState().clearPendingEvent(ev.eventId)
+    }
+  }
+  return true
+}
+
+/**
  * Bước 3 của quy trình flush: gửi bù lệnh nộp toàn bài (`submitExam`) nếu trước đó bị kẹt offline,
  * hoặc hiển thị thông báo đã đồng bộ đáp án khi kết nối vừa phục hồi.
  *
@@ -243,26 +266,29 @@ export function useExamOfflineSync({
 
       const pendingAnsList = Object.values(curState.pendingSyncAnswers)
       const pendingFlagEntries = Object.entries(curState.pendingSyncFlags)
+      const pendingEventList = curState.pendingEvents.filter((ev) => ev.attemptId === targetAttemptId)
       const hasPendingSubmit = curState.pendingSubmitAttemptId === targetAttemptId
       // Thoát nhanh nếu không có bất kỳ dữ liệu tồn đọng nào cần gửi
-      if (pendingAnsList.length === 0 && pendingFlagEntries.length === 0 && !hasPendingSubmit) return true
+      if (pendingAnsList.length === 0 && pendingFlagEntries.length === 0 && pendingEventList.length === 0 && !hasPendingSubmit) {
+        return true
+      }
 
       syncingRef.current = true
       try {
+        const goFinished = (finishedId: number) => navigate(resultUrlForAttempt(finishedId), { replace: true })
         // 1. Đồng bộ toàn bộ đáp án đã Submit lúc offline trước
-        const answerStep = await syncPendingAnswers(
-          targetAttemptId,
-          pendingAnsList,
-          onAnswerSynced,
-          (finishedId) => navigate(resultUrlForAttempt(finishedId), { replace: true })
-        )
+        const answerStep = await syncPendingAnswers(targetAttemptId, pendingAnsList, onAnswerSynced, goFinished)
         if (!answerStep.ok) return false
 
         // 2. Đồng bộ các trạng thái gắn/bỏ cờ xem lại
         const flagStep = await syncPendingFlags(targetAttemptId, pendingFlagEntries)
         if (!flagStep.ok) return false
 
-        // 3. Cuối cùng mới gửi bù lệnh nộp toàn bài (nếu có) hoặc hiện toast đồng bộ thành công
+        // 3. Đồng bộ các sự kiện giám sát (`TAB_SWITCH`) tồn đọng kèm `eventId` chống trùng
+        const eventsOk = await syncPendingEvents(targetAttemptId, pendingEventList, goFinished)
+        if (!eventsOk) return false
+
+        // 4. Cuối cùng mới gửi bù lệnh nộp toàn bài (nếu có) hoặc hiện toast đồng bộ thành công
         return await syncPendingSubmit(
           targetAttemptId,
           notifyOnSync,

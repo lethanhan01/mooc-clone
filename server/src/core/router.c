@@ -83,11 +83,9 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
                            json_t **out, char *err_buf, int err_sz) {
     const char *action = jstr(req, "action", "");
 
-    /* Ping kiểm tra sống/chết kết nối TCP. */
+    /* Ping kiểm tra sống/chết kết nối TCP và cập nhật heartbeat nếu có roomId. */
     if (msg_type == OP_PING) {
-        *out = json_object();
-        jset_str(*out, "status", "OK");
-        return 1;
+        return handle_ping(cli, req, out);
     }
     /* Các opcode ánh xạ thẳng 1-1 tới một hàm handler duy nhất. */
     if (msg_type == OP_AUTH_LOGIN_REQ)    return handle_auth_login(cli, req, out, err_buf, err_sz);

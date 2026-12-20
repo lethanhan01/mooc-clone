@@ -33,6 +33,7 @@ import { InfoNoticeBanner } from '@/components/student/InfoNoticeBanner'
 import {
   gatewayClient,
   queryKeys,
+  roomService,
   useAcademicCatalogQuery,
   useJoinRoomMutation,
   useLeaveRoomMutation,
@@ -71,6 +72,18 @@ export default function StudentWaitingRoomPage() {
   const navigate = useNavigate()
   // Cờ cục bộ giúp UI đổi nhãn nút Vào/Rời phòng chờ tức thì trước khi query kịp refetch xong
   const [joinedWaiting, setJoinedWaiting] = useState(false)
+
+  // Gửi heartbeat định kỳ 15s khi thí sinh đã ghi danh phòng chờ/phòng thi EXAM
+  const canPing = Boolean(room?.id && room.mode !== 'PRACTICE' && room.status.toUpperCase() !== 'ENDED' && (joinedWaiting || (currentUsername && room.participantUsernames?.includes(currentUsername))))
+  useEffect(() => {
+    const rid = room?.id ?? numericRoomId
+    if (!canPing || !Number.isInteger(rid) || rid <= 0) return
+    void roomService.heartbeat(rid).catch(() => {})
+    const id = window.setInterval(() => {
+      void roomService.heartbeat(rid).catch(() => {})
+    }, 15000)
+    return () => window.clearInterval(id)
+  }, [canPing, room?.id, numericRoomId])
 
   // Effect lắng nghe broadcast realtime từ server C khi phòng mở theo lịch hoặc giáo viên bấm bắt đầu
   useEffect(() => {

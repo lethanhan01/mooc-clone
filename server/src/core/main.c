@@ -86,12 +86,12 @@ static void *client_thread_fn(void *arg) {
     /* Bước 1: Phục vụ toàn bộ các request JSON của client cho tới khi EOF/lỗi. */
     server_handle_client(cli);
 
-    /* Bước 2: Nếu sinh viên rớt mạng khi đang thi chính thức (EXAM) thì ghi OFFLINE. */
-    /* Lưu ý: chế độ PRACTICE (luyện tập) không nằm trong điều kiện nên không ghi log. */
+    /* Bước 2: Nếu sinh viên rớt mạng khi đang thi chính thức (EXAM) thì ghi OFFLINE */
+    /* và đánh dấu OFFLINE trong bảng room_client_presence.                     */
+    int off_rids[16];
+    int off_cnt = 0;
     if (cli->user_id > 0 && strcmp(cli->role, "STUDENT") == 0) {
         pthread_mutex_lock(&g_db_mutex);
-        /* SELECT cột 0 = ea.id (attempt_id), cột 1 = ea.room_id (room_id). */
-        /* Lấy lượt thi EXAM IN_PROGRESS mới nhất (ORDER BY ea.id DESC LIMIT 1). */
         sqlite3_stmt *st = db_prepare(
             "SELECT ea.id, ea.room_id "
             "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
@@ -105,9 +105,30 @@ static void *client_thread_fn(void *arg) {
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", r_id, att_id);
             log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
         }
-        /* Luôn finalize statement để giải phóng bộ nhớ và nhả khóa đọc SQLite. */
         db_close_stmt(st);
+
+        sqlite3_stmt *pst = db_prepare(
+            "SELECT room_id FROM room_client_presence "
+            "WHERE user_id = ? AND connection_status = 'ONLINE' LIMIT 16;");
+        db_set_int(pst, 1, cli->user_id);
+        while (db_next_row(pst) && off_cnt < 16) {
+            off_rids[off_cnt++] = db_read_int(pst, 0);
+        }
+        db_close_stmt(pst);
+        for (int i = 0; i < off_cnt; i++) {
+            presence_touch(off_rids[i], cli->user_id, "OFFLINE", cli->ip_address);
+        }
         pthread_mutex_unlock(&g_db_mutex);
+
+        /* Đẩy sự kiện PRESENCE_UPDATED sau khi đã mở khóa g_db_mutex */
+        for (int i = 0; i < off_cnt; i++) {
+            json_t *ev = json_object();
+            jset_str(ev, "eventType", "PRESENCE_UPDATED");
+            jset_int(ev, "roomId", off_rids[i]);
+            jset_int(ev, "userId", cli->user_id);
+            jset_str(ev, "connectionStatus", "OFFLINE");
+            broadcast_all(ev);
+        }
     }
 
     /* Bước 3: Đóng file descriptor TCP và giải phóng ô về mảng g_clients. */

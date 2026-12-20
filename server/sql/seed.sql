@@ -374,5 +374,15 @@ INSERT OR IGNORE INTO audit_logs (id, actor_user_id, action, room_id, attempt_id
 (4, 6, 'SUBMIT_EXAM', 3, 3,    '127.0.0.1', 'roomId=3 attemptId=3 score10=10.00',   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes')),
 (5, 7, 'SUBMIT_EXAM', 3, 4,    '127.0.0.1', 'roomId=3 attemptId=4 score10=5.00 auto=1', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'));
 
+-- ============================================================================
+-- 9. Room Client Presence (trạng thái kết nối Online/Offline mẫu theo phòng)
+-- ============================================================================
+INSERT OR IGNORE INTO room_client_presence (room_id, user_id, connection_status, last_seen_epoch, last_seen_at) VALUES
+(2, 4, 'OFFLINE', CAST(strftime('%s', 'now') AS INTEGER) - 600, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes')),
+(2, 6, 'OFFLINE', CAST(strftime('%s', 'now') AS INTEGER) - 480, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-8 minutes')),
+(3, 4, 'OFFLINE', CAST(strftime('%s', 'now') AS INTEGER) - 171000, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+22 minutes')),
+(3, 6, 'OFFLINE', CAST(strftime('%s', 'now') AS INTEGER) - 171000, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes')),
+(3, 7, 'OFFLINE', CAST(strftime('%s', 'now') AS INTEGER) - 171000, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'));
+
 -- Kết thúc và ghi bền vững toàn bộ dữ liệu mẫu vào CSDL SQLite3
 COMMIT;
