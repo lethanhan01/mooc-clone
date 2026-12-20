@@ -1,3 +1,15 @@
+/* ============================================================================ */
+/* Tệp: server/src/room/room_manager.c                                          */
+/* Mục đích: Quản lý CRUD phòng thi/luyện tập, kiểm tra ràng buộc khung giờ     */
+/*   starts_at/ends_at, phân quyền phòng PRIVATE và bảng giám sát thí sinh.     */
+/* Tầng kiến trúc: Tầng nghiệp vụ (Handler) chạy dưới khóa g_db_mutex.          */
+/* Luồng nghiệp vụ chính:                                                       */
+/*   1. OP_ROOM_LIST_REQ (handle_room_list): chi tiết phòng (kèm monitorRows    */
+/*      chống N+1), tóm tắt 1 phòng, hoặc danh sách phòng SV được phép thấy.    */
+/*   2. OP_ROOM_CREATE_REQ (handle_room_create_or_update): tạo/sửa/xóa phòng    */
+/*      (chỉ TEACHER), đảm bảo atomic UPDATE tránh vi phạm CHECK trung gian.    */
+/* ============================================================================ */
+
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
@@ -6,6 +18,14 @@
 #include <time.h>
 
 /* Chia đều tổng số câu hỏi vào 3 mức EASY / MEDIUM / HARD (phần dư ưu tiên EASY rồi MEDIUM) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: split_equal_counts                                                      */
+/* Mục đích: Chia đều tổng số câu hỏi vào 3 mức EASY, MEDIUM và HARD.           */
+/* Đầu vào: total (tổng số câu, > 0), các con trỏ đầu ra easy, med, hard.       */
+/* Đầu ra: Ghi 3 số lượng có tổng bằng đúng total vào *easy, *med, *hard.       */
+/* Thuật toán O(1): base = total / 3, rem = total % 3; dư 1 cộng EASY,          */
+/*   dư 2 cộng thêm EASY và MEDIUM (ví dụ 5 -> 2/2/1, 6 -> 2/2/2, 9 -> 3/3/3).  */
+/* ---------------------------------------------------------------------------- */
 static void split_equal_counts(int total, int *easy, int *med, int *hard) {
     int base = total / 3;
     int rem = total % 3;
@@ -21,10 +41,25 @@ static void split_equal_counts(int total, int *easy, int *med, int *hard) {
 }
 
 /* Lấy thông tin tóm tắt 1 phòng thi (dùng khi trả danh sách phòng hoặc sau khi tạo/sửa) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: build_room_summary_by_id (export dùng chung ở exam_waiting/room_list)   */
+/* Mục đích: Trả JSON tóm tắt 1 phòng thi (tự đồng bộ lịch trước khi đọc).      */
+/* Đầu vào: room_id (khóa chính bảng exam_rooms).                               */
+/* Đầu ra: json_t* mới (caller sở hữu) chứa roomName, status, durationSeconds,  */
+/*   totalQuestions, owner, subject/bank, mode, visibility, startsAt, endsAt,   */
+/*   serverNow (để client tính clockOffset chống lệch giờ máy trạm) và          */
+/*   participantsCount; trả NULL nếu không tìm thấy phòng.                      */
+/* Ánh xạ cột SELECT:                                                           */
+/*   0=r.id, 1=r.name, 2=r.status, 3=r.duration_seconds,                        */
+/*   4=easy+medium+hard, 5=r.owner_id, 6=u.display_name, 7=qb.subject_id,       */
+/*   8=r.bank_id, 9=r.mode, 10=r.topic, 11=s.name, 12=r.visibility,             */
+/*   13=r.starts_at, 14=r.ends_at.                                              */
+/* ---------------------------------------------------------------------------- */
 json_t *build_room_summary_by_id(int room_id) {
     if (room_id <= 0) {
         return NULL;
     }
+    /* Đồng bộ trạng thái phòng theo đồng hồ server (lazy schedule sync) */
     sync_room_schedule_by_id(room_id);
 
     char server_now[32];
@@ -75,6 +110,7 @@ json_t *build_room_summary_by_id(int room_id) {
     db_close_stmt(st);
 
     if (room != NULL) {
+        /* Chỉ đếm thí sinh đã thực sự vào phòng chờ (joined_at IS NOT NULL) */
         sqlite3_stmt *cnt = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ? AND joined_at IS NOT NULL;");
         db_set_int(cnt, 1, room_id);
         jset_int(room, "participantsCount", db_get_int_and_close(cnt));
@@ -83,6 +119,14 @@ json_t *build_room_summary_by_id(int room_id) {
 }
 
 /* Gom user_id không trùng của thí sinh trong phòng (từ room_members và exam_attempts) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: collect_room_participant_ids                                            */
+/* Mục đích: Gom danh sách user_id duy nhất liên quan tới phòng thi (đã phân    */
+/*   công, đã vào phòng chờ hoặc đã tạo lượt thi).                              */
+/* Đầu vào: room_id, mảng đầu ra uids[], kích thước tối đa max_u.               */
+/* Đầu ra: Số lượng user_id đã ghi vào mảng uids (sắp xếp tăng dần).            */
+/* SQL: UNION tự loại bỏ trùng lặp giữa room_members và exam_attempts.          */
+/* ---------------------------------------------------------------------------- */
 int collect_room_participant_ids(int room_id, int *uids, int max_u) {
     int cnt = 0;
     sqlite3_stmt *st = db_prepare(
@@ -98,6 +142,21 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u) {
 }
 
 /* Tạo bảng theo dõi tiến độ từng thí sinh trong phòng bằng 1 truy vấn SQL */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: build_monitor_rows                                                      */
+/* Mục đích: Dựng bảng giám sát tiến độ phòng thi CHỐNG N+1 bằng 1 câu SQL CTE. */
+/* Đầu vào: room_id (id bảng exam_rooms).                                       */
+/* Đầu ra: json_t* mảng các dòng {userId, username, displayName, attemptStatus, */
+/*   answeredCount, totalQuestions, score10, tabSwitchCount}.                   */
+/* Tối ưu chống N+1:                                                            */
+/*   Thay vì vòng lặp N user x 3-4 truy vấn phụ (O(N) round-trip), hàm gom vào  */
+/*   2 CTE: participants (UNION room_members & exam_attempts) và latest_att     */
+/*   (chọn lượt thi mới nhất MAX(id) của mỗi thí sinh), kết hợp LEFT JOIN.      */
+/* Thứ tự bind dấu ?: 1=room_members, 2=exam_attempts, 3&4=latest_att,          */
+/*   5=audit_logs (đếm TAB_SWITCH nhờ ix_audit_logs_room_actor_action).         */
+/* Ánh xạ cột SELECT: 0=u.id, 1=username, 2=display_name, 3=attemptStatus,      */
+/*   4=answeredCount, 5=totalQuestions, 6=score10, 7=tabSwitchCount.            */
+/* ---------------------------------------------------------------------------- */
 static json_t *build_monitor_rows(int room_id) {
     json_t *rows = json_array();
     sqlite3_stmt *st = db_prepare(
@@ -129,6 +188,7 @@ static json_t *build_monitor_rows(int room_id) {
 
     while (db_next_row(st)) {
         const char *astatus = db_read_text(st, 3);
+        /* Bảo mật: chỉ hiện điểm score10 khi lượt thi đã SUBMITTED/AUTO */
         int is_finished = (strcmp(astatus, "SUBMITTED") == 0 || strcmp(astatus, "AUTO_SUBMITTED") == 0);
         double score10 = is_finished ? db_read_double(st, 6) : 0.0;
 
@@ -148,6 +208,17 @@ static json_t *build_monitor_rows(int room_id) {
 }
 
 /* Lấy chi tiết đầy đủ 1 phòng thi theo id (gồm danh sách sinh viên và bảng giám sát) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: build_room_detail_by_id                                                 */
+/* Mục đích: Trả JSON chi tiết đầy đủ 1 phòng thi cho trang quản trị/phòng chờ. */
+/* Đầu vào: room_id.                                                            */
+/* Đầu ra: json_t* gồm cấu hình phòng, participantUsernames[],                  */
+/*   assignedStudentIds[], assignedStudents[] và monitorRows[]; NULL nếu lỗi.   */
+/* Ánh xạ cột SELECT chính (0..19):                                             */
+/*   0=id, 1=name, 2=desc, 3=topic, 4=easy, 5=med, 6=hard, 7=vis, 8=status,     */
+/*   9=dur, 10=max_participants, 11=starts_at, 12=ends_at, 13=owner_id,         */
+/*   14=ownerDisplayName, 15=subjectId, 16=bankId, 17=mode, 18=s.name, 19=code. */
+/* ---------------------------------------------------------------------------- */
 static json_t *build_room_detail_by_id(int room_id) {
     if (room_id <= 0) {
         return NULL;
@@ -186,6 +257,7 @@ static json_t *build_room_detail_by_id(int room_id) {
         jset_str(detail, "visibility", db_read_text(st, 7));
         jset_str(detail, "status", db_read_text(st, 8));
         jset_int(detail, "durationSeconds", db_read_int(st, 9));
+        /* Dùng db_is_null để phân biệt NULL (không giới hạn) với số 0 */
         if (db_is_null(st, 10)) {
             jset_str(detail, "maxParticipants", NULL);
         } else {
@@ -217,6 +289,7 @@ static json_t *build_room_detail_by_id(int room_id) {
         return NULL;
     }
 
+    /* Danh sách username đã thực sự vào phòng chờ (theo thứ tự vào trước) */
     json_t *p_unames = json_array();
     sqlite3_stmt *p_st = db_prepare(
         "SELECT u.username "
@@ -228,6 +301,7 @@ static json_t *build_room_detail_by_id(int room_id) {
     }
     db_close_stmt(p_st);
 
+    /* Danh sách SV được giáo viên phân công (is_assigned = 1, phòng PRIVATE) */
     json_t *a_ids = json_array();
     json_t *a_students = json_array();
     sqlite3_stmt *m_st = db_prepare(
@@ -249,6 +323,7 @@ static json_t *build_room_detail_by_id(int room_id) {
     }
     db_close_stmt(m_st);
 
+    /* Chuyển toàn bộ quyền sở hữu mảng JSON sang detail (không cần decref) */
     jset_obj(detail, "participantUsernames", p_unames);
     jset_obj(detail, "assignedStudentIds", a_ids);
     jset_obj(detail, "assignedStudents", a_students);
@@ -257,6 +332,14 @@ static json_t *build_room_detail_by_id(int room_id) {
 }
 
 /* Kiểm tra quyền xem phòng PRIVATE của sinh viên */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: student_can_access_room                                                 */
+/* Mục đích: Kiểm tra quyền truy cập phòng PRIVATE trước khi trả thông tin.     */
+/* Đầu vào: room_id, user_id, role ('TEACHER' hoặc 'STUDENT').                  */
+/* Đầu ra: 1 nếu được phép xem; 0 nếu là SV chưa được phân công vào PRIVATE.    */
+/* Quy tắc: TEACHER luôn xem được; phòng PUBLIC ai cũng xem được; phòng        */
+/*   PRIVATE yêu cầu dòng room_members có is_assigned = 1 cho user_id đó.        */
+/* ---------------------------------------------------------------------------- */
 static int student_can_access_room(int room_id, int user_id, const char *role) {
     if (strcmp(role, "TEACHER") == 0) {
         return 1;
@@ -282,6 +365,17 @@ static int student_can_access_room(int room_id, int user_id, const char *role) {
 }
 
 /* Xử lý OP_ROOM_LIST_REQ: trả chi tiết theo roomId, tóm tắt theo id, hoặc danh sách phòng */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_room_list                                                        */
+/* Mục đích: Xử lý yêu cầu đọc danh sách, tóm tắt hoặc chi tiết phòng thi.      */
+/* Đầu vào: req gồm tùy chọn 'roomId', 'id', 'detail' (boolean/int).            */
+/* Đầu ra: JSON object chi tiết/tóm tắt hoặc JSON array danh sách phòng.        */
+/* Phân nhánh:                                                                  */
+/*   1. Có 'roomId' hoặc ('id' và detail!=0): trả build_room_detail_by_id().     */
+/*   2. Có 'id' > 0: trả build_room_summary_by_id().                            */
+/*   3. Mặc định: liệt kê phòng (tối đa 256, SV chỉ thấy PUBLIC + PRIVATE được  */
+/*      phân công). Gom ids[] trước để tránh mở stmt lồng nhau.                 */
+/* ---------------------------------------------------------------------------- */
 int handle_room_list(ClientSession *cli, const json_t *req,
                      json_t **out, char *err, int err_sz) {
     int req_room_id = jint(req, "roomId", 0);
@@ -329,6 +423,7 @@ int handle_room_list(ClientSession *cli, const json_t *req,
         return 1;
     }
 
+    /* Sinh viên chỉ thấy phòng PUBLIC và các phòng PRIVATE được phân công */
     int only_visible = (strcmp(role, "STUDENT") == 0 && user_id > 0);
     sqlite3_stmt *stmt = db_prepare("SELECT id, visibility FROM exam_rooms ORDER BY id DESC LIMIT 256;");
     int ids[256];
@@ -362,6 +457,17 @@ int handle_room_list(ClientSession *cli, const json_t *req,
 }
 
 /* Kiểm tra ràng buộc khoảng mở phòng > 1,5 lần thời lượng làm bài bằng phép nhân số nguyên */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: validate_room_window                                                    */
+/* Mục đích: Xác thực khung giờ mở phòng khớp ràng buộc CHECK trong schema v2.  */
+/* Đầu vào: starts_epoch, ends_epoch, duration_sec, mode, err, err_sz.          */
+/* Đầu ra: 1 nếu hợp lệ; 0 kèm thông báo lỗi tiếng Việt nếu vi phạm.            */
+/* Công thức bất biến (dùng số nguyên 64-bit long long tránh sai số float):     */
+/*   - ends_epoch > starts_epoch                                                */
+/*   - 2 * (ends_epoch - starts_epoch) > 3 * duration_sec                       */
+/*   Tức thời gian mở phòng phải LỚN HƠN HẲN 1,5 lần thời lượng làm bài.        */
+/*   Với PRACTICE (duration_sec=0), điều kiện quy về ends_epoch > starts_epoch. */
+/* ---------------------------------------------------------------------------- */
 static int validate_room_window(long long starts_epoch, long long ends_epoch,
                                 int duration_sec, const char *mode,
                                 char *err, int err_sz) {
@@ -381,6 +487,20 @@ static int validate_room_window(long long starts_epoch, long long ends_epoch,
 }
 
 /* Cập nhật cấu hình phòng thi trong 1 câu UPDATE nguyên tử để không vi phạm CHECK trung gian */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_room_update                                                      */
+/* Mục đích: Cập nhật từng phần cấu hình phòng thi bằng 1 câu UPDATE nguyên tử. */
+/* Đầu vào: req_id (id phòng), req (JSON chỉ cần gửi các trường muốn đổi).      */
+/* Đầu ra: 1 và *out = room summary sau cập nhật; 0 nếu sai dữ liệu/lỗi SQL.    */
+/* Vì sao phải gộp 1 câu UPDATE:                                                */
+/*   Nếu đổi durationSeconds và endsAt bằng 2 câu UPDATE rời, trạng thái trung   */
+/*   gian có thể vi phạm CHECK 2*(ends-starts) > 3*duration. Đọc trạng thái cũ, */
+/*   trộn trường mới rồi ghi 1 câu UPDATE duy nhất giúp tránh lỗi đó.           */
+/* Ánh xạ cột SELECT cũ (0..15):                                               */
+/*   0=name, 1=desc, 2=topic, 3=vis, 4=status, 5=mode, 6=bank_id, 7=easy,       */
+/*   8=med, 9=hard, 10=dur, 11=max_part, 12=starts_at, 13=ends_at,              */
+/*   14=starts_epoch, 15=ends_epoch.                                            */
+/* ---------------------------------------------------------------------------- */
 static int handle_room_update(int req_id, const json_t *req, json_t **out, char *err, int err_sz) {
     sync_room_schedule_by_id(req_id);
 
@@ -435,6 +555,7 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
         return 0;
     }
 
+    /* Trộn giá trị mới từ req lên giá trị hiện có trong DB (patch merge) */
     const char *eff_name = jstr(req, "name", cur_name);
     const char *eff_desc = jstr(req, "description", cur_desc);
     const char *eff_topic = jstr(req, "topic", cur_topic);
@@ -466,6 +587,7 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
         }
     }
 
+    /* Phòng PRACTICE luôn có duration_seconds = 0 (không giới hạn thời gian) */
     if (strcmp(eff_mode, "PRACTICE") == 0) {
         eff_dur = 0;
     } else if (eff_dur < 60 || eff_dur > 7200) {
@@ -476,6 +598,7 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
     int eff_easy = cur_easy;
     int eff_med = cur_med;
     int eff_hard = cur_hard;
+    /* Ưu tiên totalQuestions (chia đều 3 mức) nếu gửi kèm; nếu không dùng 3 ô */
     if (jhas(req, "totalQuestions")) {
         int upd_tot = jint(req, "totalQuestions", 0);
         if (upd_tot <= 0 || upd_tot > 64) {
@@ -502,6 +625,8 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
     snprintf(eff_starts_at, sizeof(eff_starts_at), "%s", cur_starts_at);
     snprintf(eff_ends_at, sizeof(eff_ends_at), "%s", cur_ends_at);
 
+    /* Kiểm tra mốc thời gian nếu được đổi: WAITING không đặt startsAt quá khứ, */
+    /* RUNNING không rút endsAt về quá khứ; sau đó kiểm tra lại bất biến 1,5x.  */
     if (jhas(req, "startsAt")) {
         time_t parsed_s = 0;
         if (!parse_iso_utc(jstr(req, "startsAt", ""), &parsed_s)) {
@@ -534,6 +659,7 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
         return 0;
     }
 
+    /* Ghi đồng thời cả 16 trường trong 1 câu UPDATE duy nhất (atomic CHECK) */
     sqlite3_stmt *upd = db_prepare(
         "UPDATE exam_rooms "
         "SET name = ?, description = ?, topic = ?, visibility = ?, status = ?, mode = ?, "
@@ -572,6 +698,19 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
 }
 
 /* Tạo mới, cập nhật hoặc xóa phòng thi */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_room_create_or_update                                            */
+/* Mục đích: Bộ điều phối tạo mới, cập nhật hoặc xóa phòng thi (chỉ TEACHER).   */
+/* Đầu vào: cli, req (có 'id' -> sửa/xóa; không 'id' -> tạo mới), out, err.     */
+/* Đầu ra: 1 nếu thành công (*out = room summary hoặc {deleted:true}); 0 lỗi.   */
+/* Luồng tạo phòng mới:                                                         */
+/*   1. Kiểm tra tên, bankId tồn tại, visibility, mode, số câu (1..64).         */
+/*   2. Kiểm tra duration (60..7200 với EXAM; ép 0 với PRACTICE).                */
+/*   3. Parse ISO UTC, ép startsAt > now và validate_room_window (> 1,5x dur).   */
+/*   4. Chặn nếu số assignedStudentIds vượt quá maxParticipants.                 */
+/*   5. Transaction BEGIN IMMEDIATE: INSERT phòng WAITING + UPSERT phân công.    */
+/*   6. Broadcast sự kiện ROOM_CREATED qua session_queue_broadcast().            */
+/* ---------------------------------------------------------------------------- */
 int handle_room_create_or_update(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
     const char *action = jstr(req, "action", "");
@@ -584,6 +723,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    /* --- Nhánh xóa phòng: chặn nếu đã có bất kỳ lượt làm bài nào --- */
     if (has_id && strcmp(action, "delete") == 0) {
         sqlite3_stmt *chk_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE room_id = ?;");
         db_set_int(chk_att, 1, req_id);
@@ -602,6 +742,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         return *out != NULL;
     }
 
+    /* --- Nhánh cập nhật phòng đã tồn tại --- */
     if (has_id) {
         return handle_room_update(req_id, req, out, err, err_sz);
     }
@@ -645,6 +786,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    /* Nếu chỉ gửi totalQuestions mà chưa gửi easy/med/hard thì chia đều 3 mức */
     if (total_q > 0 && (easy_cnt + med_cnt + hard_cnt) == 0) {
         split_equal_counts(total_q, &easy_cnt, &med_cnt, &hard_cnt);
     }
@@ -667,6 +809,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Vui lòng nhập đầy đủ thời gian bắt đầu và kết thúc hợp lệ");
         return 0;
     }
+    /* Không cho tạo phòng mới với giờ bắt đầu đã trôi qua trong quá khứ */
     long now_t = (long)time(NULL);
     if ((long)starts_t <= now_t) {
         snprintf(err, err_sz, "Thời gian bắt đầu phải lớn hơn thời điểm hiện tại");
@@ -683,12 +826,14 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
     format_iso_utc(ends_t, ends_iso, sizeof(ends_iso));
     format_iso_utc((time_t)now_t, created_at, sizeof(created_at));
 
+    /* Kiểm tra sức chứa ngay từ lúc tạo nếu có danh sách SV phân công trước */
     json_t *assign_arr = json_object_get(req, "assignedStudentIds");
     if (max_part > 0 && json_is_array(assign_arr) && (int)json_array_size(assign_arr) > max_part) {
         snprintf(err, err_sz, "Số sinh viên phân công vượt quá giới hạn tối đa của phòng (%d)", max_part);
         return 0;
     }
 
+    /* Transaction nguyên tử: tạo phòng + phân công toàn bộ SV hoặc rollback */
     db_run_sql("BEGIN IMMEDIATE;");
     sqlite3_stmt *ins = db_prepare(
         "INSERT INTO exam_rooms (owner_id, bank_id, mode, name, description, topic, "
@@ -725,6 +870,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         if (aid <= 0) {
             continue;
         }
+        /* UPSERT tránh lỗi trùng khóa chính (room_id, user_id) nếu mảng lặp */
         sqlite3_stmt *m_ins = db_prepare(
             "INSERT INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES (?, ?, 1, NULL) "
             "ON CONFLICT(room_id, user_id) DO UPDATE SET is_assigned = 1;");
@@ -743,6 +889,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Không thể đọc lại phòng thi vừa tạo");
         return 0;
     }
+    /* Dùng json_object_set (tăng refcount, KHÔNG _new) để ev và *out đều hợp lệ */
     json_t *ev = json_object();
     jset_str(ev, "eventType", "ROOM_CREATED");
     json_object_set(ev, "room", room);

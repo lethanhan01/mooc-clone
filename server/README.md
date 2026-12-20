@@ -1,6 +1,6 @@
 # mooc-clone Server (C11 + Jansson JSON + SQLite3 WAL)
 
-Server thuần C11 xử lý nghiệp vụ thi trắc nghiệm trực tuyến qua TCP socket (khung 4-byte Big-Endian + JSON qua **Jansson**, không HTTP), lưu trữ bằng SQLite3 chế độ WAL và băm mật khẩu SHA-256 (liên kết `-lsqlite3 -ljansson -pthread`).
+Server thuần C11 xử lý nghiệp vụ thi trắc nghiệm trực tuyến qua TCP socket (khung 4-byte Big-Endian + JSON qua **Jansson**, không HTTP), lưu trữ bằng SQLite3 chế độ WAL và băm mật khẩu trực tiếp bằng OpenSSL `SHA256()` (liên kết `-lsqlite3 -ljansson -lcrypto -pthread`).
 
 ## Cấu trúc thư mục
 
@@ -28,7 +28,7 @@ server/
 ## Phụ thuộc (Linux / WSL Ubuntu)
 
 ```bash
-sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev
+sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev libssl-dev
 ```
 
 ## Lệnh thao tác chuẩn

@@ -1,3 +1,14 @@
+/* ============================================================================ */
+/* Tệp: server/src/exam/exam_grading.c                                          */
+/* Mục đích: Chấm điểm trắc nghiệm, chốt snapshot kết quả vào CSDL, dựng JSON   */
+/*   chi tiết lượt thi (chống N+1) và thống kê điểm theo từng chủ đề (topic).  */
+/* Tầng kiến trúc: Tầng nghiệp vụ (Handler + helper dùng chung cho room_monitor)*/
+/* Ghi chú schema v2: Hệ thống chỉ chấm SINGLE_CHOICE và MULTIPLE_CHOICE bằng   */
+/*   thuật toán so khớp tập hợp chính xác (loại FILL_BLANK đã bỏ ở schema v2).  */
+/* Bảo mật chống lộ đáp án: Cờ reveal = is_practice || finished; khi đang thi   */
+/*   EXAM (IN_PROGRESS), server tuyệt đối KHÔNG gửi trường isCorrect về client.*/
+/* ============================================================================ */
+
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
@@ -6,10 +17,17 @@
 #include <string.h>
 #include <time.h>
 
+/* Giới hạn số câu tối đa trong 1 lượt thi và số đáp án tối đa đọc mỗi câu */
 #define MAX_ATTEMPT_Q 64
 #define MAX_Q_OPTS 16
 
 /* Cộng dồn số câu hỏi và số câu đúng cho từng chủ đề (topic) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: topic_stat_record                                                       */
+/* Mục đích: Tìm hoặc tạo mục thống kê cho chủ đề 'topic' rồi cộng tổng/số đúng.*/
+/* Đầu vào: stats[] (mảng tích lũy), *cnt, max_cnt, topic, is_correct (0/1).    */
+/* Độ phức tạp: O(*cnt) mỗi câu (tối đa 32 chủ đề khác nhau).                   */
+/* ---------------------------------------------------------------------------- */
 static void topic_stat_record(TopicStat *stats, int *cnt, int max_cnt, const char *topic, int is_correct) {
     int idx = -1;
     for (int i = 0; i < *cnt; i++) {
@@ -28,6 +46,13 @@ static void topic_stat_record(TopicStat *stats, int *cnt, int max_cnt, const cha
 }
 
 /* Chuyển mảng thống kê theo chủ đề thành mảng JSON để vẽ biểu đồ / báo cáo */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: topic_stats_to_json                                                     */
+/* Mục đích: Đổi mảng TopicStat sang mảng JSON gồm score10 và correctPercent    */
+/*   (làm tròn 2 chữ số thập phân bằng round2) để giao diện vẽ biểu đồ.        */
+/* Đầu vào: stats[], cnt.                                                       */
+/* Đầu ra: json_t* mảng mới cấp phát (caller sở hữu).                           */
+/* ---------------------------------------------------------------------------- */
 json_t *topic_stats_to_json(const TopicStat *stats, int cnt) {
     json_t *arr = json_array();
     for (int i = 0; i < cnt; i++) {
@@ -48,7 +73,19 @@ json_t *topic_stats_to_json(const TopicStat *stats, int cnt) {
     return arr;
 }
 
-/* Chấm 1 câu hỏi trắc nghiệm (dùng chung 1 thuật toán duy nhất cho SINGLE_CHOICE & MULTIPLE_CHOICE) */
+/* Chấm 1 câu trắc nghiệm (dùng chung SINGLE_CHOICE và MULTIPLE_CHOICE) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: grade_attempt_question                                                  */
+/* Mục đích: Chấm 1 câu trắc nghiệm (dùng chung SINGLE_CHOICE & MULTIPLE_CHOICE)*/
+/* Đầu vào: attempt_id, qid, con trỏ ra out_answered, out_correct (có thể NULL).*/
+/* Đầu ra: Luôn trả 1; ghi cờ đã trả lời và đúng/sai qua tham số con trỏ.       */
+/* Thuật toán so khớp tập hợp chính xác (exact set equality):                   */
+/*   1. Tải toàn bộ option_id SV đã chọn vào mảng picked[] (tối đa MAX_Q_OPTS).*/
+/*   2. Quét question_options của qid, đếm total_corr, matched_corr, wrong.    */
+/*   3. Đúng <=> total_corr > 0, matched_wrong == 0,                           */
+/*              matched_corr == total_corr và pcnt == total_corr.              */
+/*   (Với SINGLE_CHOICE có đúng 1 đáp án đúng, công thức vẫn chính xác 100%.)  */
+/* ---------------------------------------------------------------------------- */
 static int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct) {
     int picked[MAX_Q_OPTS];
     int pcnt = 0;
@@ -82,6 +119,7 @@ static int grade_attempt_question(int attempt_id, int qid, int *out_answered, in
             }
         }
         db_close_stmt(stmt);
+        /* Phải chọn ĐỦ mọi đáp án đúng và KHÔNG dính bất kỳ đáp án sai nào */
         if (total_corr > 0 && matched_wrong == 0 && matched_corr == total_corr && pcnt == total_corr) {
             correct = 1;
         }
@@ -92,7 +130,13 @@ static int grade_attempt_question(int attempt_id, int qid, int *out_answered, in
     return 1;
 }
 
-/* Chấm tổng quan toàn bộ 1 lượt thi: đếm tổng câu, số câu đã làm, số câu đúng và chia theo chủ đề */
+/* Chấm tổng quan 1 lượt thi: đếm tổng câu, đã làm, đúng và theo chủ đề */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: grade_attempt_summary                                                   */
+/* Mục đích: Chấm toàn bộ lượt thi, trả tổng câu, đã làm, đúng và theo chủ đề. */
+/* Đầu vào: attempt_id, các con trỏ đầu ra tùy chọn, tstats/out_tcnt/max_t.     */
+/* Lưu ý: Chấm động trực tiếp trên DB hiện tại (khác với snapshot khi chốt bài).*/
+/* ---------------------------------------------------------------------------- */
 void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, int *out_correct,
                            TopicStat *tstats, int *out_tcnt, int max_t) {
     int total = 0, answered = 0, correct = 0, tcnt = 0;
@@ -118,7 +162,19 @@ void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, in
     if (out_tcnt) *out_tcnt = tcnt;
 }
 
-/* Chốt điểm lượt thi: lưu snapshot is_correct từng câu và score10/correct_count/total_questions vào DB */
+/* Chốt điểm lượt thi: lưu snapshot is_correct từng câu và điểm tổng vào DB */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: finalize_and_snapshot_attempt                                           */
+/* Mục đích: Chấm và ghi cứng (snapshot) kết quả lượt thi vào DB khi nộp bài    */
+/*   hoặc tự động nộp khi hết giờ.                                              */
+/* Đầu vào: attempt_id, status ('SUBMITTED'/'AUTO_SUBMITTED'), now_iso (UTC).   */
+/* Tác dụng phụ DB:                                                             */
+/*   - Cập nhật attempt_answers.is_correct (0/1) cho từng câu hỏi.              */
+/*   - Cập nhật exam_attempts.{status, submitted_at, graded_at, score10,        */
+/*     correct_count, total_questions}.                                         */
+/* Lưu ý: Hàm KHÔNG tự mở transaction; caller phải bọc BEGIN IMMEDIATE/COMMIT.  */
+/*   Thu thập qids[] trước rồi đóng stmt SELECT để tránh khóa lồng SQLite.     */
+/* ---------------------------------------------------------------------------- */
 void finalize_and_snapshot_attempt(int attempt_id, const char *status, const char *now_iso) {
     int qids[MAX_ATTEMPT_Q];
     int qcnt = 0;
@@ -159,6 +215,8 @@ void finalize_and_snapshot_attempt(int attempt_id, const char *status, const cha
     db_run_and_close(upd);
 }
 
+/* Cấu trúc đệm nạp sẵn 1 câu hỏi trong đề để build_attempt_result() tránh N+1 */
+/* Trường content cấp phát heap bằng strdup() -> bắt buộc free() sau khi đóng.  */
 typedef struct {
     int qid;
     int pos;
@@ -181,7 +239,25 @@ typedef struct {
 } LoadedAttemptItem;
 
 /* Tạo JSON đầy đủ của 1 lượt thi bằng cố định 3 truy vấn sau header (không còn N+1) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: build_attempt_result                                                    */
+/* Mục đích: Dựng JSON đầy đủ của 1 lượt thi CHỐNG N+1 (cố định 4 truy vấn).   */
+/* Đầu vào: attempt_id.                                                         */
+/* Đầu ra: json_t* gồm thông tin header, serverNow, remainingSeconds,           */
+/*   answers[], questions[], KPI điểm số và topicBreakdowns[] (nếu đã nộp).     */
+/* Chiến lược chống N+1:                                                        */
+/*   - Header (1 query): lấy 16 cột (0..15) từ attempts JOIN users JOIN rooms.  */
+/*   - Query 1: tải toàn bộ attempt_answers JOIN questions vào items[].         */
+/*   - Query 2: tải toàn bộ attempt_answer_options ghép vào items[i].picked[].  */
+/*   - Query 3: tải toàn bộ question_options bằng subquery IN (...) ghép JSON.  */
+/* Bảo mật: Chỉ gắn isCorrect khi reveal = is_practice || finished.             */
+/* Bộ nhớ: free(it->content) sau khi copy vào JSON; options_arr chuyển cho qobj.*/
+/* ---------------------------------------------------------------------------- */
 json_t *build_attempt_result(int attempt_id) {
+    /* Ánh xạ cột Header (0..15): 0=ea.id, 1=user_id, 2=username, 3=display,   */
+    /*   4=room_id, 5=room_name, 6=mode, 7=status, 8=started_at, 9=deadline_at, */
+    /*   10=submitted_at, 11=dur_sec, 12=deadline_epoch,                        */
+    /*   13=score10, 14=correct_count, 15=total_questions (3 cột snapshot).     */
     sqlite3_stmt *st = db_prepare(
         "SELECT ea.id, ea.user_id, u.username, u.display_name, ea.room_id, r.name, "
         "       r.mode, ea.status, ea.started_at, ea.deadline_at, ea.submitted_at, "
@@ -217,6 +293,7 @@ json_t *build_attempt_result(int attempt_id) {
         }
         if (rem_sec < 0) rem_sec = 0;
 
+        /* Chỉ dùng snapshot nếu cả 3 cột điểm đều khác NULL */
         if (!db_is_null(st, 13) && !db_is_null(st, 14) && !db_is_null(st, 15)) {
             has_snap_score = 1;
             snap_score10 = db_read_double(st, 13);
@@ -245,6 +322,7 @@ json_t *build_attempt_result(int attempt_id) {
     db_close_stmt(st);
     if (!res) return NULL;
 
+    /* Cờ reveal chống gian lận: ẩn đáp án đúng khi đang thi chính thức EXAM */
     int finished = (strcmp(status, "IN_PROGRESS") != 0);
     int reveal = is_practice || finished;
 
@@ -261,6 +339,8 @@ json_t *build_attempt_result(int attempt_id) {
     db_set_int(q1, 1, attempt_id);
     while (db_next_row(q1) && item_cnt < MAX_ATTEMPT_Q) {
         LoadedAttemptItem *it = &items[item_cnt++];
+        /* Cột Query 1: 0=qid, 1=pos, 2=is_flagged, 3=is_correct, 4=answered_at,*/
+        /*   5=bank_id, 6=topic, 7=difficulty, 8=question_type, 9=content.       */
         it->qid = db_read_int(q1, 0);
         it->pos = db_read_int(q1, 1);
         it->is_flagged = db_read_int(q1, 2) != 0;
@@ -305,6 +385,7 @@ json_t *build_attempt_result(int attempt_id) {
         "WHERE qo.question_id IN (SELECT question_id FROM attempt_answers WHERE attempt_id = ?) "
         "ORDER BY qo.question_id ASC, qo.position ASC;");
     db_set_int(q3, 1, attempt_id);
+        /* Cột Query 3: 0=qid, 1=oid, 2=content, 3=position, 4=is_correct */
     while (db_next_row(q3)) {
         int qid = db_read_int(q3, 0);
         int oid = db_read_int(q3, 1);
@@ -343,6 +424,7 @@ json_t *build_attempt_result(int attempt_id) {
         int is_ans = it->picked_cnt > 0;
         int dyn_corr = is_ans && it->total_corr_opts > 0 && it->matched_wrong_opts == 0 &&
                        it->matched_corr_opts == it->total_corr_opts && it->picked_cnt == it->total_corr_opts;
+        /* Ưu tiên snapshot stored_correct cho bài đã nộp để bảo toàn lịch sử */
         int eff_corr = (finished && it->has_stored_correct) ? it->stored_correct : dyn_corr;
 
         if (is_ans) answered++;
@@ -377,6 +459,7 @@ json_t *build_attempt_result(int attempt_id) {
         jset_obj(qobj, "options", it->options_arr);
         json_array_append_new(questions_arr, qobj);
 
+        /* Giải phóng chuỗi content đã strdup() ở Query 1 (tránh memory leak) */
         free(it->content);
     }
 
@@ -412,7 +495,17 @@ json_t *build_attempt_result(int attempt_id) {
     return res;
 }
 
-/* Sinh viên bấm nộp bài thi: chốt snapshot điểm, chuyển status sang SUBMITTED và báo STUDENT_SUBMITTED */
+/* Thí sinh nộp bài: chốt snapshot điểm, chuyển SUBMITTED, báo realtime */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_attempt_submit_exam                                              */
+/* Mục đích: Xử lý nộp bài thi của thí sinh (idempotent nếu bài đã nộp trước).  */
+/* Đầu vào: cli, req chứa 'attemptId'.                                          */
+/* Đầu ra: 1 và *out = kết quả bài thi từ build_attempt_result(); 0 nếu lỗi.    */
+/* Hành vi khi status == 'IN_PROGRESS':                                         */
+/*   1. BEGIN IMMEDIATE -> finalize_and_snapshot_attempt('SUBMITTED').          */
+/*   2. Ghi audit log SUBMIT_EXAM nếu là phòng EXAM.                            */
+/*   3. COMMIT rồi broadcast STUDENT_SUBMITTED kèm điểm số cho giáo viên.       */
+/* ---------------------------------------------------------------------------- */
 int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
                                json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
@@ -451,6 +544,7 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    /* Idempotent: chỉ chốt điểm và broadcast đúng 1 lần khi từ IN_PROGRESS */
     int just_submitted = 0;
     if (strcmp(status, "IN_PROGRESS") == 0) {
         char now_iso[32], meta[128];
@@ -482,6 +576,14 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
 }
 
 /* Xem kết quả / chi tiết 1 lượt thi (sinh viên chỉ xem bài của mình, giáo viên xem được tất cả) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_attempt_get_result                                               */
+/* Mục đích: Trả chi tiết và kết quả 1 lượt thi theo attemptId.                 */
+/* Đầu vào: cli, req chứa 'attemptId'.                                          */
+/* Đầu ra: 1 và *out = build_attempt_result(); 0 nếu thiếu/không có quyền.      */
+/* Phân quyền: TEACHER xem được mọi bài; STUDENT chỉ xem được bài của mình.     */
+/* Ghi chú: Tự động ghi log ONLINE nếu sinh viên vừa quay lại sau OFFLINE.      */
+/* ---------------------------------------------------------------------------- */
 int handle_attempt_get_result(ClientSession *cli, const json_t *req,
                               json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);

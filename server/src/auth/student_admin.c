@@ -1,3 +1,13 @@
+/* ========================================================================= */
+/* Tệp: server/src/auth/student_admin.c                                      */
+/* Tầng: Auth / Administration (Quản lý danh sách SV và phân công phòng thi) */
+/* Mục đích: Phục vụ OP_STUDENT_ADMIN_REQ (0x34) và các nhánh assign /       */
+/*   import-assign của OP_ROOM_ADMIN_REQ (0x36) cho giáo viên:               */
+/*   liệt kê SV, nhập SV hàng loạt, xóa SV chưa thi, phân công SV vào phòng. */
+/* Luồng dữ liệu: router.c (giữ g_db_mutex) -> handle_student_admin() ->     */
+/*   bảng users, exam_rooms, room_members, exam_attempts (transaction atomic)*/
+/* Phụ thuộc: auth.h, db.h, handlers.h, server.h.                            */
+/* ========================================================================= */
 #include "auth.h"
 #include "db.h"
 #include "handlers.h"
@@ -5,7 +15,18 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Đọc toàn bộ tài khoản sinh viên từ bảng users để trả về dạng mảng JSON */
+/* ------------------------------------------------------------------------- */
+/* Hàm: build_students_array (static)                                        */
+/* Mục đích: Đọc toàn bộ tài khoản có system_role='STUDENT' thành mảng JSON. */
+/* Đầu vào: Không.                                                           */
+/* Đầu ra: Mảng json_t* mới cấp phát (caller chịu trách nhiệm json_decref    */
+/*   hoặc chuyển quyền sở hữu bằng jset_obj).                                */
+/* Ánh xạ cột SELECT:                                                        */
+/*   0=id, 1=username, 2=display_name, 3=email, 4=status, 5=temp_password,   */
+/*   6=created_at.                                                           */
+/* Lưu ý tương thích frontend: Cột display_name được xuất thành cả hai khóa  */
+/*   "fullName" lẫn "displayName". tempPassword là mật khẩu tạm phục vụ demo.*/
+/* ------------------------------------------------------------------------- */
 static json_t *build_students_array(void) {
     json_t *arr = json_array();
     sqlite3_stmt *st = db_prepare(
@@ -30,14 +51,28 @@ static json_t *build_students_array(void) {
     return arr;
 }
 
-/* Nhập 1 dòng sinh viên: bắt buộc đủ username, fullName và email hợp lệ (không tự điền thay) */
+/* ------------------------------------------------------------------------- */
+/* Hàm: import_one_student (static)                                          */
+/* Mục đích: Xử lý nhập 1 dòng sinh viên (tái sử dụng nếu đã tồn tại).       */
+/* Đầu vào JSON (row): bắt buộc "username", "fullName", "email" (có '@').    */
+/* Đầu vào out:                                                              */
+/*   - out_is_new: Nếu khác NULL, nhận 1 nếu tạo mới, 0 nếu đã có sẵn.       */
+/*   - out_user_id: Nếu khác NULL, nhận users.id tương ứng.                  */
+/* Đầu ra: 1 nếu hợp lệ (đã có hoặc tạo thành công); 0 nếu thiếu/sai dữ liệu */
+/*   hoặc lỗi INSERT.                                                        */
+/* Thuật toán/Lưu ý:                                                         */
+/*   - Không tự bịa email/username thay thế nếu dữ liệu thiếu.               */
+/*   - Trùng username/email (so sánh COLLATE NOCASE) được xem là idempotent: */
+/*     không ghi đè, trả existing_id để import-assign vẫn phân công được.    */
+/*   - Tạo mới sinh mật khẩu tạm 4 byte (8 hex) và salt 8 byte (16 hex).     */
+/* ------------------------------------------------------------------------- */
 static int import_one_student(const json_t *row, int *out_is_new, int *out_user_id) {
     const char *username = jstr(row, "username", "");
     const char *name = jstr(row, "fullName", "");
     const char *email = jstr(row, "email", "");
     if (!username[0] || !name[0] || !email[0] || !strchr(email, '@')) return 0;
 
-    /* Kiểm tra đã có tài khoản trùng username hoặc email chưa (ăn index COLLATE NOCASE) */
+    /* Cột 0 trả id nếu đã có tài khoản trùng username hoặc email (NOCASE). */
     sqlite3_stmt *chk = db_prepare(
         "SELECT id FROM users WHERE username = ? OR email = ? LIMIT 1;");
     db_set_text(chk, 1, username);
@@ -49,7 +84,7 @@ static int import_one_student(const json_t *row, int *out_is_new, int *out_user_
         return 1;
     }
 
-    /* Chưa có -> sinh mật khẩu tạm 8 ký tự hex, băm SHA-256 rồi lưu vào DB */
+    /* Chưa có -> sinh mật khẩu tạm 8 hex, salt 16 hex, băm SHA-256 rồi lưu. */
     char temp_pw[16];
     char salt[17];
     char hash[65];
@@ -78,7 +113,20 @@ static int import_one_student(const json_t *row, int *out_is_new, int *out_user_
     return 1;
 }
 
-/* Phân công 1 sinh viên vào bảng room_members (bảo toàn joined_at nếu SV đang ở phòng chờ) */
+/* ------------------------------------------------------------------------- */
+/* Hàm: add_room_member (static)                                             */
+/* Mục đích: Đánh dấu phân công (is_assigned=1) 1 sinh viên vào room_members.*/
+/* Đầu vào:                                                                  */
+/*   - room_id: ID phòng thi.                                                */
+/*   - sid: ID sinh viên (bỏ qua nếu <= 0).                                  */
+/*   - ids_arr: Mảng JSON tích lũy các sid đã xử lý.                         */
+/*   - assigned_cnt: Bộ đếm tăng thêm 1 mỗi lần upsert thành công.           */
+/* Đầu ra: Không (void).                                                     */
+/* Lưu ý SQL UPSERT: ON CONFLICT(room_id, user_id) DO UPDATE SET is_assigned */
+/*   = 1 giúp GIỮ NGUYÊN cột joined_at nếu sinh viên đã vào phòng chờ trước. */
+/* Edge case: Nếu mảng request chứa sid trùng, ids_arr và assigned_cnt vẫn   */
+/*   cộng thêm dù trong DB chỉ có 1 dòng khóa chính (room_id, user_id).      */
+/* ------------------------------------------------------------------------- */
 static void add_room_member(int room_id, int sid, json_t *ids_arr, int *assigned_cnt) {
     if (sid <= 0) return;
     sqlite3_stmt *ins = db_prepare(
@@ -91,7 +139,21 @@ static void add_room_member(int room_id, int sid, json_t *ids_arr, int *assigned
     (*assigned_cnt)++;
 }
 
-/* Quản lý sinh viên cho giáo viên: list, import hàng loạt, delete, assign / import-assign vào phòng */
+/* ------------------------------------------------------------------------- */
+/* Hàm: handle_student_admin                                                 */
+/* Mục đích: Xử lý quản lý sinh viên và phân công phòng thi cho giáo viên.   */
+/* Đầu vào JSON (req):                                                       */
+/*   - "action": "list" (mặc định), "import", "delete", "assign",            */
+/*     hoặc "import-assign".                                                 */
+/*   - "students": Mảng object SV cho import / import-assign.                */
+/*   - "studentId": ID SV cho delete.                                        */
+/*   - "roomId", "studentIds": ID phòng và mảng ID SV cho assign.            */
+/* Đầu ra: 1 kèm *out (router.c json_decref); 0 nếu lỗi và ghi err.          */
+/* Giao dịch SQLite:                                                         */
+/*   - "import" dùng BEGIN IMMEDIATE ... COMMIT để gộp toàn bộ INSERT nhanh. */
+/*   - "assign"/"import-assign" kiểm tra max_participants trước COMMIT; nếu  */
+/*     vượt quá giới hạn sẽ ROLLBACK và json_decref(assigned_ids) tránh leak.*/
+/* ------------------------------------------------------------------------- */
 int handle_student_admin(ClientSession *cli, const json_t *req,
                          json_t **out, char *err, int err_sz) {
     const char *action = jstr(req, "action", "list");
@@ -101,12 +163,13 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    /* Hành động 1: Liệt kê toàn bộ sinh viên (mặc định nếu không truyền action). */
     if (strcmp(action, "list") == 0) {
         *out = build_students_array();
         return *out != NULL;
     }
 
-    /* Nhập hàng loạt sinh viên trong 1 transaction để ghi nhanh và đồng bộ */
+    /* Hành động 2: Nhập hàng loạt sinh viên trong 1 transaction atomic. */
     if (strcmp(action, "import") == 0) {
         json_t *students = json_object_get(req, "students");
         if (!json_is_array(students)) {
@@ -118,6 +181,7 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         int skipped_cnt = 0;
         int n = json_array_size(students);
 
+        /* BEGIN IMMEDIATE giữ khóa ghi sớm, gom nhiều INSERT vào 1 lần fsync. */
         db_run_sql("BEGIN IMMEDIATE;");
         for (int i = 0; i < n; i++) {
             int is_new = 0;
@@ -130,6 +194,7 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         }
         db_run_sql("COMMIT;");
 
+        /* Trường hợp thêm lẻ 1 dòng từ form mà bị lỗi hoặc trùng thì trả lỗi. */
         if (n == 1 && created_cnt == 0 && skipped_cnt == 1) {
             snprintf(err, err_sz, "Vui lòng nhập đủ tên đăng nhập, họ tên và email hợp lệ");
             return 0;
@@ -138,25 +203,29 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         *out = json_object();
         jset_int(*out, "createdCount", created_cnt);
         jset_int(*out, "skippedCount", skipped_cnt);
+        /* jset_obj nhận quyền sở hữu mảng trả về từ build_students_array(). */
         jset_obj(*out, "students", build_students_array());
         return *out != NULL;
     }
 
-    /* Xóa 1 tài khoản sinh viên theo studentId (chặn nếu đã có lượt làm bài) */
+    /* Hành động 3: Xóa 1 tài khoản sinh viên (chặn nếu đã có lịch sử thi). */
     if (strcmp(action, "delete") == 0) {
         int student_id = jint(req, "studentId", 0);
         if (student_id <= 0) {
             snprintf(err, err_sz, "Thiếu ID sinh viên");
             return 0;
         }
+        /* Bảo toàn lịch sử bài làm (đồng bộ ràng buộc ON DELETE RESTRICT). */
         sqlite3_stmt *chk_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE user_id = ?;");
         db_set_int(chk_att, 1, student_id);
         if (db_get_int_and_close(chk_att) > 0) {
             snprintf(err, err_sz, "Không thể xóa sinh viên đã có lượt làm bài");
             return 0;
         }
+        /* Ràng buộc system_role='STUDENT' ngăn xóa nhầm tài khoản giáo viên. */
         sqlite3_stmt *del = db_prepare("DELETE FROM users WHERE id = ? AND system_role = 'STUDENT';");
         db_set_int(del, 1, student_id);
+        /* db_run_and_close() trả -1 khi lỗi SQL; 0 dòng vẫn coi là thành công. */
         if (db_run_and_close(del) < 0) {
             snprintf(err, err_sz, "Không thể xóa sinh viên");
             return 0;
@@ -166,13 +235,14 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         return *out != NULL;
     }
 
-    /* Phân công sinh viên vào phòng: assign (ghi đè danh sách chọn sẵn) hoặc import-assign (thêm từ Excel) */
+    /* Hành động 4: Phân công SV vào phòng thi (assign hoặc import-assign). */
     if (strcmp(action, "assign") == 0 || strcmp(action, "import-assign") == 0) {
         int room_id = jint(req, "roomId", 0);
         if (room_id <= 0) {
             snprintf(err, err_sz, "Không tìm thấy phòng thi để phân sinh viên");
             return 0;
         }
+        /* Kiểm tra phòng thi có tồn tại thực sự trong bảng exam_rooms. */
         sqlite3_stmt *rchk = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE id = ?;");
         db_set_int(rchk, 1, room_id);
         if (db_get_int_and_close(rchk) == 0) {
@@ -180,6 +250,7 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
             return 0;
         }
 
+        /* Đọc giới hạn max_participants (cột 0, có thể NULL = không giới hạn). */
         int has_max = 0;
         int max_part = 0;
         sqlite3_stmt *mst = db_prepare("SELECT max_participants FROM exam_rooms WHERE id = ? LIMIT 1;");
@@ -196,21 +267,27 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
 
         db_run_sql("BEGIN IMMEDIATE;");
         if (strcmp(action, "assign") == 0) {
+            /* Chế độ assign: thay thế danh sách phân công cũ bằng studentIds mới. */
+            /* Bước 1: Hạ cờ is_assigned=0 cho mọi dòng hiện có trong phòng. */
             sqlite3_stmt *clr = db_prepare("UPDATE room_members SET is_assigned = 0 WHERE room_id = ?;");
             db_set_int(clr, 1, room_id);
             db_run_and_close(clr);
 
+            /* Bước 2: Bật lại is_assigned=1 (hoặc thêm mới) cho các ID được chọn. */
+            /* json_array_size(NULL) trong Jansson an toàn và trả về 0. */
             json_t *ids = json_object_get(req, "studentIds");
             int n = json_array_size(ids);
             for (int i = 0; i < n; i++) {
                 add_room_member(room_id, json_integer_value(json_array_get(ids, i)), assigned_ids, &assigned_cnt);
             }
 
+            /* Bước 3: Xóa hẳn người bị bỏ chọn NẾU họ chưa từng vào phòng chờ. */
             sqlite3_stmt *prune = db_prepare(
                 "DELETE FROM room_members WHERE room_id = ? AND is_assigned = 0 AND joined_at IS NULL;");
             db_set_int(prune, 1, room_id);
             db_run_and_close(prune);
         } else {
+            /* Chế độ import-assign: cộng dồn SV từ danh sách import (không xóa cũ). */
             json_t *rows = json_object_get(req, "students");
             int n = json_array_size(rows);
             for (int i = 0; i < n; i++) {
@@ -222,12 +299,14 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
             }
         }
 
+        /* Kiểm tra trần sĩ số; vượt giới hạn thì ROLLBACK và giải phóng JSON. */
         if (has_max && max_part > 0) {
             sqlite3_stmt *cnt_st = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ?;");
             db_set_int(cnt_st, 1, room_id);
             int total_members = db_get_int_and_close(cnt_st);
             if (total_members > max_part) {
                 db_run_sql("ROLLBACK;");
+                /* Phải giải phóng assigned_ids vì không gắn vào *out. */
                 json_decref(assigned_ids);
                 snprintf(err, err_sz, "Số lượng sinh viên vượt quá giới hạn tối đa của phòng (%d)", max_part);
                 return 0;
@@ -236,6 +315,7 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         db_run_sql("COMMIT;");
 
         *out = json_object();
+        /* jset_obj chuyển quyền sở hữu assigned_ids sang *out. */
         jset_obj(*out, "assignedStudentIds", assigned_ids);
         jset_int(*out, "assignedCount", assigned_cnt);
         jset_int(*out, "createdCount", created_cnt);

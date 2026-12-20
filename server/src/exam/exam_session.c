@@ -1,3 +1,16 @@
+/* ============================================================================ */
+/* Tệp: server/src/exam/exam_session.c                                          */
+/* Mục đích: Quản lý toàn bộ phiên làm bài thi và luyện tập của thí sinh.       */
+/* Tầng kiến trúc: Tầng nghiệp vụ (Handler) chạy dưới khóa g_db_mutex.          */
+/* Luồng nghiệp vụ chính:                                                       */
+/*   1. handle_attempt_start: vào thi, bốc đề ngẫu nhiên cân bằng EASY/MED/HARD */
+/*      riêng từng SV, kiểm tra vào muộn 50%, hỗ trợ F5 khôi phục bài cũ.      */
+/*   2. handle_attempt_submit_answer: lưu lựa chọn vào attempt_answer_options   */
+/*      (hỗ trợ SINGLE_CHOICE & MULTIPLE_CHOICE), ghi log và báo tiến độ.       */
+/*   3. handle_attempt_toggle_flag / handle_attempt_tab_switch: cắm cờ & rời    */
+/*      cửa sổ thi (chỉ ghi log & cảnh báo cho phòng EXAM).                     */
+/* ============================================================================ */
+
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
@@ -6,10 +19,24 @@
 #include <string.h>
 #include <time.h>
 
+/* Thời gian ân hạn 2 giây bù trễ mạng khi thí sinh gửi đáp án sát giờ kết thúc */
 #define SUBMIT_GRACE_PERIOD_SEC 2
+/* Giới hạn số lượng câu hỏi tối đa cho 1 đề thi (khớp validation room_manager) */
 #define MAX_PICK_QUESTIONS 64
 
 /* Bốc ngẫu nhiên want câu hỏi thỏa bộ lọc (bank_id, topic, độ khó) và không trùng câu đã bốc */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: pick_questions                                                          */
+/* Mục đích: Bốc ngẫu nhiên 'want' câu ACTIVE thỏa bộ lọc và không trùng lặp.    */
+/* Đầu vào:                                                                     */
+/*   - bank_id: lọc theo ngân hàng nếu > 0.                                     */
+/*   - topic: lọc LIKE '%topic%' nếu khác rỗng.                                 */
+/*   - diff: lọc độ khó ('EASY'/'MEDIUM'/'HARD'), hoặc rỗng khi bốc câu bù.     */
+/*   - want: số câu muốn thêm; max_q: trần kích thước mảng qids[].              */
+/*   - qids[], *qcnt: mảng tích lũy id câu đã bốc và số phần tử hiện có.        */
+/* Đầu ra: Ghi bổ sung id câu chưa trùng vào qids[] và tăng *qcnt.              */
+/* Thuật toán: SQL ORDER BY RANDOM() LIMIT max_q + kiểm tra trùng O(*qcnt*want).*/
+/* ---------------------------------------------------------------------------- */
 static void pick_questions(int bank_id, const char *topic, const char *diff,
                            int want, int max_q, int *qids, int *qcnt) {
     if (want <= 0 || *qcnt >= max_q) return;
@@ -37,6 +64,7 @@ static void pick_questions(int bank_id, const char *topic, const char *diff,
     db_set_int(stmt, pos++, max_q);
     if (!stmt) return;
 
+    /* Duyệt kết quả ngẫu nhiên và loại bỏ mọi qid đã xuất hiện trong qids[] */
     int added = 0;
     while (db_next_row(stmt) && added < want && *qcnt < max_q) {
         int qid = db_read_int(stmt, 0);
@@ -56,6 +84,13 @@ static void pick_questions(int bank_id, const char *topic, const char *diff,
 }
 
 /* Trộn ngẫu nhiên thứ tự mảng câu hỏi bằng hàm rand() cơ bản */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: shuffle_qids                                                            */
+/* Mục đích: Xáo trộn ngẫu nhiên thứ tự mảng câu hỏi bằng thuật toán            */
+/*   Fisher-Yates để mỗi thí sinh nhận thứ tự câu hỏi riêng biệt.               */
+/* Đầu vào: qids[] (mảng id câu hỏi), n (số phần tử).                           */
+/* Độ phức tạp: O(n) thời gian, O(1) bộ nhớ phụ.                                */
+/* ---------------------------------------------------------------------------- */
 static void shuffle_qids(int *qids, int n) {
     for (int i = n - 1; i > 0; i--) {
         int j = rand() % (i + 1);
@@ -66,6 +101,20 @@ static void shuffle_qids(int *qids, int n) {
 }
 
 /* Bắt đầu lượt làm bài (hoặc tiếp tục lượt đang làm dở nếu sinh viên bấm F5) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_attempt_start                                                    */
+/* Mục đích: Khởi tạo lượt làm bài mới hoặc khôi phục lượt cũ khi nhấn F5.      */
+/* Đầu vào: cli, req chứa 'roomId' (bắt buộc kể cả chế độ PRACTICE).            */
+/* Đầu ra: 1 và *out = JSON lượt thi từ build_attempt_result(); 0 nếu lỗi.     */
+/* Quy tắc chính:                                                               */
+/*   - Chặn phòng WAITING, ENDED, CANCELLED; sync lịch trước khi kiểm tra.      */
+/*   - PRIVATE cần is_assigned=1; PUBLIC tự ghi danh nếu chưa vượt max.         */
+/*   - F5 resume: trả lại bài IN_PROGRESS (hoặc bài đã nộp nếu là EXAM).        */
+/*   - Vào muộn EXAM: chặn nếu 2*(now - starts_epoch) > duration_seconds (50%). */
+/*   - Bốc đề: EASY -> MEDIUM -> HARD -> bù ngẫu nhiên cho đủ target -> shuffle.  */
+/*   - Hạn nộp cá nhân: min(ends_epoch, now + duration_seconds); PRACTICE là 0. */
+/* Transaction: BEGIN IMMEDIATE chèn exam_attempts + attempt_answers (1..qcnt). */
+/* ---------------------------------------------------------------------------- */
 int handle_attempt_start(ClientSession *cli, const json_t *req,
                          json_t **out, char *err, int err_sz) {
     int room_id = jint(req, "roomId", 0);
@@ -99,6 +148,10 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     char room_topic[128] = {0};
 
     /* Bước 1: Đọc cấu hình phòng thi (trạng thái, chế độ EXAM/PRACTICE, lịch mở/đóng) */
+    /* Ánh xạ cột SELECT exam_rooms (0..11):                                    */
+    /*   0=status, 1=visibility, 2=duration_seconds, 3=starts_epoch,            */
+    /*   4=ends_epoch, 5=bank_id, 6=topic, 7=easy_count, 8=medium_count,        */
+    /*   9=hard_count, 10=mode, 11=max_participants (nullable).                   */
     sqlite3_stmt *stmt = db_prepare(
         "SELECT status, visibility, duration_seconds, starts_epoch, ends_epoch, "
         "       bank_id, topic, easy_count, medium_count, hard_count, mode, max_participants "
@@ -142,7 +195,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Phòng thi đã kết thúc");
         return 0;
     }
-    /* Bước 3: Kiểm tra quyền vào phòng (PRIVATE phải được phân công; PUBLIC tự ghi danh nếu chưa đầy) */
+    /* Bước 3: PRIVATE phải được phân công; PUBLIC tự ghi danh nếu chưa đầy */
     if (strcmp(visibility, "PRIVATE") == 0) {
         sqlite3_stmt *mem_chk = db_prepare(
             "SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ? AND is_assigned = 1 LIMIT 1;");
@@ -165,6 +218,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
                 return 0;
             }
         }
+        /* UPSERT vào phòng PUBLIC: giữ nguyên joined_at nếu SV đã vào trước đó */
         char j_iso[32];
         format_iso_utc(now_t, j_iso, sizeof(j_iso));
         sqlite3_stmt *ins = db_prepare(
@@ -190,6 +244,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         db_set_int(ex_st, 2, room_id);
         existing_id = db_get_int_and_close(ex_st);
     }
+    /* Phát hiện quay lại bài EXAM sau OFFLINE thì ghi log ONLINE tự động */
     if (existing_id > 0) {
         if (!is_practice) {
             const char *ip = "127.0.0.1";
@@ -201,6 +256,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     }
 
     /* Bước 4.5: Chặn tạo lượt thi EXAM mới nếu vào muộn quá 0,5 lần thời lượng làm bài */
+    /* Cho phép đúng ranh giới 50% (==); chỉ chặn khi vượt quá (> 0,5*dur) */
     if (!is_practice && dur_sec > 0 && starts_epoch > 0 &&
         2LL * ((long long)now_t - (long long)starts_epoch) > (long long)dur_sec) {
         snprintf(err, err_sz, "Đã quá thời gian cho phép vào thi (vào muộn quá 50%% thời lượng bài thi)");
@@ -219,6 +275,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     if (bank_id <= 0) {
         eff_topic = room_topic;
     }
+        /* Bốc đúng định mức từng độ khó; thiếu thì bốc bù bất kỳ độ khó nào */
     if (bank_id > 0 || eff_topic[0]) {
         pick_questions(bank_id, eff_topic, "EASY", easy_cnt, target, qids, &qcnt);
         pick_questions(bank_id, eff_topic, "MEDIUM", med_cnt, target, qids, &qcnt);
@@ -234,6 +291,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     char started_iso[32];
     char deadline_iso[32] = "";
     format_iso_utc(now_t, started_iso, sizeof(started_iso));
+    /* Hạn nộp cá nhân không được vượt quá giờ đóng phòng ends_epoch */
     if (!is_practice && dur_sec > 0) {
         long personal_end = now_t + dur_sec;
         deadline_epoch = (ends_epoch > 0 && ends_epoch < personal_end) ? ends_epoch : personal_end;
@@ -256,6 +314,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Không thể khởi tạo lượt làm bài");
         return 0;
     }
+    /* Lưu trước bộ câu hỏi riêng (position 1..qcnt) để F5 giữ nguyên thứ tự */
     for (int i = 0; i < qcnt; i++) {
         sqlite3_stmt *ins_q = db_prepare(
             "INSERT INTO attempt_answers (attempt_id, question_id, position) VALUES (?, ?, ?);");
@@ -285,6 +344,21 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
 }
 
 /* Kiểm tra lượt thi có còn hợp lệ để lưu đáp án / cắm cờ / ghi log chuyển tab hay không */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: check_active_attempt                                                    */
+/* Mục đích: Xác thực tập trung quyền và thời hạn trước khi sửa đáp án/cờ/log.  */
+/* Đầu vào:                                                                     */
+/*   - cli, req: xác định người gọi qua require_uid().                          */
+/*   - attempt_id: lượt thi cần kiểm tra.                                       */
+/*   - out_owner_uid, out_room_id, out_mode: các tham số đầu ra tùy chọn.       */
+/*   - err, err_sz: bộ đệm thông báo lỗi nếu bị chặn.                           */
+/* Đầu ra: 1 nếu lượt thi hợp lệ và đang mở; 0 nếu vi phạm.                     */
+/* Quy tắc:                                                                     */
+/*   - Chỉ chủ nhân lượt thi mới được thao tác (khi cli->user_id > 0).          */
+/*   - Lượt thi phải đang IN_PROGRESS và phòng chưa ENDED/CANCELLED.            */
+/*   - Áp dụng ân hạn 2 giây (SUBMIT_GRACE_PERIOD_SEC) cho cả ends_epoch và     */
+/*     deadline_epoch; quá hạn phòng sẽ gọi finish_room_by_id(room_id, 1).      */
+/* ---------------------------------------------------------------------------- */
 static int check_active_attempt(ClientSession *cli, const json_t *req, int attempt_id,
                                 int *out_owner_uid, int *out_room_id,
                                 char *out_mode, int mode_sz,
@@ -297,6 +371,7 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
         return 0;
     }
 
+    /* Cột SELECT: 0=user_id, 1=room_id, 2=status, 3=deadline_epoch, 4=mode */
     sqlite3_stmt *stmt = db_prepare(
         "SELECT ea.user_id, ea.room_id, ea.status, ea.deadline_epoch, r.mode "
         "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
@@ -338,6 +413,7 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
             rends = db_read_int(stmt, 1);
         }
         db_close_stmt(stmt);
+        /* Nếu phòng RUNNING quá ends_epoch + 2s thì tự đóng phòng luôn tại đây */
         if (strcmp(rstatus, "RUNNING") == 0 && rends > 0 && now_epoch > rends + SUBMIT_GRACE_PERIOD_SEC) {
             finish_room_by_id(room_id, 1);
             snprintf(err, err_sz, "Phòng thi đã kết thúc, không thể nộp thêm đáp án");
@@ -366,6 +442,20 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
 }
 
 /* Lưu đáp án của 1 câu hỏi vào bảng attempt_answer_options (SINGLE_CHOICE / MULTIPLE_CHOICE) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_attempt_submit_answer                                            */
+/* Mục đích: Lưu đáp án của 1 câu vào bảng chuẩn 1NF attempt_answer_options.    */
+/* Đầu vào: req chứa 'attemptId', 'questionId' và 'selectedOptionIds[]' (ưu     */
+/*   tiên cho MULTIPLE_CHOICE, tối đa 32, tự khử trùng) hoặc 'selectedOptionId'*/
+/*   (0 nghĩa là xóa trắng đáp án câu đó).                                      */
+/* Đầu ra: 1 và *out = {saved:true, answeredAt: ISO|null}; 0 nếu lỗi.          */
+/* Chống gian lận (defense-in-depth song song composite FK trong SQLite):       */
+/*   - Chặn questionId không thuộc đề thi của attemptId.                        */
+/*   - Chặn SINGLE_CHOICE gửi > 1 phương án.                                    */
+/*   - Chặn optionId không thuộc questionId này.                                */
+/* Transaction: DELETE cũ -> INSERT mới -> UPDATE answered_at (BEGIN IMMEDIATE).*/
+/* Broadcast: Đẩy ANSWER_PROGRESS (answeredCount/totalQuestions) cho giáo viên. */
+/* ---------------------------------------------------------------------------- */
 int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
@@ -380,6 +470,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    /* Chuẩn hóa đầu vào: gom mảng selectedOptionIds (hoặc id đơn) và khử trùng */
     int sel_ids[32];
     int sel_cnt = 0;
     json_t *sel_arr = json_object_get(req, "selectedOptionIds");
@@ -441,6 +532,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
 
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
+    /* Ghi đè toàn bộ lựa chọn của câu hỏi trong 1 transaction nguyên tử */
     db_run_sql("BEGIN IMMEDIATE;");
     sqlite3_stmt *del = db_prepare(
         "DELETE FROM attempt_answer_options WHERE attempt_id = ? AND question_id = ?;");
@@ -463,6 +555,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
             return 0;
         }
     }
+    /* Bỏ chọn hết đáp án thì đặt answered_at về SQL NULL */
     sqlite3_stmt *upd = db_prepare(
         "UPDATE attempt_answers SET answered_at = ? WHERE attempt_id = ? AND question_id = ?;");
     if (sel_cnt > 0) db_set_text(upd, 1, now_iso);
@@ -476,8 +569,9 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
     }
     db_run_sql("COMMIT;");
 
-    /* Nếu là bài thi trong phòng: chỉ ghi log chọn đáp án cho thi chính thức (EXAM), luyện tập không lưu log */
+    /* Chỉ ghi log ANSWER_CHANGE cho phòng EXAM; PRACTICE không lưu log */
     if (room_id > 0) {
+        /* Chỉ phòng EXAM ghi audit log; phòng PRACTICE không sinh log rác */
         if (strcmp(attempt_mode, "EXAM") == 0) {
             const char *ip = "127.0.0.1";
             if (cli) ip = cli->ip_address;
@@ -502,6 +596,7 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
             log_activity(owner_uid, "ANSWER_CHANGE", room_id, attempt_id, ip, meta);
         }
 
+        /* Đếm tiến độ theo số câu đã có ít nhất 1 lựa chọn để đẩy realtime */
         sqlite3_stmt *t_st = db_prepare("SELECT COUNT(*) FROM attempt_answers WHERE attempt_id = ?;");
         db_set_int(t_st, 1, attempt_id);
         int total_q = db_get_int_and_close(t_st);
@@ -527,6 +622,12 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
 }
 
 /* Bật/tắt cờ đánh dấu xem lại (flag) cho 1 câu hỏi trong lượt làm bài */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_attempt_toggle_flag                                              */
+/* Mục đích: Bật hoặc tắt cờ đánh dấu xem lại (is_flagged) cho 1 câu trong đề.  */
+/* Đầu vào: req chứa 'attemptId', 'questionId', 'isFlagged' (bool/0/1).         */
+/* Đầu ra: 1 và *out = {isFlagged: bool}; 0 nếu lượt thi không còn hoạt động.   */
+/* ---------------------------------------------------------------------------- */
 int handle_attempt_toggle_flag(ClientSession *cli, const json_t *req,
                                json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);
@@ -551,6 +652,14 @@ int handle_attempt_toggle_flag(ClientSession *cli, const json_t *req,
 }
 
 /* Ghi nhận sự kiện sinh viên chuyển tab/rời cửa sổ thi rồi báo realtime cho giáo viên */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_attempt_tab_switch                                               */
+/* Mục đích: Ghi nhận sự kiện SV rời tab/cửa sổ thi để phục vụ giám sát gian lận*/
+/* Đầu vào: req chứa 'attemptId'.                                               */
+/* Đầu ra: 1 và *out = {logged: true}; 0 nếu lượt thi không hợp lệ.             */
+/* Nghiệp vụ: Chỉ ghi log TAB_SWITCH và broadcast khi phòng ở chế độ EXAM;      */
+/*   phòng PRACTICE vẫn trả {logged: true} nhưng không ghi log hay cảnh báo.   */
+/* ---------------------------------------------------------------------------- */
 int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
                               json_t **out, char *err, int err_sz) {
     int attempt_id = jint(req, "attemptId", 0);

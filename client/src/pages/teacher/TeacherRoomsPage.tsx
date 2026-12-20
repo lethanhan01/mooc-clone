@@ -1,3 +1,19 @@
+/**
+ * @file TeacherRoomsPage.tsx
+ * @route `/teacher/rooms` (đồng thời là trang đích mặc định khi chuyển hướng từ `/teacher`).
+ *
+ * Vai trò nghiệp vụ:
+ * - Màn hình trung tâm quản lý toàn bộ danh sách phòng thi và phòng luyện tập của giáo viên.
+ * - Hỗ trợ tạo phòng mới, làm mới danh sách thủ công, lọc theo trạng thái (`Tất cả`, `Chờ thi`, `Đang thi`, `Đã kết thúc`)
+ *   và tìm kiếm nhanh theo tên phòng, mã phòng (`id` hoặc `#id`) hoặc tên chủ phòng.
+ * - Mỗi phòng được trình bày qua component con `TeacherApiRoomCard`.
+ *
+ * API / TanStack Query / Mutation sử dụng:
+ * - `useRoomsListQuery()` -> gọi `GATEWAY_OPCODES.ROOM_LIST_REQ` trả về `RoomSummaryDto[]`.
+ *
+ * Sự kiện realtime liên quan:
+ * - Không đăng ký broadcast PUSH trực tiếp; giáo viên có thể bấm nút "Làm mới" (`refetch`) hoặc quay lại để cập nhật cache.
+ */
 import { useState } from 'react'
 import { Plus, RefreshCw, Search } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
@@ -8,8 +24,14 @@ import { Heading, Text } from '@/components/ui/Typography'
 import { useRoomsListQuery } from '@/api'
 import { TeacherApiRoomCard } from './TeacherApiRoomCard'
 
+/**
+ * Khóa bộ lọc trạng thái phòng thi trên thanh điều hướng tab/pill.
+ */
 export type RoomFilterKey = 'all' | 'waiting' | 'in_progress' | 'finished'
 
+/**
+ * Danh sách các nút bộ lọc trạng thái phòng thi hiển thị cho giáo viên.
+ */
 const FILTERS: Array<{ id: RoomFilterKey; label: string }> = [
   { id: 'all', label: 'Tất cả' },
   { id: 'waiting', label: 'Chờ thi' },
@@ -17,12 +39,27 @@ const FILTERS: Array<{ id: RoomFilterKey; label: string }> = [
   { id: 'finished', label: 'Đã kết thúc' },
 ]
 
+/**
+ * Trang danh sách phòng thi của giáo viên kèm thanh tìm kiếm và lọc trạng thái.
+ *
+ * @param Không nhận props (đọc danh sách phòng qua `useRoomsListQuery`).
+ * @returns Giao diện gồm header hành động (Tạo phòng / Làm mới / Tìm kiếm), dãy nút lọc trạng thái và danh sách `TeacherApiRoomCard`.
+ *
+ * Thuật toán:
+ * 1. Tải toàn bộ danh sách phòng từ Server C11.
+ * 2. Lọc mảng `rooms` trực tiếp ở client qua 2 bước:
+ *    - Khớp trạng thái (`filter`), hỗ trợ cả tên mới (`WAITING`/`RUNNING`/`ENDED`) lẫn giá trị cũ (`waiting`/`in_progress`/`finished`).
+ *    - Khớp từ khóa `query` không phân biệt hoa/thường theo `roomName`, `String(id)`, `#id`, hoặc `ownerDisplayName`.
+ */
 export default function TeacherRoomsPage() {
   const { data: rooms = [], isLoading, refetch } = useRoomsListQuery()
+  // Trạng thái bộ lọc tab đang kích hoạt và chuỗi từ khóa tìm kiếm tức thời.
   const [filter, setFilter] = useState<RoomFilterKey>('all')
   const [query, setQuery] = useState('')
 
+  // Kết hợp lọc theo trạng thái phòng và tìm kiếm văn bản trên mảng dữ liệu đã cache.
   const filtered = rooms.filter((r) => {
+    // Bước 1: So khớp trạng thái (chuẩn hóa chữ hoa để tương thích ngược với dữ liệu cũ).
     const statusUpper = r.status?.toUpperCase()
     if (filter === 'waiting' && statusUpper !== 'WAITING' && r.status !== 'waiting') return false
     if (filter === 'in_progress' && statusUpper !== 'RUNNING' && r.status !== 'in_progress') {
@@ -30,6 +67,7 @@ export default function TeacherRoomsPage() {
     }
     if (filter === 'finished' && statusUpper !== 'ENDED' && r.status !== 'finished') return false
 
+    // Bước 2: Nếu ô tìm kiếm trống thì giữ lại phòng; ngược lại kiểm tra khớp tên, mã phòng hoặc chủ phòng.
     const q = query.trim().toLowerCase()
     if (!q) return true
     return (
@@ -87,6 +125,7 @@ export default function TeacherRoomsPage() {
         </Flex>
       </VStack>
 
+      {/* Thanh nút lọc nhanh theo trạng thái vòng đời phòng thi */}
       <Flex as="nav" aria-label="Lọc trạng thái" wrap="wrap" gap={2}>
         {FILTERS.map((f) => (
           <Button
@@ -101,6 +140,7 @@ export default function TeacherRoomsPage() {
         ))}
       </Flex>
 
+      {/* Vùng hiển thị danh sách phòng thi sau khi lọc hoặc thẻ trạng thái rỗng */}
       <section aria-label="Danh sách phòng thi hệ thống" className="space-y-2.5">
         <Heading level={2} size="xs" className="text-fg-secondary">
           Danh sách phòng thi ({filtered.length})

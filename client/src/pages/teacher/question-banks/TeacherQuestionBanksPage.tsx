@@ -1,3 +1,23 @@
+/**
+ * @file TeacherQuestionBanksPage.tsx
+ * @route `/teacher/question-banks`
+ *
+ * Vai trò nghiệp vụ:
+ * - Trang danh sách ngân hàng câu hỏi lọc theo từng học kỳ (`selectedSemesterId`) theo mô hình 1 môn học — 1 ngân hàng (schema v2).
+ * - Cho phép mở form inline để tạo nhanh một môn học mới kèm ngân hàng câu hỏi tương ứng (Server tự tạo kỳ mặc định HK1 nếu chưa có kỳ nào).
+ * - Điều hướng tới chi tiết ngân hàng, thêm câu hỏi lẻ, nạp câu hỏi từ Excel, trang quản lý Kỳ học & Môn học,
+ *   và xóa môn học + ngân hàng (các câu hỏi cũ được lưu trữ ở trạng thái `ARCHIVED`).
+ * - Lưu ý thực tế code hiện tại: trang này KHÔNG có chức năng nhân bản (clone) ngân hàng câu hỏi.
+ *
+ * API / TanStack Query / Mutation sử dụng:
+ * - `useAcademicCatalogQuery()` -> lấy danh sách học kỳ để đổ dropdown và tự chọn kỳ hiện tại.
+ * - `useBanksListQuery({ semesterId })` -> gọi `BANK_LIST_REQ` lấy danh sách ngân hàng trong kỳ đang chọn.
+ * - `useCreateSubjectMutation()` -> gọi `BANK_MUTATE_REQ` (`action: 'create-subject'`) tạo cặp môn + ngân hàng 1-1.
+ * - `useDeleteBankMutation()` -> gọi `BANK_MUTATE_REQ` (`action: 'delete-bank'`) gỡ bỏ ngân hàng và môn học tương ứng.
+ *
+ * Sự kiện realtime liên quan:
+ * - Không đăng ký broadcast PUSH; cập nhật qua invalidate cache (`academic.all`, `banks.all`, `questions.all`).
+ */
 import { useEffect, useState } from "react";
 import { BookOpen, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -17,11 +37,26 @@ import {
 } from "@/api";
 import { toast } from "@/utils/toast";
 
+/**
+ * Trang quản lý danh sách ngân hàng câu hỏi theo học kỳ cho giáo viên.
+ *
+ * @param Không nhận props (tự đọc dữ liệu học kỳ và danh sách ngân hàng từ TanStack Query).
+ * @returns Giao diện gồm header chọn kỳ học + nút tạo nhanh, form inline tạo môn & ngân hàng 1-1, danh sách thẻ ngân hàng và `ConfirmDialog` xác nhận xóa.
+ *
+ * Thuật toán:
+ * 1. Tải danh sách học kỳ (`semesters`) và dùng `useEffect` duy trì `selectedSemesterId` hợp lệ (ưu tiên `isCurrent`).
+ * 2. Gọi `useBanksListQuery` truyền `semesterId` (nếu `> 0`) để backend chỉ trả ngân hàng thuộc kỳ đó.
+ * 3. Form tạo nhanh validate bắt buộc mã môn & tên môn, chuẩn hóa mã môn viết hoa, tách `tags` bởi dấu phẩy.
+ * 4. Xóa ngân hàng qua `ConfirmDialog` (server lưu trữ câu hỏi cũ thành `ARCHIVED` thay vì mất lịch sử đề thi).
+ */
 export default function TeacherQuestionBanksPage() {
+  // Lấy danh mục học vụ để lấy danh sách học kỳ cho bộ lọc.
   const { data: catalog } = useAcademicCatalogQuery();
   const semesters = catalog?.semesters ?? [];
+  // ID kỳ học đang chọn để lọc danh sách ngân hàng (0 = chưa có/chưa chọn kỳ).
   const [selectedSemesterId, setSelectedSemesterId] = useState<number>(0);
 
+  // Tự động chọn kỳ hiện tại (`isCurrent`) hoặc kỳ đầu tiên khi danh sách kỳ thay đổi/bị xóa.
   useEffect(() => {
     if (semesters.length === 0) {
       setSelectedSemesterId(0);
@@ -34,12 +69,14 @@ export default function TeacherQuestionBanksPage() {
     }
   }, [semesters, selectedSemesterId]);
 
+  // Chỉ truyền bộ lọc `{ semesterId }` khi đã có ID hợp lệ > 0.
   const { data: banks = [], isLoading } = useBanksListQuery(
     selectedSemesterId > 0 ? { semesterId: selectedSemesterId } : undefined,
   );
   const createSubjectMutation = useCreateSubjectMutation();
   const deleteBankMutation = useDeleteBankMutation();
 
+  // State điều khiển hộp thoại xác nhận xóa và form inline thêm môn + ngân hàng mới.
   const [deleteBankId, setDeleteBankId] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [subjCode, setSubjCode] = useState("");
@@ -49,9 +86,21 @@ export default function TeacherQuestionBanksPage() {
   const [tags, setTags] = useState("");
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
 
+  // Tìm bản ghi học kỳ tương ứng để hiển thị thông báo ngữ cảnh bên trong form tạo nhanh.
   const activeSemester =
     semesters.find((s) => s.id === selectedSemesterId) ?? null;
 
+  /**
+   * Kiểm tra và gửi yêu cầu tạo đồng thời Môn học + Ngân hàng câu hỏi 1-1.
+   *
+   * @param e Sự kiện submit của thẻ `<Form>`.
+   * @returns Promise hoàn tất sau khi hiện toast, đóng form và reset toàn bộ trường nhập liệu.
+   *
+   * Thuật toán:
+   * 1. Validate bắt buộc `subjCode` và `subjName`.
+   * 2. Chuẩn hóa mã môn thành chữ hoa; khoa mặc định `'CNTT'`; tách chuỗi `tags` theo dấu phẩy và loại phần tử rỗng.
+   * 3. Truyền `semesterId` nếu có (nếu chưa có kỳ học nào, Server C11 tự tạo kỳ mặc định HK1).
+   */
   async function handleCreateSubjectAndBank(e: React.FormEvent) {
     e.preventDefault();
     const next: Record<string, string | undefined> = {};
@@ -61,6 +110,7 @@ export default function TeacherQuestionBanksPage() {
     if (Object.keys(next).length > 0) return;
 
     try {
+      // Backend C11 tạo nguyên tử cặp (subject, question_bank) theo quan hệ 1-1.
       const created = await createSubjectMutation.mutateAsync({
         code: subjCode.trim().toUpperCase(),
         name: subjName.trim(),
@@ -75,6 +125,7 @@ export default function TeacherQuestionBanksPage() {
       toast.success(
         `Đã tạo môn ${created.code} — ${created.name} kèm ngân hàng câu hỏi`,
       );
+      // Đóng form và reset state về mặc định sau khi tạo thành công.
       setShowCreate(false);
       setSubjCode("");
       setSubjName("");
@@ -134,6 +185,7 @@ export default function TeacherQuestionBanksPage() {
         </div>
       </header>
 
+      {/* Form inline tạo nhanh cặp Môn học & Ngân hàng câu hỏi 1-1 trong kỳ đang chọn */}
       {showCreate && (
         <Card
           as="section"
@@ -223,6 +275,7 @@ export default function TeacherQuestionBanksPage() {
         </Card>
       )}
 
+      {/* Danh sách thẻ ngân hàng câu hỏi hoặc trạng thái đang tải / rỗng */}
       {isLoading ? (
         <PageStateCard message="Đang tải danh sách ngân hàng câu hỏi..." />
       ) : banks.length === 0 ? (
@@ -293,6 +346,7 @@ export default function TeacherQuestionBanksPage() {
           ))}
         </ul>
       )}
+      {/* Hộp thoại xác nhận xóa ngân hàng và môn học (câu hỏi cũ chuyển sang ARCHIVED) */}
       <ConfirmDialog
         open={Boolean(deleteBankId)}
         onClose={() => setDeleteBankId(null)}

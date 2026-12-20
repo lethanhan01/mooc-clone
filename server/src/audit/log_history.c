@@ -1,10 +1,34 @@
+/* ========================================================================= */
+/* Tệp: server/src/audit/log_history.c                                       */
+/* Tầng: Audit & History (Ghi nhật ký giám sát và đọc lịch sử làm bài thi)   */
+/* Mục đích:                                                                 */
+/*   - Ghi đồng thời audit log vào bảng audit_logs (SQLite) và logs/server.  */
+/*   - Ghi sự kiện ONLINE khi sinh viên quay lại phòng EXAM sau OFFLINE.     */
+/*   - Trả danh sách nhật ký (toàn hệ thống hoặc lọc theo roomId).           */
+/*   - Trả lịch sử thi/luyện tập của chính sinh viên trong 1 truy vấn SQL.   */
+/* Lưu ý đa luồng: Các hàm trong tệp phải được gọi khi giữ g_db_mutex.       */
+/* Phụ thuộc: db.h, handlers.h, server.h, <stdio.h>, <string.h>.             */
+/* ========================================================================= */
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
 #include <stdio.h>
 #include <string.h>
 
-/* Ghi 1 dòng nhật ký hoạt động vào cả bảng audit_logs (SQLite chuẩn FK) lẫn file logs/server.log */
+/* ------------------------------------------------------------------------- */
+/* Hàm: log_activity                                                         */
+/* Mục đích: Ghi 1 sự kiện kiểm toán kép vào bảng audit_logs và server.log.  */
+/* Đầu vào:                                                                  */
+/*   - actor_user_id: ID người thao tác (<= 0 lưu SQL NULL cho đúng FK).     */
+/*   - action: Mã hành động (NULL hoặc rỗng thì thoát ngay không ghi).       */
+/*   - room_id: ID phòng thi liên quan (<= 0 lưu SQL NULL).                  */
+/*   - attempt_id: ID lượt làm bài liên quan (<= 0 lưu SQL NULL).            */
+/*   - ip_address: IP client (NULL/rỗng mặc định thành "127.0.0.1").         */
+/*   - metadata_text: Chuỗi ghi chú bổ sung (NULL đổi thành "").             */
+/* Đầu ra: Không (void).                                                     */
+/* Lưu ý FK: Dùng db_set_int_or_null() cho 3 khóa ngoại tùy chọn để giá trị  */
+/*   0 không làm SQLite từ chối INSERT khi bật PRAGMA foreign_keys=ON.       */
+/* ------------------------------------------------------------------------- */
 void log_activity(int actor_user_id, const char *action, int room_id,
                   int attempt_id, const char *ip_address, const char *metadata_text) {
     if (!action || !action[0]) return;
@@ -15,6 +39,7 @@ void log_activity(int actor_user_id, const char *action, int room_id,
     const char *meta = metadata_text;
     if (!meta) meta = "";
 
+    /* Kênh 1: Ghi vào bảng SQLite audit_logs để tra cứu và hiển thị UI. */
     sqlite3_stmt *st = db_prepare(
         "INSERT INTO audit_logs (actor_user_id, action, room_id, attempt_id, "
         "ip_address, metadata, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?);");
@@ -27,6 +52,7 @@ void log_activity(int actor_user_id, const char *action, int room_id,
     db_set_text(st, 7, now_iso);
     db_run_and_close(st);
 
+    /* Kênh 2: Ghi nối thêm vào tệp văn bản logs/server.log để đối chiếu nhanh.*/
     FILE *f = fopen("logs/server.log", "a");
     if (f) {
         fprintf(f, "[%s] user=%d action=%s room=%d attempt=%d ip=%s meta=%s\n",
@@ -35,12 +61,27 @@ void log_activity(int actor_user_id, const char *action, int room_id,
     }
 }
 
-/* Nếu sinh viên đang thi chính thức (EXAM) mà log gần nhất là OFFLINE thì ghi thêm log ONLINE */
+/* ------------------------------------------------------------------------- */
+/* Hàm: log_student_online_if_needed                                         */
+/* Mục đích: Ghi nhận sự kiện ONLINE khi sinh viên kết nối lại trong lúc thi */
+/*   chính thức (mode='EXAM', status='IN_PROGRESS') sau khi bị OFFLINE.      */
+/* Đầu vào:                                                                  */
+/*   - user_id: ID sinh viên (<= 0 sẽ bỏ qua ngay).                          */
+/*   - ip_address: Địa chỉ IP hiện tại của sinh viên.                        */
+/* Đầu ra: Không (void).                                                     */
+/* Thuật toán:                                                               */
+/*   1. Tìm lượt thi EXAM IN_PROGRESS mới nhất: cột 0 = ea.id, 1 = ea.room_id*/
+/*   2. Đọc log mới nhất thuộc {'OFFLINE','ONLINE'} của (room_id, user_id)   */
+/*      (tận dụng index ix_audit_logs_room_actor_action; cột 0 = action).    */
+/*   3. Chỉ gọi log_activity("ONLINE", ...) nếu trạng thái gần nhất là       */
+/*      "OFFLINE", tránh sinh hàng loạt log ONLINE dư thừa.                  */
+/* ------------------------------------------------------------------------- */
 void log_student_online_if_needed(int user_id, const char *ip_address) {
     if (user_id <= 0) {
         return;
     }
 
+    /* Bước 1: Kiểm tra sinh viên có lượt thi EXAM nào đang diễn ra không. */
     sqlite3_stmt *st = db_prepare(
         "SELECT ea.id, ea.room_id "
         "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
@@ -58,6 +99,7 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
         return;
     }
 
+    /* Bước 2: Xem sự kiện mất/có mạng gần nhất (cột 0 = a.action). */
     st = db_prepare(
         "SELECT action FROM audit_logs "
         "WHERE room_id = ? AND actor_user_id = ? AND action IN ('OFFLINE', 'ONLINE') "
@@ -67,6 +109,7 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
     int was_offline = (db_next_row(st) && strcmp(db_read_text(st, 0), "OFFLINE") == 0);
     db_close_stmt(st);
 
+    /* Bước 3: Chỉ chuyển trạng thái OFFLINE -> ONLINE một lần. */
     if (was_offline) {
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
@@ -74,7 +117,21 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
     }
 }
 
-/* Lấy nhật ký hoạt động mới nhất (lọc theo room_id dùng index ix_audit_logs_room_id) */
+/* ------------------------------------------------------------------------- */
+/* Hàm: handle_get_audit_logs                                                */
+/* Mục đích: Truy vấn danh sách nhật ký từ bảng audit_logs (LEFT JOIN users).*/
+/* Đầu vào JSON (req):                                                       */
+/*   - "roomId" (tùy chọn):                                                  */
+/*     * > 0: lọc theo phòng (dùng ix_audit_logs_room_id), tối đa 2000 dòng. */
+/*     * có khóa nhưng <= 0: trả ngay mảng rỗng [] (tránh lộ log toàn hệ).   */
+/*     * không truyền: lấy 200 dòng mới nhất toàn hệ thống.                  */
+/* Đầu ra: 1 kèm *out là mảng JSON các bản ghi log (router.c json_decref).   */
+/* Ánh xạ cột SELECT:                                                        */
+/*   0=id, 1=actor_user_id, 2=display_name, 3=action, 4=room_id,             */
+/*   5=attempt_id, 6=ip_address, 7=metadata, 8=occurred_at.                  */
+/* Lưu ý quyền: Hàm hiện không gọi require_uid/require_teacher; quyền gọi do */
+/*   phía UI/luồng nghiệp vụ kiểm soát.                                      */
+/* ------------------------------------------------------------------------- */
 int handle_get_audit_logs(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
     (void)cli;
@@ -87,6 +144,7 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
         room_id = jint(req, "roomId", 0);
     }
 
+    /* Dùng LEFT JOIN users để vẫn giữ log khi actor_user_id NULL/đã xóa. */
     sqlite3_stmt *st = NULL;
     if (room_id > 0) {
         st = db_prepare(
@@ -97,6 +155,7 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
             "ORDER BY a.id DESC LIMIT 2000;");
         db_set_int(st, 1, room_id);
     } else if (has_room_filter) {
+        /* Có truyền roomId nhưng không hợp lệ (<= 0) -> trả [] ngay. */
         *out = json_array();
         return *out != NULL;
     } else {
@@ -116,7 +175,7 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
         else jset_int(row, "actorUserId", db_read_int(st, 1));
         jset_str(row, "actorDisplayName", db_read_text(st, 2));
         jset_str(row, "action", db_read_text(st, 3));
-        /* Giữ tương thích JSON AuditLogResponse: suy ra entityType/entityId từ room_id */
+        /* Giữ tương thích AuditLogResponse: suy ra entityType/entityId từ room_id.*/
         jset_str(row, "entityType", rid > 0 ? "EXAM_ROOM" : "");
         if (rid > 0) jset_int(row, "entityId", rid);
         else jset_str(row, "entityId", NULL);
@@ -134,7 +193,23 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
     return *out != NULL;
 }
 
-/* Lấy lịch sử thi/luyện tập của sinh viên bằng 1 truy vấn SQL (đọc snapshot, không N+1) */
+/* ------------------------------------------------------------------------- */
+/* Hàm: handle_get_my_attempts                                               */
+/* Mục đích: Lấy toàn bộ lịch sử làm bài của chính sinh viên đang đăng nhập. */
+/* Đầu vào: cli, req (dùng xác thực danh tính qua require_uid).              */
+/* Đầu ra: 1 kèm *out = {"items": [...]} (router.c giải phóng); 0 nếu chưa   */
+/*   đăng nhập.                                                              */
+/* Thiết kế hiệu năng: Dùng 1 câu SQL duy nhất với snapshot cột sẵn trên     */
+/*   exam_attempts và subquery tương quan (tránh bài toán N+1 query).        */
+/* Ánh xạ cột SELECT:                                                        */
+/*   0=ea.id, 1=ea.room_id, 2=r.name, 3=r.topic, 4=r.mode, 5=ea.status,      */
+/*   6=ea.started_at, 7=ea.submitted_at (NULL nếu chưa nộp),                 */
+/*   8=total_questions (snapshot hoặc đếm attempt_answers),                  */
+/*   9=answered (số question_id phân biệt đã chọn trong attempt_answer_opts),*/
+/*   10=correct_count (mặc định 0), 11=score10 (mặc định 0.0).               */
+/* Bảo mật điểm: Nếu bài chưa kết thúc (khác SUBMITTED/AUTO_SUBMITTED), ép   */
+/*   correctCount, wrongCount, score10, correctPercent về 0 để không lộ điểm.*/
+/* ------------------------------------------------------------------------- */
 int handle_get_my_attempts(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
     int user_id = 0;
@@ -164,9 +239,11 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
         const char *submitted_at = db_is_null(st, 7) ? NULL : db_read_text(st, 7);
         int total = db_read_int(st, 8);
         int answered = db_read_int(st, 9);
+        /* Chỉ công bố kết quả điểm số khi bài thi đã nộp hoặc tự động nộp. */
         int is_finished = (strcmp(status, "SUBMITTED") == 0 || strcmp(status, "AUTO_SUBMITTED") == 0);
         int correct = is_finished ? (int)db_read_int(st, 10) : 0;
         double score10 = is_finished ? db_read_double(st, 11) : 0.0;
+        /* Chặn âm phòng trường hợp snapshot bất thường (answered < correct). */
         int wrong = is_finished ? (answered - correct) : 0;
         if (wrong < 0) {
             wrong = 0;
@@ -193,6 +270,7 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
     db_close_stmt(st);
 
     *out = json_object();
+    /* jset_obj chuyển quyền sở hữu mảng items vào *out. */
     jset_obj(*out, "items", items);
     return *out != NULL;
 }

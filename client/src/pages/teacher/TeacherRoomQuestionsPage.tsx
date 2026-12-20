@@ -1,3 +1,22 @@
+/**
+ * @file TeacherRoomQuestionsPage.tsx
+ * @route `/teacher/rooms/:roomId/questions`
+ *
+ * Vai trò nghiệp vụ:
+ * - Giao diện soạn và quản lý nhanh câu hỏi trắc nghiệm gắn với bối cảnh một phòng thi (`room.id`, `room.bankId`, `room.topic`).
+ * - Bố cục 2 cột: bên trái là danh sách câu hỏi hiện có (lọc ưu tiên theo `room.topic`), bên phải là form soạn/xem câu hỏi.
+ * - Lưu ý kỹ thuật thực tế trong code hiện tại: nút "Lưu câu hỏi vào CSDL" gọi `useCreateQuestionMutation()`
+ *   (tạo bản ghi câu hỏi mới trong `room.bankId`), KHÔNG gọi `useUpdateQuestionMutation()` ngay cả khi đang mở một câu có sẵn.
+ *
+ * API / TanStack Query / Mutation sử dụng:
+ * - `useRoomDetailQuery(roomId)` -> tải thông tin phòng (chủ đề, `bankId`, lịch mở phòng; có polling thích ứng mặc định).
+ * - `useQuestionsListQuery()` -> tải toàn bộ câu hỏi từ `ROOM_LIST_REQ` (`type: 'questions'`).
+ * - `useCreateQuestionMutation()` -> lưu câu hỏi mới vào SQLite qua `ROOM_CREATE_REQ`.
+ * - `useDeleteQuestionMutation()` -> xóa câu hỏi đã chọn khỏi SQLite qua `ROOM_CREATE_REQ` (`action: 'delete'`).
+ *
+ * Sự kiện realtime liên quan:
+ * - Không đăng ký broadcast PUSH trực tiếp; đồng bộ lại qua invalidate `queryKeys.questions.all` và `queryKeys.banks.all`.
+ */
 import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
@@ -33,16 +52,34 @@ import { formatDateTime } from '@/utils/date'
 import type { QuestionResponse } from '@/types'
 import { toast } from '@/utils/toast'
 
+/**
+ * Cấu trúc state nháp (`draft`) của câu hỏi đang được chọn hoặc tạo mới trên màn hình soạn đề theo phòng.
+ */
 interface RoomQuestionDraft {
+  /** ID câu hỏi trong SQLite (undefined khi đang soạn câu hỏi mới). */
   id?: number
+  /** Nội dung đề bài câu hỏi trắc nghiệm. */
   content: string
+  /** Chủ đề kiến thức của câu hỏi. */
   topic: string
+  /** Mức độ khó chuẩn hóa (`EASY` | `MEDIUM` | `HARD`). */
   difficulty: EditorDifficulty
+  /** Dạng câu hỏi (`SINGLE_CHOICE` | `MULTIPLE_CHOICE`). */
   type: EditorQuestionType
+  /** Cờ đánh dấu hệ thống vừa tự nâng từ 1 đáp án lên nhiều đáp án do người dùng tick > 1 ô đúng. */
   autoPromotedMulti: boolean
+  /** Danh sách phương án trả lời tạm thời (2 đến 8 phương án). */
   options: QuestionOptionDraft[]
 }
 
+/**
+ * Tạo bản nháp câu hỏi rỗng mặc định (4 phương án, đáp án A được tick đúng sẵn).
+ *
+ * @param topic Chủ đề mặc định (lấy theo `room.topic`, fallback `'Mạng máy tính'`).
+ * @returns Đối tượng `RoomQuestionDraft` mới chưa có `id`.
+ *
+ * Thuật toán: Gọi `createOptionDrafts(undefined)` để khởi tạo 4 đáp án mặc định kèm khóa React ổn định.
+ */
 const emptyDraft = (topic = 'Mạng máy tính'): RoomQuestionDraft => ({
   content: '',
   topic,
@@ -52,6 +89,14 @@ const emptyDraft = (topic = 'Mạng máy tính'): RoomQuestionDraft => ({
   options: createOptionDrafts(undefined),
 })
 
+/**
+ * Chuyển đổi một câu hỏi đọc từ API (`QuestionResponse`) sang dạng state nháp có thể chỉnh sửa.
+ *
+ * @param q Bản ghi câu hỏi từ Server C11.
+ * @returns Đối tượng `RoomQuestionDraft` đã chuẩn hóa `difficulty`, `type` và mảng `options`.
+ *
+ * Thuật toán: Dùng `toEditorQuestionType`, `toEditorDifficulty`, `createOptionDrafts` để đảm bảo dữ liệu hợp lệ cho form.
+ */
 function toDraft(q: QuestionResponse): RoomQuestionDraft {
   const type = toEditorQuestionType(q.questionType)
   return {
@@ -65,6 +110,18 @@ function toDraft(q: QuestionResponse): RoomQuestionDraft {
   }
 }
 
+/**
+ * Trang quản lý nhanh danh sách câu hỏi và soạn thêm câu hỏi trong ngữ cảnh một phòng thi.
+ *
+ * @param Không nhận props (đọc `roomId` từ URL params).
+ * @returns Giao diện split-view (danh sách câu hỏi bên trái, form nhập/xóa bên phải) kèm `ConfirmDialog`.
+ *
+ * Thuật toán:
+ * 1. Lọc `allQuestions` theo chuỗi con `room.topic` (không phân biệt hoa/thường); nếu không có câu nào khớp thì hiển thị toàn bộ `allQuestions`.
+ * 2. Xác định câu đang chỉnh (`selected`): ưu tiên `draft` (người dùng đang sửa dở), nếu chưa có thì chuyển `selectedId` (hoặc phần tử đầu) qua `toDraft`.
+ * 3. `patchDraft` gộp từng thay đổi nhỏ vào `draft` mà không làm mất các trường còn lại.
+ * 4. Khi bấm lưu (`handleSave`): validate tối thiểu (có nội dung, có ít nhất 1 đáp án có chữ, có ít nhất 1 đáp án đúng) rồi gọi `createQuestionMutation`.
+ */
 export default function TeacherRoomQuestionsPage() {
   const { roomId = '' } = useParams()
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId)
@@ -72,10 +129,14 @@ export default function TeacherRoomQuestionsPage() {
   const createQuestionMutation = useCreateQuestionMutation()
   const deleteQuestionMutation = useDeleteQuestionMutation()
 
+  // ID câu hỏi đang chọn ở cột bên trái.
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  // State nháp đang chỉnh sửa; khác null khi người dùng đã gõ sửa hoặc bấm "Thêm câu mới".
   const [draft, setDraft] = useState<RoomQuestionDraft | null>(null)
+  // ID câu hỏi đang chờ xác nhận xóa vĩnh viễn.
   const [deleteId, setDeleteId] = useState<number | null>(null)
 
+  // Lọc danh sách câu hỏi liên quan đến chủ đề phòng thi (fallback về tất cả nếu chưa có câu khớp).
   const roomTopic = room?.topic
   const questions = useMemo(() => {
     if (!roomTopic) return allQuestions
@@ -83,6 +144,7 @@ export default function TeacherRoomQuestionsPage() {
     return matching.length > 0 ? matching : allQuestions
   }, [allQuestions, roomTopic])
 
+  // Xác định dữ liệu hiển thị trong form: ưu tiên bản nháp đang chỉnh, sau đó đến câu đang chọn hoặc câu đầu tiên.
   const selected = useMemo(() => {
     if (draft) return draft
     const found = selectedId ? questions.find((q) => q.id === selectedId) : questions[0]
@@ -94,16 +156,35 @@ export default function TeacherRoomQuestionsPage() {
     return <PageStateCard message={`Không tìm thấy phòng thi với mã ${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
+  /**
+   * Cập nhật từng phần (shallow merge) vào state `draft` hiện tại.
+   *
+   * @param patch Các trường muốn cập nhật của `RoomQuestionDraft`.
+   * @returns Side-effect: khởi tạo `draft` từ `prev ?? selected ?? emptyDraft(room.topic)` rồi ghi đè `patch`.
+   */
   const patchDraft = (patch: Partial<RoomQuestionDraft>) =>
     setDraft((prev) => ({ ...(prev ?? selected ?? emptyDraft(room.topic)), ...patch }))
 
+  /**
+   * Validate và gửi câu hỏi từ form lên Server C11 để lưu thành bản ghi mới trong ngân hàng của phòng (`room.bankId`).
+   *
+   * @param Không có (đọc trực tiếp từ state `selected` và `room`).
+   * @returns Promise hoàn tất sau khi lưu thành công và reset `draft` về `null`.
+   *
+   * Thuật toán:
+   * 1. Chặn nếu không có nội dung câu hỏi, không có phương án nào nhập chữ, hoặc chưa tick ít nhất 1 đáp án đúng.
+   * 2. Đánh số thứ tự `position = i + 1` và điền tên mặc định `Phương án ${i + 1}` nếu ô đáp án bị để trống.
+   * 3. Gửi qua `createQuestionMutation` (tạo mới câu hỏi gắn với `room.bankId`).
+   */
   async function handleSave() {
     if (!selected) return
+    // Bước 1: Kiểm tra 3 điều kiện bắt buộc trước khi gửi xuống server.
     if (!selected.content.trim()) return void toast.error('Vui lòng nhập nội dung câu hỏi')
     if (!selected.options.some((o) => o.content.trim())) return void toast.error('Vui lòng nhập nội dung cho ít nhất một đáp án')
     if (!selected.options.some((o) => o.isCorrect)) return void toast.error('Vui lòng chọn ít nhất một đáp án đúng')
 
     try {
+      // Bước 2: Gửi payload tạo câu hỏi mới gắn `bankId` của phòng thi hiện tại.
       await createQuestionMutation.mutateAsync({
         bankId: room?.bankId ?? undefined,
         topic: selected.topic || room?.topic || 'Tổng hợp',
@@ -136,6 +217,7 @@ export default function TeacherRoomQuestionsPage() {
         </div>
       </header>
 
+      {/* Bố cục 2 cột: danh sách câu hỏi cuộn độc lập bên trái và form cấu hình câu hỏi bên phải */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
         <aside className="max-h-[70vh] space-y-2 overflow-y-auto" aria-label="Danh sách câu hỏi">
           {questions.map((q, i) => (
@@ -195,6 +277,7 @@ export default function TeacherRoomQuestionsPage() {
         </Card>
       </div>
 
+      {/* Hộp thoại xác nhận xóa vĩnh viễn câu hỏi đang chọn khỏi SQLite */}
       <ConfirmDialog
         open={Boolean(deleteId)}
         onClose={() => setDeleteId(null)}

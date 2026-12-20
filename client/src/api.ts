@@ -1,3 +1,20 @@
+/**
+ * @file api.ts
+ * @description Tầng giao tiếp RPC và quản lý server state (TanStack Query v5) duy nhất của phía React Renderer.
+ *
+ * Luồng dữ liệu 3 tầng trong hệ thống MOOC Clone (IT4062):
+ * 1. React Component gọi hook `use*Query` / `use*Mutation` (cuối file) hoặc hàm service (`roomService`, `attemptService`...).
+ * 2. Service gọi `gatewayClient.request(opcode, payload)` -> tự động đính kèm `username` & `token` từ `sessionStorage`.
+ * 3. `window.gatewayApi.request` (do `client/electron/preload.cjs` cung cấp qua `contextBridge`) gửi IPC `gateway:request`
+ *    sang Electron Main (`client/electron/main.cjs`), nơi xếp hàng `pending` theo `reqSeq` và ghi lệnh `RPC` qua `stdin`
+ *    xuống tiến trình Client Native C11 (`exam_client`).
+ * 4. `exam_client` đóng gói khung nhị phân `[4 byte độ dài Big-Endian][MsgBuf UTF-8]` gửi qua TCP Socket tới Server C11.
+ *
+ * Lưu ý quan trọng:
+ * - Tệp này KHÔNG tự triển khai hàng đợi retry/offline hay vòng lặp reconnect; việc đóng khung RPC, theo dõi
+ *   `pending` map, timeout và chuyển tiếp sự kiện `SERVER_DISCONNECTED`/`SERVER_RECONNECTED` nằm ở `main.cjs` + `exam_client`.
+ * - Mọi mã opcode trong `GATEWAY_OPCODES` PHẢI khớp 1-1 với `server/include/protocol.h` và `client/native/include/protocol.h`.
+ */
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { AUTH_STORAGE_KEY, useAuthStore } from '@/store'
 import type {
@@ -37,6 +54,14 @@ import type {
   UserProfileResponse,
 } from '@/types'
 
+/**
+ * Giao diện cầu nối bảo mật được `client/electron/preload.cjs` gắn vào `window.gatewayApi`.
+ *
+ * - `request`: Gửi yêu cầu RPC qua IPC `gateway:request` và nhận Promise kết quả.
+ * - `onPush`: Đăng ký lắng nghe sự kiện bất đồng bộ `gateway:push` (ví dụ `SERVER_DISCONNECTED`, `SERVER_RECONNECTED`).
+ * - `isDesktop`: Cờ nhận diện đang chạy bên trong ứng dụng Desktop Electron.
+ * - `readSessionFile` / `writeSessionFile` / `deleteSessionFile`: Các lời gọi IPC đồng bộ để lưu phiên thi xuống đĩa.
+ */
 export interface GatewayApi {
   request: <T = unknown>(msgType: number, payload?: unknown) => Promise<T>
   onPush: (callback: (data: unknown) => void) => () => void
@@ -46,25 +71,54 @@ export interface GatewayApi {
   deleteSessionFile: () => boolean
 }
 
+// Mở rộng kiểu toàn cục `Window` để TypeScript hiểu `window.gatewayApi`
 declare global {
   interface Window { gatewayApi?: GatewayApi }
 }
 
+/**
+ * Bảng mã opcode giao thức nhị phân TCP giữa Client và Server C11.
+ *
+ * Phải đồng bộ tuyệt đối với:
+ * - `server/include/protocol.h`
+ * - `client/native/include/protocol.h`
+ *
+ * Các opcode dùng chung có thể phân nhánh nghiệp vụ con thông qua trường `action` hoặc `type` trong payload.
+ */
 export const GATEWAY_OPCODES = {
+  /** Đăng nhập, lấy thông tin `me`, đổi mật khẩu, cập nhật hồ sơ, đăng xuất */
   AUTH_LOGIN_REQ: 0x01,
+  /** Đăng ký tài khoản sinh viên mới */
   AUTH_REGISTER_REQ: 0x03,
+  /** Truy vấn danh sách phòng, chi tiết phòng, câu hỏi, lịch sử thi và audit logs */
   ROOM_LIST_REQ: 0x10,
+  /** Tạo/sửa/xóa phòng thi và tạo/xóa câu hỏi lẻ */
   ROOM_CREATE_REQ: 0x12,
+  /** Sinh viên tham gia hoặc rời phòng thi */
   ROOM_JOIN_REQ: 0x14,
+  /** Bắt đầu hoặc khôi phục lượt làm bài thi/luyện tập */
   EXAM_START_REQ: 0x20,
+  /** Lưu đáp án, cắm cờ, báo chuyển tab, nộp bài, xem kết quả hoặc đóng phòng */
   EXAM_SUBMIT_REQ: 0x22,
+  /** Truy vấn danh mục học kỳ/môn học, danh sách ngân hàng và chi tiết ngân hàng câu hỏi */
   BANK_LIST_REQ: 0x30,
+  /** Thao tác ghi cho học kỳ, môn học, ngân hàng, sửa câu hỏi và import câu hỏi từ Excel */
   BANK_MUTATE_REQ: 0x32,
+  /** Quản trị sinh viên: liệt kê, import Excel hàng loạt, xóa tài khoản */
   STUDENT_ADMIN_REQ: 0x34,
+  /** Quản trị phòng thi: xem kết quả, xem nhật ký phòng, phân công sinh viên */
   ROOM_ADMIN_REQ: 0x36,
+  /** Kiểm tra sống/chết kết nối và lấy thống kê server (`action: 'stats'`) */
   PING: 0xfe,
 } as const
 
+/**
+ * Đọc `username` và `token` hiện tại trực tiếp từ `sessionStorage` để tự đính kèm vào mọi gói RPC.
+ *
+ * Lý do đọc từ `sessionStorage` thay vì import trực tiếp hook store:
+ * - An toàn khi gọi ngoài vòng đời component React và tránh phụ thuộc vòng runtime.
+ * - Trả về object rỗng `{}` nếu chưa đăng nhập hoặc JSON hỏng.
+ */
 function readAuthCtx() {
   try {
     const raw = sessionStorage.getItem(AUTH_STORAGE_KEY)
@@ -76,8 +130,23 @@ function readAuthCtx() {
   } catch { return {} }
 }
 
+/**
+ * Client giao tiếp cấp thấp với tiến trình Electron Main / Client Native C11.
+ */
 export const gatewayClient = {
+  /** Kiểm tra ứng dụng hiện có đang chạy trong môi trường Electron Desktop hay không. */
   isDesktop: () => typeof window !== 'undefined' && !!window.gatewayApi?.isDesktop,
+  /**
+   * Gửi một yêu cầu RPC xuống tầng native thông qua Electron IPC.
+   *
+   * - Nếu mở app bằng trình duyệt thường (không có Electron preload): ném lỗi rõ ràng hướng dẫn bật Desktop app.
+   * - Nếu `payload` là plain object (không phải mảng/null): tự động trộn thêm `{ username, token }` từ `readAuthCtx()`,
+   *   vẫn ưu tiên giá trị tường minh do caller truyền vào (`...payload` đứng sau).
+   *
+   * @param msgType - Mã opcode thuộc `GATEWAY_OPCODES`.
+   * @param payload - Dữ liệu gửi kèm (mặc định `{}`).
+   * @returns Promise giải về kiểu `T` do handler C11 phản hồi.
+   */
   async request<T = unknown>(msgType: number, payload: unknown = {}): Promise<T> {
     if (!this.isDesktop() || !window.gatewayApi) {
       throw new Error('Không thể kết nối đến server (vui lòng bật server và chạy ứng dụng Desktop)')
@@ -88,11 +157,25 @@ export const gatewayClient = {
         : payload
     return window.gatewayApi.request<T>(msgType, enriched)
   },
+  /**
+   * Đăng ký nhận sự kiện PUSH bất đồng bộ từ Electron main (`SERVER_DISCONNECTED`, `SERVER_RECONNECTED`...).
+   *
+   * @param cb - Hàm xử lý payload push.
+   * @returns Hàm hủy đăng ký listener (no-op nếu không ở môi trường Desktop).
+   */
   onBroadcast: (cb: (data: unknown) => void) =>
     typeof window !== 'undefined' && window.gatewayApi ? window.gatewayApi.onPush(cb) : () => {},
+  /** Lấy thống kê nhanh tình trạng server (số socket online, session hoạt động, số log). */
   getServerStats: () => gatewayClient.request<ServerStatsDto>(GATEWAY_OPCODES.PING, { action: 'stats' }),
 }
 
+/**
+ * Factory sinh khóa cache (Query Key) tập trung cho TanStack Query v5.
+ *
+ * Lợi ích:
+ * - Tránh gõ sai chuỗi key giữa `useQuery` và `invalidateQueries`.
+ * - Hỗ trợ invalidate theo nhóm lớn (ví dụ `queryKeys.rooms.all` làm mới đồng loạt cả list, detail, results, logs).
+ */
 export const queryKeys = {
   rooms: {
     all: ['rooms'] as const,
@@ -124,6 +207,13 @@ export const queryKeys = {
   auditLogs: { all: ['auditLogs'] as const, list: () => ['auditLogs', 'list'] as const },
 } as const
 
+/**
+ * Helper tạo nhanh React Query `useMutation` kèm tự động làm mới (`invalidateQueries`) các nhóm cache liên quan.
+ *
+ * @param mutationFn - Hàm service thực hiện thao tác ghi qua `gatewayClient`.
+ * @param invalidate - Danh sách `QueryKey` sẽ bị đánh dấu lỗi thời khi thành công.
+ * @param onSuccessExtra - Callback mở rộng tùy chọn (ví dụ ghi thẳng dữ liệu vào cache bằng `setQueryData`).
+ */
 function useMut<TData, TVariables>(
   mutationFn: (v: TVariables) => Promise<TData>,
   invalidate: QueryKey[],
@@ -139,87 +229,163 @@ function useMut<TData, TVariables>(
   })
 }
 
+/* ============================================================================
+ * TẦNG SERVICE THUẦN: Ánh xạ từng nghiệp vụ sang Opcode + Payload chuẩn
+ * ============================================================================ */
+
+/** Dịch vụ xác thực tài khoản và quản lý hồ sơ người dùng. */
 export const authService = {
+  /** Đăng ký tài khoản mới. */
   register: (p: RegisterRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_REGISTER_REQ, p),
+  /** Đăng nhập bằng username hoặc email và mật khẩu. */
   login: (p: LoginRequest) => gatewayClient.request<AuthResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, p),
+  /** Lấy thông tin hồ sơ hiện tại của phiên đang đăng nhập. */
   getMe: () => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'me' }),
+  /** Đổi mật khẩu tài khoản hiện tại. */
   changePassword: (p: ChangePasswordRequest) => gatewayClient.request<{ success: boolean; message: string }>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'change-password', ...p }),
+  /** Cập nhật tên hiển thị và email hồ sơ. */
   updateProfile: (p: UpdateProfileRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'update-profile', ...p }),
+  /**
+   * Đăng xuất khỏi server và luôn dọn sạch state client ở khối `finally`
+   * (kể cả khi server đang mất kết nối thì người dùng vẫn thoát được phiên cục bộ).
+   */
   async logout() {
-    try { await gatewayClient.request(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'logout' }) } catch { /* ignore */ }
+    try { await gatewayClient.request(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'logout' }) } catch { /* Bỏ qua lỗi mạng khi đăng xuất để luôn dọn phiên cục bộ */ }
     finally { useAuthStore.getState().clearAuth() }
   },
 }
 
+/** Dịch vụ quản lý phòng thi, tham gia/rời phòng, giám sát, kết quả và phân công thí sinh. */
 export const roomService = {
+  /** Lấy danh sách tất cả phòng thi hiển thị được cho người dùng hiện tại. */
   getRooms: () => gatewayClient.request<RoomSummaryDto[]>(GATEWAY_OPCODES.ROOM_LIST_REQ),
+  /** Lấy chi tiết đầy đủ một phòng thi (kèm bảng giám sát và danh sách sinh viên được gán). */
   getRoomDetail: (roomId: number | string) => gatewayClient.request<RoomDetailResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { roomId: Number(roomId), detail: true }),
+  /** Tạo phòng thi mới. */
   createRoom: (p: CreateRoomRequest) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, p),
+  /** Cập nhật cấu hình phòng thi theo `id`. */
   updateRoom: (id: number, p: UpdateRoomRequest) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, ...p }),
+  /** Xóa phòng thi theo `id`. */
   deleteRoom: (id: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, action: 'delete' }),
+  /** Sinh viên tham gia phòng thi (vào phòng chờ / ghi nhận tham gia). */
   joinRoom: (roomId: number) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId }),
+  /** Sinh viên rời phòng thi. */
   leaveRoom: (roomId: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId, action: 'leave' }),
+  /** Giảng viên kết thúc phòng thi sớm và chốt chấm điểm các bài chưa nộp. */
   finishRoom: (roomId: number) => gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId }),
+  /** Lấy bảng điểm và thống kê tổng hợp của một phòng thi. */
   getRoomResults: (roomId: number | string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomId: Number(roomId) }),
+  /** Lấy nhật ký audit riêng của một phòng thi. */
   getRoomLogs: (roomId: number | string) => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'logs', roomId: Number(roomId) }),
+  /** Gán danh sách sinh viên đã có tài khoản vào phòng thi riêng tư. */
   assignStudentsToRoom: (roomId: number, studentIds: number[]) =>
     gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomId, studentIds }),
+  /** Nhập từ Excel và gán thẳng vào phòng thi (tự tạo tài khoản mới nếu sinh viên chưa tồn tại). */
   importAssignStudentsToRoom: (roomId: number, students: StudentExcelRow[]) =>
     gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'import-assign', roomId, students }),
 }
 
+/** Dịch vụ làm bài thi, nộp đáp án, cắm cờ câu hỏi, báo rời tab và tra cứu kết quả/lịch sử. */
 export const attemptService = {
+  /** Bắt đầu lượt làm bài mới hoặc khôi phục lượt đang dở (`IN_PROGRESS`). */
   startAttempt: (p: StartAttemptRequest) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_START_REQ, p),
+  /** Lưu đáp án của một câu hỏi trong khi làm bài. */
   submitAnswer: (attemptId: number, p: SubmitAnswerRequest) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, ...p }),
+  /** Nộp bài thi chính thức và nhận kết quả chấm điểm từ Server C11. */
   submitExam: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId }),
+  /** Đồng bộ trạng thái cắm/gỡ cờ xem lại của một câu hỏi lên server. */
   toggleFlag: (attemptId: number, questionId: number, isFlagged: boolean) =>
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
+  /** Ghi nhận sự kiện thí sinh chuyển tab/mất tiêu điểm cửa sổ phục vụ chống gian lận. */
   reportTabSwitch: (attemptId: number) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'tab-switch', attemptId }),
+  /** Lấy chi tiết kết quả và đáp án của một lượt làm bài. */
   getResult: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, action: 'result' }),
+  /** Lấy danh sách lịch sử các lượt làm bài của sinh viên hiện tại. */
   getMyAttempts: () => gatewayClient.request<AttemptHistoryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'my-attempts' }),
 }
 
+/** Dịch vụ quản lý học kỳ, môn học và ngân hàng câu hỏi. */
 export const academicService = {
+  /** Lấy danh mục học kỳ và môn học tổng hợp. */
   getCatalog: () => gatewayClient.request<AcademicCatalogResponse>(GATEWAY_OPCODES.BANK_LIST_REQ, { type: 'semesters-subjects' }),
+  /** Lấy danh sách ngân hàng câu hỏi có thể lọc theo môn học và/hoặc học kỳ. */
   getBanks: (filter?: { subjectId?: number; semesterId?: number }) =>
     gatewayClient.request<QuestionBankDto[]>(GATEWAY_OPCODES.BANK_LIST_REQ, {
       ...(filter?.subjectId ? { subjectId: filter.subjectId } : {}),
       ...(filter?.semesterId ? { semesterId: filter.semesterId } : {}),
     }),
+  /** Lấy chi tiết một ngân hàng câu hỏi theo ID. */
   getBankDetail: (bankId: number | string) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_LIST_REQ, { bankId: Number(bankId) }),
+  /** Tạo học kỳ mới. */
   createSemester: (p: CreateSemesterRequest) => gatewayClient.request<SemesterDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-semester', ...p }),
+  /** Cập nhật học kỳ. */
   updateSemester: (p: UpdateSemesterRequest) => gatewayClient.request<SemesterDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-semester', ...p }),
+  /** Xóa học kỳ. */
   deleteSemester: (semesterId: number) => gatewayClient.request<{ deleted: boolean }>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-semester', semesterId }),
+  /** Tạo ngân hàng câu hỏi mới. */
   createBank: (p: CreateBankRequest) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-bank', ...p }),
+  /** Cập nhật thông tin ngân hàng câu hỏi. */
   updateBank: (p: UpdateBankRequest) => gatewayClient.request<QuestionBankDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-bank', ...p }),
+  /** Xóa ngân hàng câu hỏi. */
   deleteBank: (id: number) => gatewayClient.request(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-bank', id }),
+  /** Tạo môn học mới (server có thể trả kèm ngân hàng câu hỏi khởi tạo tự động). */
   createSubject: (p: CreateSubjectRequest) => gatewayClient.request<SubjectDto & { bank?: QuestionBankDto }>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'create-subject', ...p }),
+  /** Cập nhật thông tin môn học. */
   updateSubject: (p: UpdateSubjectRequest) => gatewayClient.request<SubjectDto>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-subject', ...p }),
+  /** Xóa môn học. */
   deleteSubject: (subjectId: number) => gatewayClient.request<{ deleted: boolean }>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'delete-subject', subjectId }),
+  /** Import hàng loạt câu hỏi đã parse từ Excel vào một ngân hàng cụ thể. */
   importQuestionsToBank: (bankId: number, questions: CreateQuestionRequest[]) =>
     gatewayClient.request<ImportQuestionsResponse>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'import-questions', bankId, questions }),
 }
 
+/** Dịch vụ CRUD câu hỏi đơn lẻ và truy vấn theo ngân hàng/chủ đề. */
 export const questionService = {
+  /** Lấy toàn bộ câu hỏi. */
   getQuestions: () => gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'questions' }),
+  /** Lấy danh sách câu hỏi thuộc một ngân hàng. */
   getQuestionsByBank: (bankId: number) => gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { bankId }),
+  /** Lọc câu hỏi theo tên chủ đề. */
   getQuestionsByTopic: (topic: string) => gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { topic }),
+  /** Lấy chi tiết một câu hỏi theo ID. */
   getQuestionById: (id: number) => gatewayClient.request<QuestionResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { questionId: id }),
+  /** Tạo mới một câu hỏi. */
   createQuestion: (p: CreateQuestionRequest) => gatewayClient.request<QuestionResponse>(GATEWAY_OPCODES.ROOM_CREATE_REQ, { question: p }),
+  /** Cập nhật nội dung/phương án của một câu hỏi hiện có. */
   updateQuestion: (id: number, p: CreateQuestionRequest) => gatewayClient.request<QuestionResponse>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'update-question', question: { ...p, id } }),
+  /** Xóa câu hỏi theo ID. */
   deleteQuestion: (id: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_CREATE_REQ, { questionId: id, action: 'delete' }),
 }
 
+/** Dịch vụ quản trị tài khoản sinh viên dành cho giảng viên. */
 export const studentAdminService = {
+  /** Liệt kê toàn bộ tài khoản sinh viên. */
   listStudents: () => gatewayClient.request<StudentAccountDto[]>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'list' }),
+  /** Import hàng loạt sinh viên từ mảng dòng đã parse từ Excel. */
   importStudents: (students: StudentExcelRow[]) => gatewayClient.request<ImportStudentsResponse>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'import', students }),
+  /** Xóa tài khoản sinh viên theo `studentId`. */
   deleteStudent: (studentId: number) => gatewayClient.request(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'delete', studentId }),
 }
 
+/** Dịch vụ đọc nhật ký hệ thống (Audit Logs) toàn cục. */
 export const auditService = {
   getLogs: () => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'audit-logs' }),
 }
 
+/* ============================================================================
+ * CÁC HÀM & HOOK REACT QUERY V5 (Quản lý Cache, Polling & Invalidation)
+ * ============================================================================ */
+
+/**
+ * Tính chu kỳ polling thích ứng cho chi tiết phòng thi dựa trên trạng thái hiện tại.
+ *
+ * - `WAITING`: 2000ms (cập nhật nhanh danh sách chờ và phát hiện ngay lúc phòng chuyển sang mở thi).
+ * - `RUNNING` / `in_progress`: 3000ms (cập nhật vừa phải tiến độ giám sát mà không quá tải TCP).
+ * - `ENDED` / `CANCELLED` / không rõ: `false` (dừng hẳn polling vì phòng không còn thay đổi).
+ *
+ * @param status - Trạng thái phòng thi hiện tại.
+ * @returns Khoảng thời gian polling tính bằng ms, hoặc `false` để tắt.
+ */
 export function computeAdaptiveRoomPollingInterval(status?: RoomStatus | string | null): number | false {
   const s = status?.toUpperCase()
   if (s === 'WAITING') return 2000
@@ -227,7 +393,13 @@ export function computeAdaptiveRoomPollingInterval(status?: RoomStatus | string 
   return false
 }
 
+/** Lấy danh sách phòng thi. */
 export const useRoomsListQuery = () => useQuery({ queryKey: queryKeys.rooms.list(), queryFn: roomService.getRooms })
+
+/**
+ * Lấy chi tiết một phòng thi với polling thích ứng (mặc định bật `polling: true`).
+ * Tắt `refetchIntervalInBackground` để không gửi gói tin TCP nền khi cửa sổ bị ẩn.
+ */
 export const useRoomDetailQuery = (roomId: number | string, options?: { polling?: boolean }) => {
   const numId = Number(roomId)
   return useQuery({
@@ -238,15 +410,20 @@ export const useRoomDetailQuery = (roomId: number | string, options?: { polling?
     refetchIntervalInBackground: false,
   })
 }
+
+/** Lấy bảng kết quả phòng thi (chỉ chạy khi `roomId` là số nguyên dương hợp lệ). */
 export const useRoomResultsQuery = (roomId: number | string) => {
   const numId = Number(roomId)
   return useQuery({ queryKey: queryKeys.rooms.results(roomId), queryFn: () => roomService.getRoomResults(numId), enabled: Number.isInteger(numId) && numId > 0 })
 }
+
+/** Lấy nhật ký kiểm toán của phòng thi (tùy chọn polling 3000ms khi theo dõi trực tiếp). */
 export const useRoomLogsQuery = (roomId: number | string, options?: { polling?: boolean }) => {
   const numId = Number(roomId)
   return useQuery({ queryKey: queryKeys.rooms.logs(roomId), queryFn: () => roomService.getRoomLogs(numId), enabled: Number.isInteger(numId) && numId > 0, refetchInterval: options?.polling ? 3000 : false, refetchIntervalInBackground: false })
 }
 
+// Nhóm mutation phòng thi — tự invalidate `queryKeys.rooms.all` sau mỗi thao tác thành công
 export const useCreateRoomMutation = () => useMut(roomService.createRoom, [queryKeys.rooms.all])
 export const useUpdateRoomMutation = () => useMut(({ id, payload }: { id: number; payload: UpdateRoomRequest }) => roomService.updateRoom(id, payload), [queryKeys.rooms.all])
 export const useDeleteRoomMutation = () => useMut(roomService.deleteRoom, [queryKeys.rooms.all])
@@ -254,8 +431,10 @@ export const useJoinRoomMutation = () => useMut(roomService.joinRoom, [queryKeys
 export const useLeaveRoomMutation = () => useMut(roomService.leaveRoom, [queryKeys.rooms.all])
 export const useFinishRoomMutation = () => useMut(roomService.finishRoom, [queryKeys.rooms.all])
 export const useAssignRoomStudentsMutation = () => useMut(({ roomId, studentIds }: { roomId: number; studentIds: number[] }) => roomService.assignStudentsToRoom(roomId, studentIds), [queryKeys.rooms.all])
+// Import & gán có thể tạo thêm tài khoản sinh viên mới nên invalidate cả `rooms.all` lẫn `students.all`
 export const useImportAssignRoomMutation = () => useMut(({ roomId, students }: { roomId: number; students: StudentExcelRow[] }) => roomService.importAssignStudentsToRoom(roomId, students), [queryKeys.rooms.all, queryKeys.students.all])
 
+// Nhóm query & mutation học kỳ, môn học và ngân hàng câu hỏi
 export const useAcademicCatalogQuery = () => useQuery({ queryKey: queryKeys.academic.catalog(), queryFn: academicService.getCatalog })
 export const useBanksListQuery = (filter?: { subjectId?: number; semesterId?: number }) =>
   useQuery({ queryKey: queryKeys.banks.list(filter), queryFn: () => academicService.getBanks(filter) })
@@ -274,6 +453,7 @@ export const useUpdateSubjectMutation = () => useMut(academicService.updateSubje
 export const useDeleteSubjectMutation = () => useMut(academicService.deleteSubject, [queryKeys.academic.all, queryKeys.banks.all, queryKeys.questions.all])
 export const useImportBankQuestionsMutation = () => useMut(({ bankId, questions }: { bankId: number; questions: CreateQuestionRequest[] }) => academicService.importQuestionsToBank(bankId, questions), [queryKeys.banks.all, queryKeys.questions.all, queryKeys.academic.all])
 
+// Nhóm query & mutation câu hỏi lẻ
 export const useQuestionsListQuery = () => useQuery({ queryKey: queryKeys.questions.list(), queryFn: questionService.getQuestions })
 export const useQuestionsByBankQuery = (bankId: number | string) => {
   const idNum = Number(bankId)
@@ -288,19 +468,25 @@ export const useCreateQuestionMutation = () => useMut(questionService.createQues
 export const useUpdateQuestionMutation = () => useMut(({ id, payload }: { id: number; payload: CreateQuestionRequest }) => questionService.updateQuestion(id, payload), [queryKeys.questions.all, queryKeys.banks.all])
 export const useDeleteQuestionMutation = () => useMut(questionService.deleteQuestion, [queryKeys.questions.all, queryKeys.banks.all])
 
+// Nhóm query & mutation lượt làm bài thi
 export const useStartAttemptMutation = () => useMut(attemptService.startAttempt, [queryKeys.attempts.all])
+/** Lưu đáp án từng câu: cố ý KHÔNG invalidate cache để tránh refetch cả đề thi mỗi lần sinh viên tick chọn. */
 export const useSubmitAnswerMutation = () => useMutation({ mutationFn: ({ attemptId, payload }: { attemptId: number; payload: SubmitAnswerRequest }) => attemptService.submitAnswer(attemptId, payload) })
+/** Nộp bài thi: ngoài invalidate danh sách lượt làm bài, ghi thẳng kết quả mới vào cache chi tiết để màn hình tóm tắt hiển thị tức thì. */
 export const useSubmitExamMutation = () => useMut(attemptService.submitExam, [queryKeys.attempts.all], (d, qc) => qc.setQueryData(queryKeys.attempts.detail(String(d.attemptId)), d))
 export const useAttemptResultQuery = (attemptId: number | string | null | undefined) => {
   const idNum = attemptId ? Number(attemptId) : null
   return useQuery({ queryKey: queryKeys.attempts.detail(String(attemptId)), queryFn: () => attemptService.getResult(idNum!), enabled: Boolean(idNum && !Number.isNaN(idNum)) })
 }
+/** Lấy lịch sử làm bài của đúng tài khoản đang đăng nhập (gắn `userId` vào query key để tách cache theo người dùng). */
 export const useMyAttemptsQuery = () => {
   const userId = useAuthStore((s) => s.user?.userId)
   return useQuery({ queryKey: queryKeys.attempts.list(userId), queryFn: () => attemptService.getMyAttempts(), enabled: Boolean(userId) })
 }
 
+// Nhóm query & mutation quản trị sinh viên và nhật ký hệ thống
 export const useStudentsListQuery = () => useQuery({ queryKey: queryKeys.students.list(), queryFn: studentAdminService.listStudents })
 export const useImportStudentsMutation = () => useMut(studentAdminService.importStudents, [queryKeys.students.all])
+/** Xóa sinh viên cũng có thể ảnh hưởng số thí sinh đã gán trong phòng thi nên invalidate thêm `queryKeys.rooms.all`. */
 export const useDeleteStudentMutation = () => useMut(studentAdminService.deleteStudent, [queryKeys.students.all, queryKeys.rooms.all])
 export const useAuditLogsQuery = () => useQuery({ queryKey: queryKeys.auditLogs.list(), queryFn: auditService.getLogs })

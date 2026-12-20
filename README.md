@@ -58,7 +58,7 @@ flowchart LR
 
 | Thành phần    | Công nghệ                                                                                                       |
 | :------------ | :-------------------------------------------------------------------------------------------------------------- |
-| Server        | C11 (`gcc`), POSIX Socket, `pthread`, SQLite3 WAL, Jansson JSON (`-lsqlite3 -ljansson -pthread`), `sha256sum`   |
+| Server        | C11 (`gcc`), POSIX Socket, `pthread`, SQLite3 WAL, Jansson JSON, OpenSSL `SHA256()` (`-lsqlite3 -ljansson -lcrypto -pthread`) |
 | Client Native | C11 (`gcc`), POSIX Socket, `select()` đơn luồng, Jansson JSON (`-ljansson`)                                     |
 | Desktop UI    | Electron 45, React 19, TypeScript 5, Vite 5, Tailwind CSS v4, TanStack Query, Zustand, Excel (`read/write-excel-file`) |
 
@@ -103,7 +103,7 @@ mooc-clone/
 
 - **Môi trường POSIX để biên dịch và chạy 2 binary C** (`server/build/exam_server` và `client/native/build/exam_client`):
   - Linux (Ubuntu/Debian) hoặc **Windows + WSL (Ubuntu)**.
-  - Trình biên dịch `gcc`, `make`, thư viện `libsqlite3-dev`, `libjansson-dev`, và tiện ích `sha256sum` (có sẵn trong `coreutils`).
+  - Trình biên dịch `gcc`, `make`, thư viện `libsqlite3-dev`, `libjansson-dev`, và `libssl-dev` (OpenSSL `SHA256()`).
 - **Môi trường chạy giao diện Desktop Electron:**
   - **Node.js >= 20** và **npm** (cài trên Windows nếu chạy Electron trên Windows, hoặc cài trên Linux nếu chạy thuần Linux).
 
@@ -122,7 +122,7 @@ Trên Windows, phần mã nguồn C được biên dịch và chạy bằng **WS
 Mở terminal **WSL (Ubuntu)**, di chuyển tới thư mục dự án (ví dụ `/mnt/c/<duong-dan-du-an>/mooc-clone`) và chạy:
 
 ```bash
-sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev
+sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev libssl-dev
 make all
 ```
 
@@ -174,7 +174,7 @@ npm run desktop:open
 #### Bước 1: Cài phụ thuộc và biên dịch phần C
 
 ```bash
-sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev
+sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev libssl-dev
 make all
 ```
 

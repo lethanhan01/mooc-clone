@@ -1,3 +1,14 @@
+/* ============================================================================ */
+/* Tệp: server/src/room/room_monitor.c                                          */
+/* Mục đích: Giám sát vòng đời phòng thi theo thời gian thực (luồng nền 1 giây),*/
+/*   đóng phòng thi (tự động hoặc thủ công), tự nộp bài hết giờ và xuất bảng   */
+/*   điểm tổng hợp kết quả phòng thi (chống N+1 bằng SQL CTE).                 */
+/* Tầng kiến trúc: Tầng nghiệp vụ + tác vụ nền (Timer Thread trong main.c).     */
+/* Lưu ý đồng bộ đa luồng:                                                     */
+/*   auto_finish_expired_rooms() tự khóa/mở g_db_mutex và CHỈ gọi broadcast sau */
+/*   khi đã unlock g_db_mutex để tránh deadlock với g_clients_mutex/send_lock.  */
+/* ============================================================================ */
+
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
@@ -6,6 +17,20 @@
 #include <time.h>
 
 /* Đóng phòng thi theo id: chuyển status sang ENDED và AUTO_SUBMITTED mọi bài đang làm dở */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: finish_room_by_id                                                       */
+/* Mục đích: Kết thúc 1 phòng thi (status='ENDED') và chốt AUTO_SUBMITTED cho   */
+/*   toàn bộ các lượt thi đang ở trạng thái IN_PROGRESS trong phòng đó.        */
+/* Đầu vào:                                                                     */
+/*   - room_id: id phòng cần đóng.                                              */
+/*   - is_timeout: 1 nếu hết giờ tự động (ưu tiên ghi ended_at = ends_at phòng); */
+/*     0 nếu giáo viên bấm đóng sớm (ghi ended_at = thời điểm hiện tại).       */
+/* Đầu ra: 1 nếu thành công (hoặc phòng đã ENDED/CANCELLED trước đó - idempotent)*/
+/*   0 nếu phòng không tồn tại hoặc lỗi SQL (đã ROLLBACK).                     */
+/* Transaction: BEGIN IMMEDIATE bọc UPDATE exam_rooms + snapshot tối đa 256 bài.*/
+/* Lưu ý SQLite: Gom in_prog_ids[] trước rồi đóng ast để tránh sửa bảng khi     */
+/*   đang mở con trỏ SELECT trên cùng bảng.                                     */
+/* ---------------------------------------------------------------------------- */
 int finish_room_by_id(int room_id, int is_timeout) {
     if (room_id <= 0) {
         return 0;
@@ -29,12 +54,14 @@ int finish_room_by_id(int room_id, int is_timeout) {
     if (!found) {
         return 0;
     }
+    /* Idempotent: gọi lại trên phòng đã đóng vẫn trả 1 và không ghi đè dữ liệu */
     if (strcmp(status, "ENDED") == 0 || strcmp(status, "CANCELLED") == 0) {
         return 1;
     }
 
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
+    /* Nếu đóng do hết lịch thì giữ đúng mốc ends_at để báo cáo nhất quán */
     const char *ended_at = now_iso;
     if (is_timeout && ends_at_buf[0] && ends_epoch > 0) {
         ended_at = ends_at_buf;
@@ -49,6 +76,7 @@ int finish_room_by_id(int room_id, int is_timeout) {
         return 0;
     }
 
+    /* Thu thập ID bài đang làm trước khi gọi finalize_and_snapshot_attempt() */
     int in_prog_ids[256];
     int in_prog_cnt = 0;
     sqlite3_stmt *ast = db_prepare(
@@ -67,6 +95,16 @@ int finish_room_by_id(int room_id, int is_timeout) {
 }
 
 /* Đồng bộ trạng thái 1 phòng theo lịch hiện tại (WAITING -> RUNNING hoặc -> ENDED) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: sync_room_schedule_by_id                                                */
+/* Mục đích: Đồng bộ tức thời (lazy sync) trạng thái 1 phòng theo đồng hồ hiện  */
+/*   tại, đảm bảo client không bao giờ thấy trạng thái cũ giữa 2 nhịp timer.   */
+/* Đầu vào: room_id.                                                            */
+/* Đầu ra: 1 nếu có chuyển trạng thái; 0 nếu giữ nguyên hoặc không tìm thấy.    */
+/* Máy trạng thái:                                                              */
+/*   - WAITING/RUNNING và now >= ends_epoch  -> gọi finish_room_by_id(id, 1).   */
+/*   - WAITING         và now >= starts_epoch -> UPDATE status = 'RUNNING'.     */
+/* ---------------------------------------------------------------------------- */
 int sync_room_schedule_by_id(int room_id) {
     if (room_id <= 0) {
         return 0;
@@ -96,6 +134,7 @@ int sync_room_schedule_by_id(int room_id) {
         finish_room_by_id(room_id, 1);
         return 1;
     }
+        /* Điều kiện AND status='WAITING' tránh ghi đè nếu luồng khác vừa đổi */
     if (strcmp(status, "WAITING") == 0 && starts_epoch > 0 && now_t >= starts_epoch) {
         sqlite3_stmt *upd = db_prepare(
             "UPDATE exam_rooms SET status = 'RUNNING' WHERE id = ? AND status = 'WAITING';");
@@ -107,6 +146,12 @@ int sync_room_schedule_by_id(int room_id) {
 }
 
 /* Gửi sự kiện realtime báo phòng thi đã mở theo lịch */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: broadcast_room_started                                                  */
+/* Mục đích: Đẩy sự kiện EXAM_STARTED cho mọi client đang kết nối khi phòng mở. */
+/* Đầu vào: cli (NULL nếu gọi từ luồng timer nền), room_id.                     */
+/* Ghi chú: session_queue_broadcast() xếp hàng khi cli!=NULL, phát ngay nếu NULL*/
+/* ---------------------------------------------------------------------------- */
 static void broadcast_room_started(ClientSession *cli, int room_id) {
     json_t *ev = json_object();
     jset_str(ev, "eventType", "EXAM_STARTED");
@@ -115,6 +160,12 @@ static void broadcast_room_started(ClientSession *cli, int room_id) {
 }
 
 /* Gửi 2 sự kiện realtime báo phòng thi đã đóng và yêu cầu các máy đang thi tự nộp bài */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: broadcast_room_ended                                                    */
+/* Mục đích: Đẩy 2 sự kiện khi phòng đóng: EXAM_ENDED (cập nhật UI danh sách)   */
+/*   và FORCE_SUBMIT (yêu cầu máy thí sinh đang thi khóa bài và tải điểm).     */
+/* Đầu vào: cli (NULL khi từ timer nền), room_id.                              */
+/* ---------------------------------------------------------------------------- */
 static void broadcast_room_ended(ClientSession *cli, int room_id) {
     json_t *ev1 = json_object();
     jset_str(ev1, "eventType", "EXAM_ENDED");
@@ -128,6 +179,18 @@ static void broadcast_room_ended(ClientSession *cli, int room_id) {
 }
 
 /* Luồng nền chạy mỗi 1 giây: tự mở phòng đến giờ, tự đóng phòng hết giờ, tự nộp bài hết hạn */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: auto_finish_expired_rooms                                               */
+/* Mục đích: Tác vụ nền được timer thread trong main.c gọi định kỳ mỗi 1 giây.  */
+/* Đầu vào/Đầu ra: Không tham số, không giá trị trả về.                         */
+/* 3 bước tuần tự dưới khóa g_db_mutex:                                         */
+/*   1. Mở các phòng WAITING đã tới starts_epoch và chưa quá ends_epoch (<=32). */
+/*   2. Đóng cả phòng WAITING lẫn RUNNING đã quá ends_epoch (<=32), tự nộp bài. */
+/*   3. Tự nộp các lượt thi cá nhân quá deadline_epoch + 2 giây ân hạn (<=64).  */
+/*      (Cộng 2 giây bù trễ mạng khớp SUBMIT_GRACE_PERIOD_SEC ở exam_session.c.) */
+/* Tối ưu deadlock: Mở khóa g_db_mutex TRƯỚC khi broadcast sự kiện TCP.         */
+/* Hiệu năng: Tận dụng ix_exam_rooms_status_starts và ix_exam_rooms_status_ends.*/
+/* ---------------------------------------------------------------------------- */
 void auto_finish_expired_rooms(void) {
     int started_ids[32];
     int started_cnt = 0;
@@ -141,6 +204,7 @@ void auto_finish_expired_rooms(void) {
 
     pthread_mutex_lock(&g_db_mutex);
 
+    /* Khóa g_db_mutex bảo vệ kết nối SQLite dùng chung với các luồng client */
     /* Bước 1: Tự chuyển WAITING -> RUNNING cho phòng đã tới giờ mở và chưa hết giờ đóng */
     sqlite3_stmt *st_open = db_prepare(
         "SELECT id FROM exam_rooms "
@@ -180,6 +244,7 @@ void auto_finish_expired_rooms(void) {
         expired_att_ids[expired_att_cnt++] = db_read_int(st_att, 0);
     }
     db_close_stmt(st_att);
+    /* Gom tất cả bài quá hạn cá nhân vào 1 transaction để commit nhanh trên WAL*/
     if (expired_att_cnt > 0) {
         db_run_sql("BEGIN IMMEDIATE;");
         for (int i = 0; i < expired_att_cnt; i++) {
@@ -188,6 +253,7 @@ void auto_finish_expired_rooms(void) {
         db_run_sql("COMMIT;");
     }
 
+    /* Mở khóa DB trước khi gửi mạng để không giữ lock khi send() chờ socket */
     pthread_mutex_unlock(&g_db_mutex);
 
     /* Luồng nền đã ở ngoài g_db_mutex -> phát sự kiện realtime an toàn */
@@ -200,6 +266,12 @@ void auto_finish_expired_rooms(void) {
 }
 
 /* Giáo viên bấm kết thúc phòng thi sớm */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_room_finish                                                      */
+/* Mục đích: Giáo viên bấm kết thúc phòng thi sớm trước giờ ends_at.            */
+/* Đầu vào: cli (yêu cầu quyền TEACHER), req chứa 'roomId'.                     */
+/* Đầu ra: 1 và *out = {} kèm broadcast EXAM_ENDED + FORCE_SUBMIT; 0 nếu lỗi.   */
+/* ---------------------------------------------------------------------------- */
 int handle_room_finish(ClientSession *cli, const json_t *req,
                        json_t **out, char *err, int err_sz) {
     int room_id = jint(req, "roomId", 0);
@@ -221,6 +293,20 @@ int handle_room_finish(ClientSession *cli, const json_t *req,
 }
 
 /* Lấy bảng điểm kết quả của toàn bộ thí sinh trong phòng bằng 1 truy vấn SQL */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_room_results                                                     */
+/* Mục đích: Tổng hợp bảng điểm từng thí sinh và KPI cả phòng bằng 1 SQL CTE.   */
+/* Đầu vào: req chứa 'roomId'.                                                  */
+/* Đầu ra: json_t* gồm {rows[], summary{submittedCount, totalStudents,          */
+/*   averageScore10, highestScore10, passRate}}.                                */
+/* Tối ưu chống N+1: Dùng 2 CTE participants (UNION) và latest_att (MAX(id)).   */
+/* Thứ tự bind ?: 1=room_members, 2=exam_attempts, 3&4=latest_att.             */
+/* Ánh xạ cột SELECT (0..10):                                                  */
+/*   0=u.id, 1=username, 2=display_name, 3=email, 4=la.id (nullable),           */
+/*   5=status (mặc định NOT_STARTED), 6=submitted_at (nullable), 7=total_q,     */
+/*   8=answered_q, 9=correct_count, 10=score10.                                 */
+/* Quy tắc chấm KPI: Chỉ tính thí sinh SUBMITTED/AUTO_SUBMITTED; ngưỡng đạt 5.0.*/
+/* ---------------------------------------------------------------------------- */
 int handle_room_results(ClientSession *cli, const json_t *req,
                         json_t **out, char *err, int err_sz) {
     (void)cli;
@@ -276,6 +362,7 @@ int handle_room_results(ClientSession *cli, const json_t *req,
         const char *uname = db_read_text(st, 1);
         const char *disp = db_read_text(st, 2);
         const char *email = db_read_text(st, 3);
+        /* Phải kiểm tra db_is_null trước khi đọc la.id và submitted_at */
         int has_att = !db_is_null(st, 4);
         int attempt_id = has_att ? (int)db_read_int(st, 4) : 0;
         const char *astatus = db_read_text(st, 5);
@@ -285,11 +372,13 @@ int handle_room_results(ClientSession *cli, const json_t *req,
         int answered = db_read_int(st, 8);
         int correct = db_read_int(st, 9);
         double score10 = db_read_double(st, 10);
+        /* Chưa nộp bài thì giấu điểm và số câu đúng/sai để tránh lộ đáp án */
         int is_finished = (strcmp(astatus, "SUBMITTED") == 0 || strcmp(astatus, "AUTO_SUBMITTED") == 0);
         if (!is_finished) {
             correct = 0;
             score10 = 0.0;
         }
+        /* Số câu sai = số câu đã trả lời - số câu đúng (không tính câu bỏ trống) */
         int wrong = is_finished ? (answered - correct) : 0;
         if (wrong < 0) {
             wrong = 0;
@@ -336,6 +425,7 @@ int handle_room_results(ClientSession *cli, const json_t *req,
     double avg_score = 0.0;
     double high_score = 0.0;
     int pass_rate = 0;
+        /* Làm tròn nửa lên (integer half-up) cho phần trăm tỉ lệ đạt passRate */
     if (submitted_cnt > 0) {
         avg_score = round2(sum_score / submitted_cnt);
         high_score = round2(max_score);

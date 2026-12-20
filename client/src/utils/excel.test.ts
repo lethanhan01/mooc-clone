@@ -1,3 +1,16 @@
+/**
+ * @file utils/excel.test.ts
+ * @description Bộ kiểm thử đơn vị (Vitest) xác minh toàn bộ tiện ích xử lý Excel trong `utils/excel.ts`.
+ *
+ * Các kịch bản được bảo vệ bởi test suite:
+ * 1. Chặn tuyệt đối file `.csv`, file `.txt`, và file văn bản giả mạo đuôi `.xlsx`.
+ * 2. Round-trip ghi -> đọc (`buildExcelBuffer` -> `readExcelMatrix`) đối với danh sách sinh viên.
+ * 3. Round-trip câu hỏi gồm cả `SINGLE_CHOICE`, `MULTIPLE_CHOICE` và nhãn độ khó tiếng Việt (`Khó`).
+ * 4. Báo lỗi rõ ràng thay vì tự điền dữ liệu rác khi thiếu MSSV/email, ít hơn 2 phương án, thiếu đáp án, sai độ khó hoặc trống chủ đề.
+ * 5. Thu thập ĐẦY ĐỦ tất cả lỗi trên nhiều dòng và phát hiện đáp án đúng trỏ vào ô trống.
+ * 6. Round-trip Export -> Import gồm cả câu hỏi 2 phương án và 6 phương án (`A..F`).
+ * 7. Kiểm tra file mẫu thật `templates/mau-nhap-cau-hoi.xlsx` trên repo không có lỗi và đủ 5 câu mẫu.
+ */
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -15,6 +28,7 @@ import {
 import type { QuestionResponse } from '@/types'
 
 describe('excel utilities (.xlsx only, CSV forbidden)', () => {
+  // Kiểm thử lớp phòng thủ đầu vào: chặn CSV, TXT và file đổi đuôi giả mạo `.xlsx`
   it('rejects CSV and non-xlsx files', async () => {
     const csvFile = new File(['username,fullName,email\n20236001,Le Van C,c@hust.edu.vn'], 'students.csv', {
       type: 'text/csv',
@@ -25,12 +39,14 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     const txtFile = new File(['abc'], 'questions.txt', { type: 'text/plain' })
     await expect(parseQuestionExcelFile(txtFile, 1)).rejects.toThrow(/Excel \(\.xlsx\)/)
 
+    // File chứa text thuần CSV nhưng cố tình đặt tên `.xlsx` và MIME type của Excel thật
     const fakeXlsx = new File(['username,fullName,email\n2023,A,a@b.c'], 'disguised.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     })
     await expect(parseStudentExcelFile(fakeXlsx)).rejects.toThrow(/không phải định dạng Excel \(\.xlsx\)/)
   })
 
+  // Kiểm thử chu trình ghi buffer rồi đọc ngược lại đối với bảng sinh viên
   it('round-trips valid .xlsx student workbook via buildExcelBuffer + readExcelMatrix', async () => {
     const buf = await buildExcelBuffer(
       ['MSSV / Tên đăng nhập', 'Họ và tên', 'Email'],
@@ -47,6 +63,7 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     ])
   })
 
+  // Kiểm thử phân loại tự động SINGLE_CHOICE / MULTIPLE_CHOICE và chuẩn hóa độ khó tiếng Việt ("Khó" -> "HARD")
   it('round-trips valid .xlsx question workbook (SINGLE_CHOICE, MULTIPLE_CHOICE & Vietnamese difficulty)', async () => {
     const buf = await buildExcelBuffer(
       ['Nội dung câu hỏi', 'Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D', 'Đáp án đúng', 'Độ khó', 'Chủ đề'],
@@ -65,6 +82,7 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     expect(parsed[1].options.filter((o) => o.isCorrect).map((o) => o.position)).toEqual([1, 2])
   })
 
+  // Kiểm thử các ràng buộc validate nghiêm ngặt: thiếu email, thiếu MSSV, <2 phương án, thiếu đáp án, độ khó lạ, trống chủ đề
   it('throws clear errors instead of auto-filling invalid student or question rows', () => {
     expect(() =>
       parseStudentExcelMatrix([
@@ -121,12 +139,15 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     ).toThrow(/trống cột Chủ đề/)
   })
 
+  // Kiểm thử chế độ parse chi tiết: không dừng ở lỗi đầu tiên mà gom tất cả dòng lỗi kèm kiểm tra ô đáp án rỗng
   it('collects all row errors across the entire file and detects answers pointing to empty cells', () => {
     const res = parseQuestionExcelMatrixDetailed(
       [
         ['Nội dung câu hỏi', 'Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D', 'Đáp án đúng', 'Độ khó', 'Chủ đề'],
         ['Câu hợp lệ', 'A1', 'B1', '', '', 'A', 'EASY', 'Chủ đề 1'],
+        // Dòng 3: chỉ có A và B, nhưng đáp án đúng ghi 'C' (ô C trống)
         ['Câu sai đáp án trống', 'A1', 'B1', '', '', 'C', 'EASY', 'Chủ đề 1'],
+        // Dòng 4: vi phạm đồng thời 2 lỗi (độ khó sai + trống chủ đề)
         ['Câu sai độ khó', 'A1', 'B1', 'C1', '', 'A', 'INVALID', ''],
       ],
       3
@@ -140,6 +161,7 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     expect(res.errors[1].message).toMatch(/trống cột Chủ đề/)
   })
 
+  // Kiểm thử tương thích ngược Export -> Import với số lượng phương án mở rộng (câu 2 phương án và câu 6 phương án A..F)
   it('round-trips Export -> Import including 2-option, 4-option and 6-option (E, F) questions', async () => {
     const sampleQuestions: QuestionResponse[] = [
       {
@@ -174,6 +196,7 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
       },
     ]
 
+    // Header phải tự động mở rộng đến 'Đáp án F' do câu hỏi số 2 có 6 phương án
     const { headers, rows } = buildQuestionExportTable(sampleQuestions)
     expect(headers).toEqual([
       'Nội dung câu hỏi',
@@ -200,6 +223,7 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     expect(parsed.questions[1].options.filter((o) => o.isCorrect).map((o) => o.position)).toEqual([1, 2, 5])
   })
 
+  // Kiểm thử tích hợp trực tiếp với tệp Excel mẫu được đóng gói sẵn trong thư mục gốc `templates/`
   it('validates the generated templates/mau-nhap-cau-hoi.xlsx file with 0 errors', async () => {
     const templatePath = path.resolve(__dirname, '..', '..', '..', 'templates', 'mau-nhap-cau-hoi.xlsx')
     const bytes = new Uint8Array(fs.readFileSync(templatePath))

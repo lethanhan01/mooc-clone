@@ -1,7 +1,23 @@
+/**
+ * @file styles/tokens.css
+ * @description Hệ thống Design Tokens (biến CSS) định nghĩa toàn bộ bảng màu, kiểu chữ, đổ bóng, bo góc
+ * và thang z-index cho cả hai chế độ giao diện Tối (`dark` - mặc định) và Sáng (`light`).
+ *
+ * Cấu trúc 3 phần:
+ * 1. `:root, [data-theme='dark']`: Bảng biến nền tối tông xanh rừng đậm (emerald-dark) kết hợp nút hành động tím indigo.
+ * 2. `[data-theme='light']`: Ghi đè lại bảng màu khi ứng dụng gắn thuộc tính `data-theme="light"`.
+ * 3. `@theme inline`: Khai báo ánh xạ biến CSS sang utility class của Tailwind CSS v4 (ví dụ `bg-surface-card`, `text-fg-muted`).
+ */
 @layer base {
+  /* ==========================================================================
+   * THEME TỐI (MẶC ĐỊNH): :root và [data-theme='dark']
+   * ========================================================================== */
   :root,
   [data-theme='dark'] {
+    /* Báo cho trình duyệt/Electron render scrollbar, form control gốc theo tông tối */
     color-scheme: dark;
+
+    /* Nhóm bề mặt (Surface): phân cấp độ sâu nền từ chìm nhất (sunken) tới nổi nhất (elevated) */
     --color-surface-base: #080e0b;
     --color-surface-sunken: #030907;
     --color-surface-sunken-alt: #040d08;
@@ -14,6 +30,7 @@
     --color-surface-glass: #0c1611d1;
     --color-surface-overlay: #00000099;
 
+    /* Nhóm màu chữ (Foreground): đảm bảo độ phân cấp thị giác rõ giữa tiêu đề, nội dung phụ và trạng thái vô hiệu */
     --color-fg-primary: #ffffff;
     --color-fg-secondary: #bbcabf;
     --color-fg-muted: #8ab89c;
@@ -23,6 +40,7 @@
     --color-fg-on-inverse-muted: #00000080;
     --color-fg-on-solid: #ffffff;
 
+    /* Nhóm đường viền & phân cách (Line / Border): sử dụng alpha trắng để hài hòa trên mọi nền xanh tối */
     --color-line-subtle: #ffffff12;
     --color-line-divider: #ffffff0a;
     --color-line-default: #ffffff1a;
@@ -32,6 +50,7 @@
     --color-line-accent-hover: #42e09e66;
     --color-line-focus: #42e09e;
 
+    /* Nhóm màu hành động & nhấn thương hiệu (Action / Accent / Focus ring) */
     --color-action-primary: #3f3dde;
     --color-action-primary-hover: #5b61e8;
     --color-action-primary-fg: #ffffff;
@@ -44,6 +63,7 @@
     --color-accent-soft: #3036d914;
     --color-focus-ring: #5b61e8;
 
+    /* Trạng thái Success (xanh ngọc): hoàn thành, hợp lệ, đáp án đúng */
     --color-status-success-solid: #06c384;
     --color-status-success-on-solid: #00492f;
     --color-status-success-fg: #b6f4d7;
@@ -51,6 +71,7 @@
     --color-status-success-border: #06c38445;
     --color-status-success-surface: #173527;
 
+    /* Trạng thái Warning (vàng hổ phách): chờ mở phòng, cảnh báo mạng yếu */
     --color-status-warning-solid: #f59e0b;
     --color-status-warning-on-solid: #ffffff;
     --color-status-warning-fg: #fcd34d;
@@ -58,6 +79,7 @@
     --color-status-warning-border: #f59e0b38;
     --color-status-warning-surface: #332412;
 
+    /* Trạng thái Danger (đỏ): lỗi, hủy phòng, đáp án sai, cảnh báo mất kết nối */
     --color-status-danger-solid: #ef4444;
     --color-status-danger-on-solid: #ffffff;
     --color-status-danger-fg: #ff6b6b;
@@ -65,6 +87,7 @@
     --color-status-danger-border: #ef444445;
     --color-status-danger-surface: #321616;
 
+    /* Trạng thái Info (xanh dương): thông báo hướng dẫn, gợi ý */
     --color-status-info-solid: #3b82f6;
     --color-status-info-on-solid: #ffffff;
     --color-status-info-fg: #93c5fd;
@@ -72,6 +95,7 @@
     --color-status-info-border: #3b82f645;
     --color-status-info-surface: #132238;
 
+    /* Trạng thái Neutral (xám): mặc định, phòng thi đã đóng */
     --color-status-neutral-solid: #6b7280;
     --color-status-neutral-on-solid: #ffffff;
     --color-status-neutral-fg: #9ca3af;
@@ -79,6 +103,7 @@
     --color-status-neutral-border: #6b728045;
     --color-status-neutral-surface: #1f2937;
 
+    /* Trạng thái Accent (tím violet): phòng đang thi, nhãn nổi bật */
     --color-status-accent-solid: #8b5cf6;
     --color-status-accent-on-solid: #ffffff;
     --color-status-accent-fg: #c4b5fd;
@@ -86,6 +111,7 @@
     --color-status-accent-border: #8b5cf645;
     --color-status-accent-surface: #2e1065;
 
+    /* Bảng màu biểu đồ thống kê (Recharts / chart grid / trục / tooltip) */
     --color-chart-1: #06c384;
     --color-chart-2: #42e09e;
     --color-chart-3: #3b82f6;
@@ -96,22 +122,34 @@
     --color-chart-axis: #8ab89c;
     --color-chart-tooltip-bg: #1a2520;
 
+    /* Typography (font chữ chính hỗ trợ tốt tiếng Việt có dấu + font display) */
     --font-body: 'Be Vietnam Pro', sans-serif;
     --font-display: 'Anton', sans-serif;
+
+    /* Hiệu ứng đổ bóng (Shadow) và bán kính bo góc cơ sở (Radius) */
     --shadow-card: 0 1px 3px #00000012;
     --shadow-glass: 0 1px 2px #00000010;
     --radius: 0.5rem;
+
+    /* Thang thứ tự lớp chồng (Z-index) chuẩn hóa toàn app tránh đè nhầm modal/toast */
     --z-base: 0;
     --z-sticky: 10;
     --z-dropdown: 20;
     --z-modal: 50;
     --z-toast: 100;
+
+    /* Bí danh tương thích cho reset border và focus ring */
     --border: var(--color-line-subtle);
     --ring: var(--color-focus-ring);
   }
 
+  /* ==========================================================================
+   * THEME SÁNG: [data-theme='light']
+   * ========================================================================== */
   [data-theme='light'] {
     color-scheme: light;
+
+    /* Nhóm bề mặt sáng (trắng / xám xanh nhạt) */
     --color-surface-base: #f7f8fc;
     --color-surface-sunken: #eef0f6;
     --color-surface-sunken-alt: #e2e8f0;
@@ -124,6 +162,7 @@
     --color-surface-glass: #ffffffcc;
     --color-surface-overlay: #ffffffeb;
 
+    /* Nhóm màu chữ trên nền sáng (slate đậm -> nhạt) */
     --color-fg-primary: #0f172a;
     --color-fg-secondary: #334155;
     --color-fg-muted: #64748b;
@@ -133,6 +172,7 @@
     --color-fg-on-inverse-muted: #e2e8f0;
     --color-fg-on-solid: #ffffff;
 
+    /* Nhóm đường viền & phân cách trên nền sáng */
     --color-line-subtle: #e2e8f0;
     --color-line-divider: #f1f5f9;
     --color-line-default: #cbd5e1;
@@ -142,6 +182,7 @@
     --color-line-accent-hover: #2dd4bf;
     --color-line-focus: #0d9488;
 
+    /* Nhóm màu hành động & nhấn thương hiệu cho theme sáng */
     --color-action-primary: #3036d9;
     --color-action-primary-hover: #252ac0;
     --color-action-primary-fg: #ffffff;
@@ -154,6 +195,7 @@
     --color-accent-soft: #e8eaf6;
     --color-focus-ring: #3036d9;
 
+    /* Trạng thái Success (nền xanh nhạt, chữ xanh đậm để giữ độ tương phản WCAG) */
     --color-status-success-solid: #059669;
     --color-status-success-on-solid: #ffffff;
     --color-status-success-fg: #065f46;
@@ -161,6 +203,7 @@
     --color-status-success-border: #a7f3d0;
     --color-status-success-surface: #ecfdf5;
 
+    /* Trạng thái Warning trên nền sáng */
     --color-status-warning-solid: #d97706;
     --color-status-warning-on-solid: #ffffff;
     --color-status-warning-fg: #92400e;
@@ -168,6 +211,7 @@
     --color-status-warning-border: #fde68a;
     --color-status-warning-surface: #fffbeb;
 
+    /* Trạng thái Danger trên nền sáng */
     --color-status-danger-solid: #dc2626;
     --color-status-danger-on-solid: #ffffff;
     --color-status-danger-fg: #991b1b;
@@ -175,6 +219,7 @@
     --color-status-danger-border: #fecaca;
     --color-status-danger-surface: #fef2f2;
 
+    /* Trạng thái Info trên nền sáng */
     --color-status-info-solid: #2563eb;
     --color-status-info-on-solid: #ffffff;
     --color-status-info-fg: #1e40af;
@@ -182,6 +227,7 @@
     --color-status-info-border: #bfdbfe;
     --color-status-info-surface: #eff6ff;
 
+    /* Trạng thái Neutral trên nền sáng */
     --color-status-neutral-solid: #4b5563;
     --color-status-neutral-on-solid: #ffffff;
     --color-status-neutral-fg: #374151;
@@ -189,6 +235,7 @@
     --color-status-neutral-border: #e5e7eb;
     --color-status-neutral-surface: #f3f4f6;
 
+    /* Trạng thái Accent trên nền sáng */
     --color-status-accent-solid: #7c3aed;
     --color-status-accent-on-solid: #ffffff;
     --color-status-accent-fg: #5b21b6;
@@ -196,6 +243,7 @@
     --color-status-accent-border: #ddd6fe;
     --color-status-accent-surface: #f5f3ff;
 
+    /* Bảng màu biểu đồ cho nền sáng */
     --color-chart-1: #059669;
     --color-chart-2: #0d9488;
     --color-chart-3: #2563eb;
@@ -208,7 +256,12 @@
   }
 }
 
+/* ============================================================================
+ * TAILWIND V4 @theme inline: Ánh xạ CSS custom properties sang utility classes
+ * Ví dụ: `--color-surface-card` -> `bg-surface-card`, `text-surface-card`, ...
+ * ============================================================================ */
 @theme inline {
+  /* Ánh xạ nhóm Surface */
   --color-surface-base: var(--color-surface-base);
   --color-surface-sunken: var(--color-surface-sunken);
   --color-surface-sunken-alt: var(--color-surface-sunken-alt);
@@ -221,6 +274,7 @@
   --color-surface-glass: var(--color-surface-glass);
   --color-surface-overlay: var(--color-surface-overlay);
 
+  /* Ánh xạ nhóm Foreground (`--color-fg-dim` là alias trỏ về `--color-fg-subtle`) */
   --color-fg-primary: var(--color-fg-primary);
   --color-fg-secondary: var(--color-fg-secondary);
   --color-fg-muted: var(--color-fg-muted);
@@ -231,6 +285,7 @@
   --color-fg-on-inverse-muted: var(--color-fg-on-inverse-muted);
   --color-fg-on-solid: var(--color-fg-on-solid);
 
+  /* Ánh xạ nhóm Line / Border */
   --color-line-subtle: var(--color-line-subtle);
   --color-line-divider: var(--color-line-divider);
   --color-line-default: var(--color-line-default);
@@ -240,6 +295,7 @@
   --color-line-accent-hover: var(--color-line-accent-hover);
   --color-line-focus: var(--color-line-focus);
 
+  /* Ánh xạ nhóm Action / Accent / Focus */
   --color-action-primary: var(--color-action-primary);
   --color-action-primary-hover: var(--color-action-primary-hover);
   --color-action-primary-fg: var(--color-action-primary-fg);
@@ -253,6 +309,7 @@
   --color-focus-ring: var(--color-focus-ring);
   --color-ring: var(--color-focus-ring);
 
+  /* Ánh xạ nhóm màu trạng thái: Success */
   --color-status-success-solid: var(--color-status-success-solid);
   --color-status-success-on-solid: var(--color-status-success-on-solid);
   --color-status-success-fg: var(--color-status-success-fg);
@@ -260,6 +317,7 @@
   --color-status-success-border: var(--color-status-success-border);
   --color-status-success-surface: var(--color-status-success-surface);
 
+  /* Ánh xạ nhóm màu trạng thái: Warning */
   --color-status-warning-solid: var(--color-status-warning-solid);
   --color-status-warning-on-solid: var(--color-status-warning-on-solid);
   --color-status-warning-fg: var(--color-status-warning-fg);
@@ -267,6 +325,7 @@
   --color-status-warning-border: var(--color-status-warning-border);
   --color-status-warning-surface: var(--color-status-warning-surface);
 
+  /* Ánh xạ nhóm màu trạng thái: Danger */
   --color-status-danger-solid: var(--color-status-danger-solid);
   --color-status-danger-on-solid: var(--color-status-danger-on-solid);
   --color-status-danger-fg: var(--color-status-danger-fg);
@@ -274,6 +333,7 @@
   --color-status-danger-border: var(--color-status-danger-border);
   --color-status-danger-surface: var(--color-status-danger-surface);
 
+  /* Ánh xạ nhóm màu trạng thái: Info */
   --color-status-info-solid: var(--color-status-info-solid);
   --color-status-info-on-solid: var(--color-status-info-on-solid);
   --color-status-info-fg: var(--color-status-info-fg);
@@ -281,6 +341,7 @@
   --color-status-info-border: var(--color-status-info-border);
   --color-status-info-surface: var(--color-status-info-surface);
 
+  /* Ánh xạ nhóm màu trạng thái: Neutral */
   --color-status-neutral-solid: var(--color-status-neutral-solid);
   --color-status-neutral-on-solid: var(--color-status-neutral-on-solid);
   --color-status-neutral-fg: var(--color-status-neutral-fg);
@@ -288,6 +349,7 @@
   --color-status-neutral-border: var(--color-status-neutral-border);
   --color-status-neutral-surface: var(--color-status-neutral-surface);
 
+  /* Ánh xạ nhóm màu trạng thái: Accent */
   --color-status-accent-solid: var(--color-status-accent-solid);
   --color-status-accent-on-solid: var(--color-status-accent-on-solid);
   --color-status-accent-fg: var(--color-status-accent-fg);
@@ -295,6 +357,7 @@
   --color-status-accent-border: var(--color-status-accent-border);
   --color-status-accent-surface: var(--color-status-accent-surface);
 
+  /* Ánh xạ nhóm Chart */
   --color-chart-1: var(--color-chart-1);
   --color-chart-2: var(--color-chart-2);
   --color-chart-3: var(--color-chart-3);
@@ -305,6 +368,7 @@
   --color-chart-axis: var(--color-chart-axis);
   --color-chart-tooltip-bg: var(--color-chart-tooltip-bg);
 
+  /* Ánh xạ font chữ và thang z-index */
   --font-body: var(--font-body);
   --font-display: var(--font-display);
   --z-index-base: var(--z-base);
@@ -314,4 +378,5 @@
   --z-index-toast: var(--z-toast);
 }
 
+/* Cho phép variant `dark:` hoạt động cả khi tổ tiên có class `.dark` lẫn thuộc tính `[data-theme="dark"]` */
 @custom-variant dark (&:where(.dark, [data-theme="dark"], .dark *));

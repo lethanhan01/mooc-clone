@@ -1,3 +1,31 @@
+/**
+ * @file ExamRunner.tsx
+ * @description Bộ điều phối trung tâm (container component) cho cả màn hình thi chính thức lẫn luyện tập.
+ *
+ * Luồng dữ liệu và vòng đời chính:
+ * 1. Nhận `attemptData` (đề thi, đáp án cũ, hạn chót `deadlineAt`, giờ server `serverNow`) từ trang cha.
+ * 2. Hydrate đúng một lần mỗi `attemptId` (kiểm soát bằng `hydratedRef`) vào `useExamStore` (Zustand).
+ *    Nếu trạng thái trên server đã khác `IN_PROGRESS` thì điều hướng thẳng về trang kết quả.
+ * 3. Đếm ngược theo đồng hồ máy chủ: `useExamStore` tính độ lệch `clockOffsetMs = serverNow - clientNow`
+ *    và `endsAtMs`, sau đó `ExamRunner` chạy `setInterval` mỗi 1 giây gọi `decrementTimer()` để cập nhật
+ *    `remainingSeconds` dựa trên mốc server thay vì chỉ trừ cơ học (chống lệch/chỉnh giờ máy trạm).
+ * 4. Tự động nộp bài (`autoSubmit`): khi `forceEnded` bật hoặc `remainingSeconds === 0` (trừ chế độ
+ *    `unlimitedTime`), dùng `autoSubmittedRef` bảo đảm chỉ kích hoạt đúng một lần.
+ * 5. Lưu từng câu hỏi (optimistic + hàng đợi offline): khi bấm `Submit` một câu, UI lập tức đưa payload
+ *    vào `pendingSyncAnswers` và cập nhật `submittedAnswers`, rồi mới gọi `submitAnswerMutation`.
+ *    - Nếu thành công: xóa khỏi hàng đợi offline.
+ *    - Nếu lỗi mất kết nối (`isOfflineConnectError`): giữ nguyên trong hàng đợi để `useExamOfflineSync`
+ *      tự động đồng bộ khi có mạng lại.
+ *    - Nếu lỗi nghiệp vụ từ server: xóa khỏi hàng đợi và hoàn tác (rollback) `submittedAnswers` về `prevSig`.
+ * 6. Nộp toàn bài (`finishAttempt`): luôn thử `flushPendingSync()` trước khi gọi `submitExamMutation`.
+ *    Nếu mất kết nối giữa chừng thì gắn `pendingSubmitAttemptId` để `useExamOfflineSync` tự nộp lại
+ *    ngay khi nhận sự kiện broadcast `SERVER_RECONNECTED`.
+ *
+ * Lưu ý cho sinh viên bảo vệ:
+ * - Component này KHÔNG xử lý chống gian lận chuyển tab (`blur`/`visibilitychange`) hay phím tắt.
+ * - Dữ liệu phiên thi được persist qua `useExamStore` (`window.gatewayApi` file session trên Electron
+ *   hoặc `localStorage` khi chạy trình duyệt thường).
+ */
 import { type RefObject, useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -13,37 +41,77 @@ import { formatDuration } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 import type { AttemptQuestionResponse, AttemptResultResponse, SubmitAnswerRequest } from '@/types'
 
+/**
+ * Toàn bộ cấu hình và ref điều khiển vòng đời được trang cha (`ExamPage` / `PracticePage`)
+ * truyền vào `ExamRunner` để dùng chung một logic làm bài cho nhiều chế độ khác nhau.
+ */
 export interface ExamRunnerProps {
+  /** ID lượt làm bài hiện tại (`null` nếu chưa tạo hoặc chưa tải xong). */
   attemptId: number | null
+  /** Dữ liệu chi tiết lượt làm bài từ server (gồm câu hỏi, đáp án đã lưu, hạn nộp, giờ server). */
   attemptData?: AttemptResultResponse
+  /** Cờ đang tải dữ liệu lượt làm bài từ server. */
   isLoading: boolean
+  /** Cờ báo truy vấn dữ liệu lượt làm bài thất bại. */
   isError?: boolean
+  /** ID phòng thi dự phòng nếu `attemptData.roomId` không có. */
   roomId: number | null
+  /** Thời lượng làm bài dự phòng (giây) khi server chưa trả `durationSeconds` / `deadlineAt`. */
   fallbackDurationSeconds: number
+  /** Thời điểm kết thúc phòng thi (ISO string) dự phòng khi `attemptData.deadlineAt` trống. */
   endsAt?: string | null
+  /** Mốc thời gian hiện tại của server (ISO string) dự phòng để tính `clockOffsetMs`. */
   serverNow?: string | null
+  /** Tiêu đề hiển thị trên header của `ExamShell`. */
   title: string
+  /** Nhãn badge chế độ (ví dụ "Thi chính thức", "Luyện tập"). */
   badgeLabel: string
+  /** Tông màu của badge chế độ. */
   badgeTone: 'accent' | 'info'
+  /** Thông điệp hiển thị khi đang tải hoặc chưa có câu hỏi. */
   loadingMessage: string
+  /** Thông điệp hiển thị khi truy vấn lỗi (`isError === true`). */
   errorMessage?: string
+  /** Đường dẫn quay lại truyền vào `PageStateCard` khi lỗi hoặc không có dữ liệu. */
   backTo: string
+  /** Nhãn nút quay lại trên `PageStateCard`. */
   backLabel: string
+  /** Hàm sinh URL trang kết quả tương ứng với `attemptId` (tách biệt đường dẫn thi vs luyện tập). */
   resultUrlForAttempt: (attemptId: number) => string
+  /** Nhãn nút nộp bài ở header; mặc định `'Nộp bài'`. */
   submitLabel?: string
+  /** Tiêu đề hộp thoại xác nhận nộp bài. */
   confirmTitle: string
+  /** Kiểu nút xác nhận trong `ConfirmDialog` (`'danger'` cho thi thật, `'primary'` cho luyện tập). */
   confirmVariant?: 'primary' | 'danger'
+  /** Nhãn nút xác nhận bên trong `ConfirmDialog`. */
   confirmLabel: string
+  /** Toast cảnh báo hiển thị sau khi hệ thống tự động nộp bài thành công. */
   autoSubmitMessage: string
+  /** Toast thành công hiển thị sau khi thí sinh chủ động nộp bài. */
   manualSubmitSuccessMessage: string
+  /** Khi `true` (ví dụ server broadcast phòng thi đã đóng), cưỡng chế tự động nộp bài ngay. */
   forceEnded?: boolean
+  /** Khi `true` (thường ở chế độ luyện tập), tắt bộ đếm ngược và auto-submit theo thời gian. */
   unlimitedTime?: boolean
+  /** Khi `true`, cho phép mở nút "Xem đáp án" trên từng câu hỏi trong `QuestionRenderer`. */
   allowRevealAnswer?: boolean
+  /** Callback tùy chọn báo lỗi nghiệp vụ khi gửi đáp án một câu hỏi thất bại. */
   onAnswerError?: (message: string) => void
+  /** Ref do trang cha giữ để đảm bảo mỗi `attemptId` chỉ hydrate vào store đúng một lần. */
   hydratedRef: RefObject<number | null>
+  /** Ref do trang cha giữ để đảm bảo luồng auto-submit không chạy lặp nhiều lần. */
   autoSubmittedRef: RefObject<boolean>
 }
 
+/**
+ * Component chạy toàn bộ phiên làm bài thi/luyện tập: hydrate phiên từ server, đếm ngược theo
+ * giờ máy chủ, lưu từng câu kèm hàng đợi offline, gắn cờ xem lại, tự nộp khi hết giờ và mở
+ * hộp thoại xác nhận khi nộp thủ công.
+ *
+ * @param props Cấu hình phiên làm bài mô tả tại `ExamRunnerProps`.
+ * @returns `PageStateCard` khi chưa sẵn sàng, hoặc giao diện `ExamShell` đầy đủ khi đã có câu hỏi.
+ */
 export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   const {
     attemptId, attemptData, isLoading, isError = false, roomId, fallbackDurationSeconds,
@@ -61,20 +129,41 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   const submitAnswerMutation = useSubmitAnswerMutation()
   const submitExamMutation = useSubmitExamMutation()
 
+  // Trạng thái UI cục bộ không cần persist xuống đĩa
   const [confirmOpen, setConfirmOpen] = useState(false)
+  // Mảng questionId đang có request submitAnswer bay lên server (khóa nút Submit của riêng câu đó)
   const [submittingIds, setSubmittingIds] = useState<number[]>([])
+  // Mảng questionId đang bật hiển thị đáp án đúng trong chế độ luyện tập
   const [revealedIds, setRevealedIds] = useState<number[]>([])
 
+  // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
   const { flushPendingSync } = useExamOfflineSync({
     attemptId,
     resultUrlForAttempt,
   })
 
+  /**
+   * Kết thúc và nộp toàn bộ bài làm (dùng chung cho cả nộp thủ công lẫn tự động nộp khi hết giờ).
+   *
+   * Các bước xử lý tuần tự:
+   * 1. Xả hết hàng đợi đáp án/cờ offline (`flushPendingSync`) trước khi chốt bài để không mất điểm
+   *    các câu đã bấm Submit lúc rớt mạng.
+   * 2. Nếu xả hàng đợi thất bại (vẫn mất mạng): ghi nhớ `pendingSubmitAttemptId` trong store và
+   *    cảnh báo người dùng; bài sẽ tự nộp ngay khi kết nối phục hồi.
+   * 3. Nếu đồng bộ xong: gọi `submitExamMutation.mutateAsync`, xóa cờ chờ nộp, hiện toast phù hợp
+   *    và chuyển trang sang kết quả.
+   * 4. Xử lý lỗi khi gọi `submitExam`:
+   *    - Lỗi kết nối: lưu `pendingSubmitAttemptId` để thử lại sau.
+   *    - Đang auto-submit mà gặp lỗi khác (ví dụ server đã tự chốt bài do hết giờ): chuyển thẳng
+   *      tới trang kết quả để xem trạng thái thật.
+   *    - Nộp thủ công gặp lỗi nghiệp vụ: báo toast lỗi để thí sinh thử lại.
+   */
   const finishAttempt = useCallback(async (targetAttemptId: number, isAuto: boolean) => {
     const offlineMsg = isAuto
       ? 'Hết thời gian trong lúc mất kết nối — bài làm đã lưu trên máy và sẽ tự nộp khi kết nối lại'
       : 'Mất kết nối server — bài làm và yêu cầu nộp đã lưu trên máy, sẽ tự chấm khi có mạng'
 
+    // Luôn cố gắng đẩy mọi đáp án/cờ tồn đọng lên server trước khi gọi submitExam
     const synced = await flushPendingSync(targetAttemptId, false)
     if (!synced) {
       useExamStore.getState().setPendingSubmit(targetAttemptId)
@@ -89,9 +178,11 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       navigate(resultUrlForAttempt(res.attemptId))
     } catch (err) {
       if (isOfflineConnectError(err)) {
+        // Mất mạng ngay lúc gửi lệnh submitExam -> đánh dấu chờ nộp để tự đồng bộ lại
         useExamStore.getState().setPendingSubmit(targetAttemptId)
         toast.warning(offlineMsg)
       } else if (isAuto) {
+        // Với auto-submit, khả năng cao server timer đã chốt bài trước nên mở trang kết quả luôn
         navigate(resultUrlForAttempt(targetAttemptId))
       } else {
         toast.error(err instanceof Error ? err.message : 'Có lỗi khi nộp bài. Vui lòng thử lại.')
@@ -99,12 +190,16 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     }
   }, [flushPendingSync, submitExamMutation, autoSubmitMessage, manualSubmitSuccessMessage, navigate, resultUrlForAttempt])
 
+  // Effect 1: Nạp dữ liệu khởi tạo lượt thi từ server vào Zustand store đúng 1 lần cho mỗi attemptId
   useEffect(() => {
     if (!attemptData || hydratedRef.current === attemptData.attemptId) return
+    // Nếu lượt thi đã nộp/đã chấm trước đó (ví dụ nhấn Back), chuyển ngay sang trang kết quả
     if (attemptData.status !== 'IN_PROGRESS') {
       navigate(resultUrlForAttempt(attemptData.attemptId), { replace: true })
       return
     }
+    // startSession đồng thời lưu endsAtMs + clockOffsetMs và gộp an toàn với hàng đợi offline
+    // cục bộ nếu đúng cùng attemptId đang làm dở
     useExamStore.getState().startSession({
       attemptId: attemptData.attemptId,
       roomId: attemptData.roomId ?? roomId,
@@ -118,20 +213,27 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     hydratedRef.current = attemptData.attemptId
   }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef])
 
+  // Effect 2: Nhịp đồng hồ đếm ngược 1 giây (tắt khi chế độ không giới hạn thời gian).
+  // Trong store, `decrementTimer()` tính lại từ `endsAtMs - (Date.now() + clockOffsetMs)`
+  // nếu có hạn chót server, nên không bị cộng dồn sai số khi tab trình duyệt ngủ/throttle.
   useEffect(() => {
     if (!attemptId || unlimitedTime) return
     const id = window.setInterval(() => useExamStore.getState().decrementTimer(), 1000)
     return () => window.clearInterval(id)
   }, [attemptId, unlimitedTime])
 
+  // Effect 3: Kích hoạt tự động nộp bài đúng 1 lần khi phòng bị ép kết thúc (forceEnded)
+  // hoặc đồng hồ chạm 0 (chỉ áp dụng khi không ở chế độ unlimitedTime)
   useEffect(() => {
     if (!attemptId || (!forceEnded && (unlimitedTime || store.remainingSeconds !== 0)) || autoSubmittedRef.current) return
     autoSubmittedRef.current = true
     void finishAttempt(attemptId, true)
   }, [attemptId, store.remainingSeconds, forceEnded, unlimitedTime, autoSubmittedRef, finishAttempt])
 
+  // Memo hóa danh sách câu hỏi để tránh tạo tham chiếu mảng mới mỗi lần render
   const questions = useMemo(() => attemptData?.questions ?? [], [attemptData])
 
+  // Màn hình chắn (guard) khi đang tải dữ liệu lần đầu, lỗi, thiếu attemptId hoặc đề không có câu hỏi
   if ((isLoading && !attemptData) || !attemptId || questions.length === 0) {
     return (
       <PageStateCard
@@ -143,17 +245,35 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   }
 
   const { answers, multiAnswers, submittedAnswers, flaggedQuestionIds, pendingSyncAnswers } = store
+  // Số câu đã từng bấm Submit thành công (hoặc đang nằm trong hàng đợi offline chờ đồng bộ)
   const submittedCount = questions.filter((q) => Boolean(submittedAnswers[q.id])).length
+  // Số câu đã chọn nháp (hoặc đổi đáp án) nhưng chưa bấm Submit lại — dùng cảnh báo trong ConfirmDialog
   const unsubmittedDraftCount = questions.filter((q) => {
     const draft = answerSignature(q.questionType, answers[q.id], multiAnswers[q.id])
     return draft !== '' && draft !== (submittedAnswers[q.id] ?? '')
   }).length
 
+  /**
+   * Lưu và gửi đáp án cho một câu hỏi cụ thể theo mô hình optimistic update + hàng đợi offline.
+   *
+   * Luồng xử lý:
+   * 1. Tính chữ ký `sig` hiện tại; bỏ qua nếu chưa chọn gì hoặc trùng y nguyên bản `prevSig` đã Submit.
+   * 2. Đóng gói `SubmitAnswerRequest` theo dạng `MULTI` (`selectedOptionIds`) hay `SINGLE` (`selectedOptionId`).
+   * 3. Ghi trước vào hàng đợi `pendingSyncAnswers` và cập nhật `submittedAnswers` ngay lập tức
+   *    để bảo toàn dữ liệu trên đĩa nếu ứng dụng bị đóng đột ngột trong lúc request đang gửi.
+   * 4. Gọi API `submitAnswerMutation.mutate`:
+   *    - Thành công: xóa khỏi hàng đợi offline.
+   *    - Lỗi mất kết nối: giữ nguyên trong hàng đợi + hiện toast cảnh báo vàng.
+   *    - Lỗi nghiệp vụ từ server: xóa khỏi hàng đợi, hoàn tác `submittedAnswers` về `prevSig`
+   *      và báo ngược lên `onAnswerError`.
+   *    - `onSettled`: mở lại nút `Submit` cho câu hỏi này.
+   */
   function handleSubmitQuestion(question: AttemptQuestionResponse) {
     if (!attemptId) return
     const kind = normalizeQuestionType(question.questionType)
     const sig = answerSignature(kind, answers[question.id], multiAnswers[question.id])
     const prevSig = submittedAnswers[question.id] ?? ''
+    // Tránh gửi request thừa khi chưa chọn hoặc không có thay đổi so với lần Submit trước
     if (!sig || sig === prevSig) return
 
     const payload: SubmitAnswerRequest =
@@ -162,6 +282,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         : { questionId: question.id, selectedOptionId: answers[question.id] }
 
     setSubmittingIds((prev) => (prev.includes(question.id) ? prev : [...prev, question.id]))
+    // Đưa vào hàng đợi trước khi gọi mạng để đảm bảo an toàn dữ liệu khi rớt mạng/sập app
     store.queuePendingAnswer(payload)
     store.markSubmittedAnswer(question.id, sig)
 
@@ -171,9 +292,11 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         onSuccess: () => store.clearPendingAnswer(question.id),
         onError: (err) => {
           if (isOfflineConnectError(err)) {
+            // Mất kết nối: giữ nguyên trạng thái đã lưu cục bộ + hàng đợi để tự đồng bộ lại sau
             toast.warning('Mất kết nối — câu trả lời đã lưu trên máy và sẽ tự đồng bộ')
             return
           }
+          // Lỗi từ server (không phải lỗi mạng): hoàn tác chữ ký đã Submit để thí sinh sửa/gửi lại
           store.clearPendingAnswer(question.id)
           store.markSubmittedAnswer(question.id, prevSig)
           onAnswerError?.(err instanceof Error ? err.message : 'Không thể gửi câu trả lời lên máy chủ')
@@ -183,6 +306,11 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     )
   }
 
+  /**
+   * Đảo trạng thái gắn cờ xem lại của một câu hỏi theo cơ chế optimistic + hàng đợi offline.
+   * Nếu API `toggleFlag` thất bại (do mất mạng hoặc lỗi tạm), cờ vẫn nằm trong `pendingSyncFlags`
+   * để `useExamOfflineSync` gửi bù khi đồng bộ lại (nuốt lỗi `.catch(() => {})` để không vỡ UI).
+   */
   function handleToggleFlag(questionId: number) {
     if (!attemptId) return
     const nextFlagged = !flaggedQuestionIds.includes(questionId)
@@ -194,6 +322,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       .catch(() => {})
   }
 
+  // Soạn mô tả cảnh báo trong ConfirmDialog; nhấn mạnh số câu nháp chưa bấm Submit nếu có
   const confirmDescription =
     unsubmittedDraftCount > 0
       ? `Bạn đã Submit ${submittedCount}/${questions.length} câu hỏi. Còn ${unsubmittedDraftCount} câu đã chọn nháp nhưng chưa bấm Submit (chỉ các câu đã Submit mới được tính điểm).`
@@ -206,6 +335,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       badgeTone={badgeTone}
       subtitle={`Đã Submit ${submittedCount}/${questions.length} câu`}
       timerLabel={unlimitedTime ? 'Không giới hạn' : formatDuration(store.remainingSeconds)}
+      // Đổi màu đồng hồ sang đỏ khi còn dưới 60 giây (không áp dụng cho chế độ không giới hạn)
       timerUrgent={!unlimitedTime && store.remainingSeconds < 60}
       onSubmitClick={() => setConfirmOpen(true)}
       submitLabel={submitLabel}
@@ -218,12 +348,14 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
             submitted: Boolean(submittedAnswers[q.id]),
             flagged: flaggedQuestionIds.includes(q.id),
           }))}
+          // Cuộn mượt đến đúng thẻ <article id="question-{qid}"> khi bấm số câu bên cột trái
           onSelect={(qid) =>
             document.getElementById(`question-${qid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
         />
       }
     >
+      {/* Banner thông báo khi người dùng/timer đã bấm nộp nhưng đang bị kẹt offline chờ server */}
       {store.pendingSubmitAttemptId === attemptId ? (
         <div
           role="status"
@@ -233,8 +365,10 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         </div>
       ) : null}
 
+      {/* Danh sách toàn bộ câu hỏi trong lượt thi ngăn cách bằng đường kẻ mảnh */}
       <div className="divide-y divide-line-subtle">
         {questions.map((question, index) => {
+          // So sánh chữ ký nháp hiện tại với chữ ký đã Submit để bật/tắt nút Submit của câu này
           const draftSig = answerSignature(
             question.questionType,
             answers[question.id],
@@ -269,6 +403,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         })}
       </div>
 
+      {/* Hộp thoại xác nhận trước khi chốt nộp toàn bài */}
       <ConfirmDialog
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}

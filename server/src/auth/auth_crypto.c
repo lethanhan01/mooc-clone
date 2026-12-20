@@ -1,75 +1,91 @@
+/* ========================================================================= */
+/* Tệp: server/src/auth/auth_crypto.c                                        */
+/* Tầng: Auth / Crypto (Tiện ích băm mật khẩu và sinh mã hex ngẫu nhiên)     */
+/* Mục đích: Cung cấp hàm sinh salt/token/mật khẩu tạm và băm mật khẩu       */
+/*   SHA-256 kết hợp salt bằng thư viện OpenSSL (<openssl/sha.h>) trực tiếp  */
+/*   trong tiến trình (không gọi lệnh shell ngoài như sha256sum).            */
+/* Phụ thuộc: auth.h, OpenSSL libcrypto (<openssl/sha.h>), stdio/stdlib.     */
+/* ========================================================================= */
 #include "auth.h"
+#include <openssl/sha.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
-/* Sinh chuỗi hex ngẫu nhiên (dùng làm muối salt, token đăng nhập và mật khẩu tạm) */
+/* ------------------------------------------------------------------------- */
+/* Hàm: auth_random_hex                                                      */
+/* Mục đích: Sinh chuỗi ký tự hex chữ thường ngẫu nhiên (salt/token/temp_pw).*/
+/* Đầu vào:                                                                  */
+/*   - out_hex: Buffer đích, tối thiểu num_bytes * 2 + 1 byte (khác NULL).   */
+/*   - num_bytes: Số byte ngẫu nhiên cần sinh (>= 0).                        */
+/* Đầu ra: Không (void). Ghi đúng num_bytes * 2 ký tự hex kèm '\0' cuối.     */
+/* Lưu ý bảo mật: Dùng rand() % 256 (gieo mầm srand() tại main.c) đủ cho     */
+/*   đồ án demo; môi trường thực tế cần thay bằng OpenSSL RAND_bytes().      */
+/*   Độ phức tạp O(num_bytes).                                               */
+/* ------------------------------------------------------------------------- */
 void auth_random_hex(char *out_hex, int num_bytes) {
-    unsigned char buf[64];
-    if (num_bytes > 64) num_bytes = 64;
-
-    /* Ưu tiên đọc byte ngẫu nhiên từ /dev/urandom của Linux; nếu thiếu thì bù bằng rand() */
-    FILE *f = fopen("/dev/urandom", "rb");
-    int got = 0;
-    if (f) {
-        got = fread(buf, 1, num_bytes, f);
-        fclose(f);
-    }
-
-    for (int i = got; i < num_bytes; i++) {
-        buf[i] = rand() % 256;
-    }
-
-    /* Đổi từng byte sang 2 ký tự hex (ví dụ 175 -> "af") */
+    /* Mỗi byte (0..255) chuyển thành 2 ký tự hex thường (00..ff). */
     for (int i = 0; i < num_bytes; i++) {
-        sprintf(out_hex + i * 2, "%02x", buf[i]);
+        sprintf(out_hex + i * 2, "%02x", rand() % 256);
     }
     out_hex[num_bytes * 2] = '\0';
 }
 
-/* Băm SHA-256 chuỗi (salt + password) bằng lệnh sha256sum sẵn có của Linux (khỏi cài OpenSSL) */
+/* ------------------------------------------------------------------------- */
+/* Hàm: auth_hash_password                                                   */
+/* Mục đích: Băm SHA-256 chuỗi nối trực tiếp salt + password bằng OpenSSL.   */
+/* Đầu vào:                                                                  */
+/*   - salt: Chuỗi salt (nếu NULL tự xem như "").                            */
+/*   - password: Mật khẩu thô (nếu NULL tự xem như "").                      */
+/*   - out_hex: Buffer đích tối thiểu 65 byte (64 ký tự hex + '\0').         */
+/* Đầu ra: Không (void). Ghi digest SHA-256 (32 byte -> 64 hex thường).      */
+/* Thuật toán/Lưu ý bộ nhớ:                                                  */
+/*   1. Cấp phát động buf = slen + plen + 1 byte và copy nối salt + password */
+/*      (không có dấu phân cách).                                            */
+/*   2. Nếu malloc() thất bại: ghi 64 ký tự '0' + '\0' thay vì crash.        */
+/*   3. Gọi SHA256() của OpenSSL rồi free(buf) ngay sau khi có digest.       */
+/*   4. Đổi 32 byte nhị phân (SHA256_DIGEST_LENGTH) sang chuỗi hex chữ thường*/
+/* ------------------------------------------------------------------------- */
 void auth_hash_password(const char *salt, const char *password, char *out_hex) {
-    const char *s = "";
-    if (salt) s = salt;
-    const char *p = "";
-    if (password) p = password;
-    int slen = strlen(s);
-    int plen = strlen(p);
-    int total = slen + plen;
-    /* Mỗi ký tự đổi thành dạng mã octal "\0xxx" để tránh lỗi ký tự đặc biệt trong lệnh shell */
-    char *cmd = malloc(total * 5 + 36);
-    if (!cmd) {
+    if (!salt) salt = "";
+    if (!password) password = "";
+    int slen = strlen(salt);
+    int plen = strlen(password);
+    unsigned char *buf = malloc(slen + plen + 1);
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    if (!buf) {
+        /* Fallback an toàn khi hết RAM để không dereference NULL. */
         memset(out_hex, '0', 64);
         out_hex[64] = '\0';
         return;
     }
 
-    int pos = sprintf(cmd, "printf '%%b' '");
-    for (int i = 0; i < total; i++) {
-        unsigned char c;
-        if (i < slen) c = s[i];
-        else c = p[i - slen];
-        pos += sprintf(cmd + pos, "\\0%03o", c);
-    }
-    sprintf(cmd + pos, "' | sha256sum");
+    /* Ghép liền mạch byte của salt rồi tới byte của password. */
+    memcpy(buf, salt, slen);
+    memcpy(buf + slen, password, plen);
+    /* Gọi trực tiếp hàm OpenSSL SHA256 tính mã băm 256-bit (32 byte). */
+    SHA256(buf, slen + plen, digest);
+    free(buf);
 
-    /* Chạy lệnh shell và đọc 64 ký tự hex kết quả băm */
-    FILE *fp = popen(cmd, "r");
-    free(cmd);
-    memset(out_hex, '0', 64);
-    out_hex[64] = '\0';
-    if (fp) {
-        char line[128] = {0};
-        if (fgets(line, sizeof(line), fp) && strlen(line) >= 64) {
-            memcpy(out_hex, line, 64);
-            out_hex[64] = '\0';
-        }
-        pclose(fp);
+    /* Chuyển từng byte trong digest thành 2 ký tự hex thường. */
+    for (int i = 0; i < SHA256_DIGEST_LENGTH; i++) {
+        sprintf(out_hex + i * 2, "%02x", digest[i]);
     }
+    out_hex[64] = '\0';
 }
 
-/* Kiểm tra mật khẩu nhập vào có khớp với chuỗi băm đã lưu trong DB không */
+/* ------------------------------------------------------------------------- */
+/* Hàm: auth_verify_password                                                 */
+/* Mục đích: Đối chiếu mật khẩu người dùng nhập với hash SHA-256 lưu trong DB*/
+/* Đầu vào:                                                                  */
+/*   - salt: Chuỗi salt đọc từ cột users.salt.                               */
+/*   - password: Mật khẩu thuần người dùng vừa gửi.                          */
+/*   - expected_hex: Chuỗi hash 64 hex từ users.password_hash (khác NULL).   */
+/* Đầu ra: 1 nếu khớp hoàn toàn; 0 nếu sai mật khẩu.                         */
+/* Lưu ý bảo mật: Dùng strcmp() phù hợp phạm vi môn học; hệ thống thực tế    */
+/*   nên dùng hàm so sánh constant-time (CRYPTO_memcmp) và KDF chậm như      */
+/*   Argon2/bcrypt/scrypt để chống dò mật khẩu tốc độ cao và timing attack.  */
+/* ------------------------------------------------------------------------- */
 int auth_verify_password(const char *salt, const char *password, const char *expected_hex) {
     char actual[65];
     auth_hash_password(salt, password, actual);

@@ -1,15 +1,24 @@
--- Dữ liệu mẫu khôi phục từ commit 901b12c, đã migrate sang schema SQLite3 v1 (12 bảng)
+-- ============================================================================
+-- Dữ liệu mẫu demo cho hệ thống mooc-clone (khớp schema SQLite3 v2 — 12 bảng)
+-- Khởi tạo bằng lệnh: cd server && make seed
+-- Lưu ý: các giá trị epoch tính tương đối theo strftime('now') lúc nạp dữ liệu
+--        để phòng WAITING/RUNNING luôn mở đúng trạng thái ngay sau khi seed.
+-- ============================================================================
 -- Tài khoản demo:
 --   admin                                        : admin (giữ nguyên từ schema.sql)
 --   teacher_le / student_alice / student_bob     : password123
 --   teacher / 20235760 / 20235761                : 123456
+-- Đảm bảo SQLite kiểm tra mọi ràng buộc khóa ngoại trong quá trình nạp dữ liệu mẫu
 PRAGMA foreign_keys = ON;
 
+-- Bọc toàn bộ seed trong 1 transaction nguyên tử: lỗi giữa chừng sẽ rollback sạch
 BEGIN TRANSACTION;
 
 -- ============================================================================
 -- 1. Users (id = 1 'admin' giữ nguyên mật khẩu 'admin' từ schema.sql)
 -- ============================================================================
+-- Sử dụng INSERT OR IGNORE để có thể chạy lại an toàn nếu id/username đã tồn tại
+-- Nhóm tài khoản giáo viên (id 2..3) và sinh viên (id 4..7); cột temp_password để rỗng
 INSERT OR IGNORE INTO users (id, username, email, password_hash, salt, display_name, system_role, status, temp_password, created_at) VALUES
 (2, 'teacher_le',    'teacher.le@mooc.local',      'ca53b91e7a8dbd50234322fdc709495343c7eebb3ab1089e1acb9397b6541e35', 'b2c3d4e5f6070809', 'Thầy Lê Văn Hướng',    'TEACHER', 'ACTIVE', '', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 days')),
 (3, 'teacher',       'teacher@mooc.edu.vn',        '4a2d0bbf7cf63b92c56697cafd9509641194934dfb0cd0c9c3bc81ecd469ba80', 'c3d4e5f60708090a', 'TS. Nguyễn Văn Giảng', 'TEACHER', 'ACTIVE', '', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-9 days')),
@@ -21,11 +30,13 @@ INSERT OR IGNORE INTO users (id, username, email, password_hash, salt, display_n
 -- ============================================================================
 -- 2. Semesters, Subjects & Question Banks
 -- ============================================================================
+-- 3 học kỳ mẫu; duy nhất học kỳ '2025-2' (id = 1) có is_current = 1
 INSERT OR IGNORE INTO semesters (id, code, is_current) VALUES
 (1, '2025-2', 1),
 (2, '2025-1', 0),
 (3, '2024-2', 0);
 
+-- 5 môn học mẫu: 4 môn thuộc kỳ hiện tại 2025-2, 1 môn (IT4015) thuộc kỳ trước 2025-1
 INSERT OR IGNORE INTO subjects (id, code, name, semester_id, department) VALUES
 (1, 'IT4062', 'Lập trình mạng',                      1, 'Trường CNTT&TT'),
 (2, 'IT3090', 'Cơ sở dữ liệu',                       1, 'Trường CNTT&TT'),
@@ -33,6 +44,8 @@ INSERT OR IGNORE INTO subjects (id, code, name, semester_id, department) VALUES
 (4, 'IT4409', 'Công nghệ Web và dịch vụ trực tuyến', 1, 'Trường CNTT&TT'),
 (5, 'IT4015', 'Nhập môn An toàn thông tin',          2, 'Trường CNTT&TT');
 
+-- 5 ngân hàng câu hỏi tương ứng 1-1 với 5 môn học ở trên (subject_id từ 1 đến 5)
+-- Cột tags lưu dạng chuỗi phân cách bằng dấu phẩy để build_bank_json() tách thành mảng JSON
 INSERT OR IGNORE INTO question_banks (id, subject_id, description, tags, owner_id, updated_at) VALUES
 (1, 1, 'Bộ câu hỏi lập trình mạng POSIX, framing và đa luồng',  'Mạng máy tính, TCP, POSIX',  1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
 (2, 2, 'Bộ câu hỏi thiết kế CSDL chuẩn 3NF và WAL',            'Cơ sở dữ liệu, SQLite, 3NF', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
@@ -43,6 +56,7 @@ INSERT OR IGNORE INTO question_banks (id, subject_id, description, tags, owner_i
 -- ============================================================================
 -- 3. Questions (20 câu SINGLE_CHOICE) & Question Options (80 đáp án)
 -- ============================================================================
+-- Nhóm 1 (bank_id = 1, IT4062): 6 câu Mạng máy tính (2 EASY, 2 MEDIUM, 2 HARD)
 INSERT OR IGNORE INTO questions (id, bank_id, topic, difficulty, question_type, content, status, created_by, created_at) VALUES
 (1,  1, 'Mạng máy tính',      'EASY',   'SINGLE_CHOICE', 'Giao thức nào đảm bảo truyền dữ liệu tin cậy theo thứ tự qua kết nối TCP/IP?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')),
 (2,  1, 'Mạng máy tính',      'EASY',   'SINGLE_CHOICE', 'Hàm POSIX nào dùng để gắn socket với địa chỉ IP và cổng lắng nghe?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')),
@@ -51,24 +65,29 @@ INSERT OR IGNORE INTO questions (id, bank_id, topic, difficulty, question_type, 
 (5,  1, 'Mạng máy tính',      'HARD',   'SINGLE_CHOICE', 'Khi nhiều pthread cùng ghi vào một socket client fd, giải pháp an toàn là gì?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-6 days')),
 (6,  1, 'Mạng máy tính',      'HARD',   'SINGLE_CHOICE', 'Cờ SO_REUSEADDR trước bind() giúp giải quyết vấn đề gì khi khởi động lại server?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-6 days')),
 
+-- Nhóm 2 (bank_id = 2, IT3090): 4 câu Cơ sở dữ liệu (2 EASY, 1 MEDIUM, 1 HARD)
 (7,  2, 'Cơ sở dữ liệu',      'EASY',   'SINGLE_CHOICE', 'Dạng chuẩn 3NF trong cơ sở dữ liệu quan hệ yêu cầu điều kiện nào?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-6 days')),
 (8,  2, 'Cơ sở dữ liệu',      'EASY',   'SINGLE_CHOICE', 'Chế độ WAL (Write-Ahead Logging) trong SQLite mang lại lợi ích chính nào?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-6 days')),
 (9,  2, 'Cơ sở dữ liệu',      'MEDIUM', 'SINGLE_CHOICE', 'Vì sao nên dùng sqlite3_prepare_v2 + bind thay vì ghép chuỗi SQL trực tiếp?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-6 days')),
 (10, 2, 'Cơ sở dữ liệu',      'HARD',   'SINGLE_CHOICE', 'Thiết lập PRAGMA busy_timeout = 5000 trong SQLite có tác dụng gì?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days')),
 
+-- Nhóm 3 (bank_id = 3, IT3030): 4 câu Kiến trúc máy tính (1 EASY, 2 MEDIUM, 1 HARD)
 (11, 3, 'Kiến trúc máy tính', 'EASY',   'SINGLE_CHOICE', 'Thanh ghi Program Counter (PC) lưu trữ thông tin gì?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days')),
 (12, 3, 'Kiến trúc máy tính', 'MEDIUM', 'SINGLE_CHOICE', 'Bộ nhớ đệm Cache L1 thường có đặc điểm nào so với RAM chính?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days')),
 (13, 3, 'Kiến trúc máy tính', 'MEDIUM', 'SINGLE_CHOICE', 'Pipeline trong CPU có thể gặp loại xung đột (hazard) nào?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days')),
 (14, 3, 'Kiến trúc máy tính', 'HARD',   'SINGLE_CHOICE', 'Hiện tượng False Sharing xảy ra khi hai luồng CPU truy cập dữ liệu như thế nào?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days')),
 
+-- Nhóm 4 (bank_id = 3): 3 câu Lập trình Web (1 EASY, 1 MEDIUM, 1 HARD)
 (15, 3, 'Lập trình Web',      'EASY',   'SINGLE_CHOICE', 'Trong React, hook nào dùng để đồng bộ dữ liệu bất đồng bộ từ bên ngoài sau khi render?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days')),
 (16, 3, 'Lập trình Web',      'MEDIUM', 'SINGLE_CHOICE', 'WebSocket khác với HTTP Polling ở điểm nào cốt lõi nhất?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days')),
 (17, 3, 'Lập trình Web',      'HARD',   'SINGLE_CHOICE', 'Để đồng hồ đếm ngược bài thi trên trình duyệt chống lệch giờ máy trạm, ta cần gì?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days')),
 
+-- Nhóm 5 (bank_id = 3): 3 câu An toàn thông tin (1 EASY, 1 MEDIUM, 1 HARD)
 (18, 3, 'An toàn thông tin',  'EASY',   'SINGLE_CHOICE', 'Vì sao khi băm mật khẩu bằng SHA-256 cần kết hợp thêm chuỗi Salt ngẫu nhiên?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days')),
 (19, 3, 'An toàn thông tin',  'MEDIUM', 'SINGLE_CHOICE', 'Hàm nào của OpenSSL dùng để sinh byte ngẫu nhiên an toàn về mặt mật mã?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')),
 (20, 3, 'An toàn thông tin',  'HARD',   'SINGLE_CHOICE', 'Nguyên tắc tối thiểu nào ngăn thí sinh gian lận biết trước đáp án khi đang thi?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days'));
 
+-- 80 phương án trả lời (4 phương án/câu x 20 câu); mỗi câu SINGLE_CHOICE có đúng 1 is_correct=1
 INSERT OR IGNORE INTO question_options (id, question_id, content, position, is_correct) VALUES
 (1,  1, 'UDP', 1, 0),
 (2,  1, 'TCP', 2, 1),
@@ -171,11 +190,13 @@ INSERT OR IGNORE INTO question_options (id, question_id, content, position, is_c
 (80, 20, 'Tắt kiểm tra token ở router', 4, 0);
 
 -- ============================================================================
--- 4. Exam Rooms (schema v2: bỏ room_code, bắt buộc starts/ends với ends-starts > 1.5*duration)
+-- 4. Exam Rooms (schema v2: bỏ room_code, bắt buộc bank_id và khung giờ starts/ends;
+--    ràng buộc CHECK: ends_epoch - starts_epoch > 1.5 * duration_seconds)
 -- ============================================================================
 INSERT OR IGNORE INTO exam_rooms
 (id, owner_id, bank_id, mode, name, description, topic, easy_count, medium_count, hard_count, visibility, status, duration_seconds, max_participants, starts_at, ends_at, starts_epoch, ends_epoch, ended_at, created_at)
 VALUES
+-- Phòng 1: EXAM PUBLIC đang WAITING (mở sau 10 phút, đóng sau 70 phút; span 3600 > 1.5*1800)
 (1, 1, 1, 'EXAM', 'Kiểm tra giữa kỳ Mạng máy tính',
  'Phòng thi chính thức môn Lập trình mạng (IT4062) — Tự động mở đúng giờ bắt đầu',
  'Mạng máy tính', 2, 2, 1, 'PUBLIC', 'WAITING', 1800, 100,
@@ -186,6 +207,7 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
 
+-- Phòng 2: EXAM PUBLIC đang RUNNING (đã mở 5 phút, còn 115 phút; span 7200 > 1.5*3600)
 (2, 2, 1, 'EXAM', 'Thực hành TCP Socket & Đa luồng',
  'Phòng thi đang diễn ra — Hỗ trợ vào thi và đồng bộ đồng hồ thời gian thực',
  'Mạng máy tính', 2, 2, 1, 'PUBLIC', 'RUNNING', 3600, 100,
@@ -196,6 +218,7 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
 
+-- Phòng 3: EXAM PUBLIC đã ENDED (cách đây 2 ngày, span 3600 > 1.5*1800, có 2 bài đã nộp)
 (3, 1, 2, 'EXAM', 'Thi thử Cơ sở dữ liệu 3NF',
  'Phòng thi đã hoàn tất và công bố kết quả chấm điểm',
  'Cơ sở dữ liệu', 2, 1, 1, 'PUBLIC', 'ENDED', 1800, 100,
@@ -206,6 +229,7 @@ VALUES
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+60 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')),
 
+-- Phòng 4: EXAM PRIVATE đang WAITING (mở sau 15 phút, tối đa 50 SV, đã phân công id 4 và 6)
 (4, 3, 3, 'EXAM', 'Đánh giá An toàn thông tin',
  'Phòng thi chuyên đề bảo mật mật khẩu & phiên TCP',
  'An toàn thông tin', 1, 1, 1, 'PRIVATE', 'WAITING', 1200, 50,
@@ -216,6 +240,7 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 minutes')),
 
+-- Phòng 5: PRACTICE PUBLIC đang RUNNING (duration=0 không giới hạn giờ, max_participants=NULL)
 (5, 1, 1, 'PRACTICE', 'Luyện tập Mạng máy tính',
  'Phòng luyện tập tự do môn Lập trình mạng (IT4062) — Không giới hạn thời gian',
  'Mạng máy tính', 2, 2, 0, 'PUBLIC', 'RUNNING', 0, NULL,
@@ -227,8 +252,10 @@ VALUES
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'));
 
 -- ============================================================================
--- 5. Room Members (7 dòng cũ + 1 dòng PRAC101 + 2 dòng phân công phòng PRIVATE)
+-- 5. Room Members (thành viên phòng chờ và danh sách phân công phòng PRIVATE)
 -- ============================================================================
+-- is_assigned = 1: giáo viên phân công trước (phòng PRIVATE #4, chưa vào phòng chờ nên joined_at=NULL)
+-- is_assigned = 0: sinh viên tự tham gia phòng chờ/vào phòng (đã có joined_at)
 INSERT OR IGNORE INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES
 (1, 4, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
 (1, 5, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-50 minutes')),
@@ -244,6 +271,9 @@ INSERT OR IGNORE INTO room_members (room_id, user_id, is_assigned, joined_at) VA
 -- ============================================================================
 -- 6. Exam Attempts (kèm snapshot điểm số score10 / correct_count / total_questions)
 -- ============================================================================
+-- Lượt 1: Alice (4) nộp phòng CSDL #3 — 3/4 câu đúng = 7.5 điểm
+-- Lượt 2: Alice (4) luyện tập phòng PRACTICE #5 — 4/4 câu đúng = 10.0 điểm (deadline rỗng/0)
+-- Lượt 3: 20235760 (6) nộp phòng CSDL #3 — 4/4 câu đúng = 10.0 điểm
 INSERT OR IGNORE INTO exam_attempts
 (id, user_id, room_id, status, started_at, deadline_at, deadline_epoch, submitted_at, graded_at, score10, correct_count, total_questions)
 VALUES
@@ -271,8 +301,9 @@ VALUES
  10.0, 4, 4);
 
 -- ============================================================================
--- 7. Attempt Answers & Attempt Answer Options (tách đáp án sang bảng v1)
+-- 7. Attempt Answers & Attempt Answer Options (tách phương án đã chọn theo chuẩn 1NF)
 -- ============================================================================
+-- Mỗi lượt thi gồm 4 dòng câu hỏi với position 1..4 và cờ is_correct đã snapshot
 INSERT OR IGNORE INTO attempt_answers (attempt_id, question_id, position, is_flagged, is_correct, answered_at) VALUES
 (1, 7,  1, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+5 minutes')),
 (1, 8,  2, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+10 minutes')),
@@ -289,6 +320,8 @@ INSERT OR IGNORE INTO attempt_answers (attempt_id, question_id, position, is_fla
 (3, 9,  3, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+15 minutes')),
 (3, 10, 4, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+20 minutes'));
 
+-- Lựa chọn thực tế của thí sinh tách sang bảng attempt_answer_options (chuẩn 1NF)
+-- Chú ý lượt 1 câu 10 chọn option_id = 38 (đáp án sai) khớp is_correct = 0 ở trên
 INSERT OR IGNORE INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES
 (1, 7,  25),
 (1, 8,  29),
@@ -308,10 +341,12 @@ INSERT OR IGNORE INTO attempt_answer_options (attempt_id, question_id, option_id
 -- ============================================================================
 -- 8. Audit Logs (chuẩn hóa room_id / attempt_id & metadata key=value)
 -- ============================================================================
+-- 4 bản ghi audit log mẫu dùng metadata key=value để minh họa màn hình xem log của giáo viên
 INSERT OR IGNORE INTO audit_logs (id, actor_user_id, action, room_id, attempt_id, ip_address, metadata, occurred_at) VALUES
 (1, 1, 'CREATE_ROOM', 1, NULL, '127.0.0.1', 'roomId=1',                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
 (2, 2, 'START_ROOM',  2, NULL, '127.0.0.1', 'roomId=2',                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 minutes')),
 (3, 4, 'SUBMIT_EXAM', 3, 1,    '127.0.0.1', 'roomId=3 attemptId=1 score10=7.50',    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+22 minutes')),
 (4, 6, 'SUBMIT_EXAM', 3, 3,    '127.0.0.1', 'roomId=3 attemptId=3 score10=10.00',   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes'));
 
+-- Kết thúc và ghi bền vững toàn bộ dữ liệu mẫu vào CSDL SQLite3
 COMMIT;

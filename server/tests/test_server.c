@@ -1,3 +1,17 @@
+/* ============================================================================ */
+/* Tệp: server/tests/test_server.c                                              */
+/* Mục đích: Bộ kiểm thử đơn vị và tích hợp (10 suite) cho máy chủ C11.         */
+/* Tầng kiến trúc: Liên kết trực tiếp $(CORE_SRCS) thay cho main.c, dùng DB tạm */
+/*   trong /tmp/ để không ảnh hưởng data/exam_system.db thật.                   */
+/* Phạm vi kiểm thử:                                                            */
+/*   - Đóng khung TCP 4 byte Big-Endian (dính gói/cắt gói) & roundtrip Jansson. */
+/*   - Băm mật khẩu SHA-256 + salt bằng OpenSSL libcrypto.                      */
+/*   - Schema v2 (PRAGMA user_version=2, CHECK 1.5x, composite FK, trigger).    */
+/*   - Clone-on-Edit câu hỏi, import Excel all-or-nothing, quan hệ 1-1 môn/bank.*/
+/*   - Phòng PRIVATE, sức chứa max_participants, vào muộn 50%, F5 resume.       */
+/*   - Tự động mở/đóng phòng, tự nộp khi hết giờ, audit log & chống N+1 CTE.    */
+/* ============================================================================ */
+
 #include "auth.h"
 #include "db.h"
 #include "handlers.h"
@@ -12,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Biến toàn cục mô phỏng trạng thái server (bình thường khai báo ở main.c) */
 ClientSession g_clients[MAX_CLIENTS];
 AuthSession g_sessions[MAX_SESSIONS];
 pthread_mutex_t g_clients_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -19,6 +34,7 @@ pthread_mutex_t g_db_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static int g_pass = 0;
 
+/* Macro khẳng định: in tệp/dòng/thông điệp lỗi ra stderr và thoát mã 1 nếu sai */
 #define ASSERT_TRUE(cond, msg)                                                     \
     do {                                                                           \
         if (!(cond)) {                                                             \
@@ -27,16 +43,25 @@ static int g_pass = 0;
         }                                                                          \
     } while (0)
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_protocol_framing_and_sticky_stream                            */
+/* Mục đích: Kiểm tra send_frame/recv_frame xử lý đúng TCP stream dính gói      */
+/*   (2 frame gửi liên tiếp) và cắt gói (header 4 byte tách 2 lần, payload tách */
+/*   2 lần), đồng thời xác nhận Jansson bảo toàn UTF-8 nhiều dòng, float, bool. */
+/* Kỹ thuật: Dùng socketpair(AF_UNIX, SOCK_STREAM) ngay trong tiến trình.       */
+/* ---------------------------------------------------------------------------- */
 static void test_protocol_framing_and_sticky_stream(void) {
     int sv[2];
     ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
 
+    /* Thử nghiệm 1: dính gói — ghi liền 2 khung rồi đọc tuần tự từng khung */
     const char *msg1 = "{\"msg\":254,\"seq\":1,\"data\":{}}";
     const char *msg2 = "{\"msg\":1,\"seq\":2,\"data\":{\"usernameOrEmail\":\"admin\"}}";
 
     ASSERT_TRUE(send_frame(sv[0], NULL, msg1, strlen(msg1)) == 1, "send_frame msg1");
     ASSERT_TRUE(send_frame(sv[0], NULL, msg2, strlen(msg2)) == 1, "send_frame msg2");
 
+    /* Thử nghiệm 2: cắt gói — chia nhỏ cả header Big-Endian 4B lẫn payload */
     const char *msg3 = "{\"msg\":16,\"seq\":3,\"data\":{\"roomId\":1}}";
     int len3_raw = strlen(msg3);
     int len3 = htonl(len3_raw);
@@ -55,9 +80,11 @@ static void test_protocol_framing_and_sticky_stream(void) {
     ASSERT_TRUE(r2 && strcmp(r2, msg2) == 0, "recv_frame msg2");
     ASSERT_TRUE(r3 && strcmp(r3, msg3) == 0, "recv_frame fragmented msg3");
 
+    /* Giải phóng buffer động do recv_frame() cấp phát và đóng socketpair */
     free(r1); free(r2); free(r3);
     close(sv[0]); close(sv[1]);
 
+    /* Thử nghiệm 3: roundtrip JSON UTF-8 nhiều dòng, dấu tiếng Việt và mảng */
     json_t *m = json_pack("{s:s, s:f, s:b, s:[s]}",
                           "note", "Dòng 1\\thư\nDòng 2=có dấu Tiếng Việt",
                           "score10", 8.75, "passed", 1, "tags", "Mạng máy tính");
@@ -69,6 +96,7 @@ static void test_protocol_framing_and_sticky_stream(void) {
     ASSERT_TRUE(jint(parsed, "passed", 0) == 1, "bool roundtrip");
     ASSERT_TRUE(json_array_size(json_object_get(parsed, "tags")) == 1, "array len roundtrip");
     ASSERT_TRUE(strcmp(json_string_value(json_array_get(json_object_get(parsed, "tags"), 0)), "Mạng máy tính") == 0, "array element");
+    /* Giải phóng chuỗi JSON (free) và giảm refcount 2 đối tượng Jansson */
     free(raw);
     json_decref(m);
     json_decref(parsed);
@@ -77,6 +105,11 @@ static void test_protocol_framing_and_sticky_stream(void) {
     printf("[PASS] test_protocol_framing_and_sticky_stream\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_sha256_hashing                                                */
+/* Mục đích: Kiểm tra sinh salt ngẫu nhiên 8 byte (16 ký tự hex), băm SHA-256   */
+/*   dài 64 ký tự hex, chấp nhận mật khẩu đúng và từ chối mật khẩu sai.         */
+/* ---------------------------------------------------------------------------- */
 static void test_sha256_hashing(void) {
     char salt[17], hash[65];
     auth_random_hex(salt, 8);
@@ -89,6 +122,11 @@ static void test_sha256_hashing(void) {
     printf("[PASS] test_sha256_hashing\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm hỗ trợ: init_client                                                      */
+/* Mục đích: Khởi tạo struct ClientSession giả lập (fd=-1, IP localhost, mutex) */
+/*   để gọi trực tiếp các handler mà không cần mở socket TCP thật.              */
+/* ---------------------------------------------------------------------------- */
 static void init_client(ClientSession *cli) {
     memset(cli, 0, sizeof(*cli));
     cli->fd = -1;
@@ -96,6 +134,11 @@ static void init_client(ClientSession *cli) {
     snprintf(cli->ip_address, sizeof(cli->ip_address), "127.0.0.1");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm hỗ trợ: make_future_window                                               */
+/* Mục đích: Sinh cặp mốc ISO UTC hợp lệ trong tương lai cho việc tạo phòng:    */
+/*   starts = now + 60s, ends = starts + (2*duration + 120s) > 1,5*duration.    */
+/* ---------------------------------------------------------------------------- */
 static void make_future_window(int duration_sec, char *starts_iso, int s_sz,
                                char *ends_iso, int e_sz) {
     time_t now_t = time(NULL);
@@ -105,6 +148,11 @@ static void make_future_window(int duration_sec, char *starts_iso, int s_sz,
     format_iso_utc(en, ends_iso, e_sz);
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm hỗ trợ: open_room_now_for_test                                           */
+/* Mục đích: Dời starts/ends của phòng về quá khứ đúng elapsed_sec giây (giữ    */
+/*   nguyên độ rộng span) rồi gọi auto_finish_expired_rooms() để mở phòng ngay. */
+/* ---------------------------------------------------------------------------- */
 static void open_room_now_for_test(int room_id, int elapsed_sec) {
     time_t now_t = time(NULL);
     long cur_s = 0;
@@ -135,6 +183,20 @@ static void open_room_now_for_test(int room_id, int elapsed_sec) {
     auto_finish_expired_rooms();
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_business_modules_and_timer                                    */
+/* Mục đích: Kiểm thử tích hợp đầu-cuối (E2E) toàn bộ luồng nghiệp vụ chính:    */
+/*   1. Đăng nhập sai/đúng, đăng ký sinh viên mới trên DB sạch (chỉ có admin).  */
+/*   2. Tạo môn học (tự sinh ngân hàng 1-1) và tạo câu hỏi mồi đủ 3 độ khó.     */
+/*   3. Tạo phòng không roomCode, join phòng chờ, chặn thi khi WAITING, mở lịch,*/
+/*      vào thi, lưu đáp án, F5 resume và nộp bài.                              */
+/*   4. Hết giờ phòng -> auto_finish_expired_rooms() chốt AUTO_SUBMITTED.       */
+/*   5. Import SV (fail-fast), chấm MULTI/SINGLE, flag, tab switch, results,    */
+/*      my-attempts và audit logs (không ghi log giáo viên/auth/phòng chờ).     */
+/*   6. Phòng PRIVATE, rời phòng chờ. 7. Chế độ PRACTICE không log, retry tự do.*/
+/*   8. Chia đều độ khó totalQuestions (6->2/2/2, 9->3/3/3), ONLINE sau OFFLINE, */
+/*      thống kê server_stats và logout thu hồi token session.                  */
+/* ---------------------------------------------------------------------------- */
 static void test_business_modules_and_timer(void) {
     const char *tmp_db = "/tmp/mooc_c_server_unit_test.db";
     unlink(tmp_db);
@@ -226,6 +288,7 @@ static void test_business_modules_and_timer(void) {
     int q1_id = jint(json_array_get(json_object_get(out, "answers"), 0), "questionId", 0);
     json_decref(out); out = NULL;
 
+    /* Tra trực tiếp option đúng của q1 để giả lập thí sinh trả lời đúng */
     int q1_correct_opt = 0;
     pthread_mutex_lock(&g_db_mutex);
     sqlite3_stmt *qopt_st = NULL;
@@ -310,7 +373,7 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(jint(out, "createdCount", 0) == 1, "1 student created");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* Strict fail-fast checks: missing email/fullName or bad email must fail instead of auto-filling */
+    /* Kiểm tra fail-fast: thiếu email hoặc email sai phải báo lỗi thay vì tự điền */
     req = json_pack("{s:s, s:[{s:s, s:s}]}",
                     "action", "import",
                     "students", "username", "sv_bad", "fullName", "Thiếu Email");
@@ -323,6 +386,8 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_student_admin(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject student bad email");
     json_decref(req); json_decref(out); out = NULL;
 
+    /* Lưu ý: tên test ghi MULTI/FILL từ bản cũ, nhưng schema v2 đã bỏ FILL */
+    /* nên thực tế tạo 1 câu MULTIPLE_CHOICE và 1 câu SINGLE_CHOICE để chấm. */
     req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "SUB2", "name", "Bank Test MULTI/FILL");
     ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create subject 2 with 1-1 bank");
     int new_bid = jint(out, "bankId", 0);
@@ -405,6 +470,7 @@ static void test_business_modules_and_timer(void) {
     int mf_aid = jint(out, "attemptId", 0);
     ASSERT_TRUE(json_array_size(json_object_get(out, "questions")) == 2, "2 questions in MF100");
     ASSERT_TRUE(jint(out, "remainingSeconds", 0) > 0, "remainingSeconds computed by server");
+    /* Kiểm chứng chống lộ đáp án: không gửi isCorrect khi bài đang IN_PROGRESS */
     json_t *q0_opt0 = json_array_get(json_object_get(json_array_get(json_object_get(out, "questions"), 0), "options"), 0);
     ASSERT_TRUE(!jhas(q0_opt0, "isCorrect"), "must NOT leak isCorrect IN_PROGRESS");
     json_decref(req); json_decref(out); out = NULL;
@@ -524,7 +590,7 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_room_join_or_leave(&student_cli, req, &out, err, sizeof(err)) == 1, "student leaves PRIVATE room");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 7. Practice mode rules: blocked without room, scheduled window, unlimited retries, reveals answers */
+    /* Quy tắc PRACTICE: chặn thiếu roomId, có lịch mở/đóng, retry tự do, lộ đáp án */
     req = json_pack("{s:s}", "mode", "PRACTICE");
     ASSERT_TRUE(handle_attempt_start(&student_cli, req, &out, err, sizeof(err)) == 0, "reject unroomed standalone practice");
     json_decref(req); json_decref(out); out = NULL;
@@ -656,6 +722,7 @@ static void test_business_modules_and_timer(void) {
         ASSERT_TRUE(c_e == 3 && c_m == 3 && c_h == 3, "each student draw has equal 3 EASY, 3 MEDIUM, 3 HARD");
         if (s_i == 0) {
             int eq_aid = jint(out, "attemptId", 0);
+            /* Giả lập sinh viên bị OFFLINE rồi xem lại bài để kiểm tra log ONLINE */
             char off_meta[64];
             snprintf(off_meta, sizeof(off_meta), "roomId=%d", eq06_id);
             log_activity(student_cli.user_id, "OFFLINE", eq06_id, eq_aid, "127.0.0.1", off_meta);
@@ -692,6 +759,7 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(session_lookup(stu_tok, &chk_sess) == 0, "student token invalidated after logout");
     json_decref(req); json_decref(out); out = NULL;
 
+    /* Đóng kết nối DB và xóa sạch cả tệp .db, .db-wal, .db-shm tạm thời */
     db_close();
     unlink(tmp_db);
     unlink("/tmp/mooc_c_server_unit_test.db-wal");
@@ -701,6 +769,10 @@ static void test_business_modules_and_timer(void) {
     printf("[PASS] test_business_modules_and_timer\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm hỗ trợ: cleanup_tmp_db                                                   */
+/* Mục đích: Xóa tệp SQLite tạm cùng 2 tệp phụ -wal và -shm để test luôn sạch.  */
+/* ---------------------------------------------------------------------------- */
 static void cleanup_tmp_db(const char *path) {
     char wal[256], shm[256];
     snprintf(wal, sizeof(wal), "%s-wal", path);
@@ -710,6 +782,16 @@ static void cleanup_tmp_db(const char *path) {
     unlink(shm);
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_db_schema_v2_constraints_and_version                          */
+/* Mục đích: Kiểm chứng toàn bộ ràng buộc toàn vẹn tầng CSDL schema v2:         */
+/*   - PRAGMA user_version == DB_SCHEMA_VERSION (2) và từ chối DB version 1.    */
+/*   - parse_iso_utc() chấp nhận epoch 0/ms và từ chối ngày sai hoặc thiếu 'Z'. */
+/*   - CHECK system_role, UNIQUE COLLATE NOCASE, chặn loại FILL, NOT NULL FK.   */
+/*   - CHECK khung giờ 2*(ends-starts) > 3*duration (chặn biên 1.5x, nhận 901s).*/
+/*   - Trigger trg_exam_attempts_one_per_exam chặn thi lần 2 ở EXAM, mở PRACTICE*/
+/*   - Composite FK attempt_answer_options chặn ghép option_id của câu khác.     */
+/* ---------------------------------------------------------------------------- */
 static void test_db_schema_v2_constraints_and_version(void) {
     const char *tmp_db = "/tmp/mooc_test_schema_v2.db";
     cleanup_tmp_db(tmp_db);
@@ -744,7 +826,8 @@ static void test_db_schema_v2_constraints_and_version(void) {
         "INSERT INTO exam_attempts (user_id, room_id) VALUES (1, NULL);") != 0,
         "NOT NULL rejects exam_attempts.room_id = NULL");
 
-    /* Seed subject + bank + 2 questions + options + room + attempt to test composite FK, CHECK & trigger */
+    /* Tạo dữ liệu mồi (môn/bank/2 câu/options/phòng/attempt) */
+    /* để kiểm thử composite FK, CHECK khung giờ và trigger */
     ASSERT_TRUE(db_run_sql("INSERT INTO semesters (id, code, is_current) VALUES (1, 'HK1', 1);") == 0, "seed sem");
     ASSERT_TRUE(db_run_sql("INSERT INTO subjects (id, code, name, semester_id) VALUES (1, 'S1', 'Sub1', 1);") == 0, "seed sub");
     ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, subject_id, owner_id) VALUES (1, 1, 1);") == 0, "seed bank");
@@ -793,6 +876,12 @@ static void test_db_schema_v2_constraints_and_version(void) {
     printf("[PASS] test_db_schema_v2_constraints_and_version\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_question_clone_on_edit_and_validation                         */
+/* Mục đích: Kiểm tra validate câu hỏi (chặn FILL, SINGLE 2 đáp án đúng, MULTI  */
+/*   0 đáp án đúng), chặn xóa bank đang gắn phòng thi, sửa tại chỗ câu chưa thi */
+/*   và cơ chế Clone-on-Edit câu đã thi (giữ nguyên điểm/nội dung bài thi cũ). */
+/* ---------------------------------------------------------------------------- */
 static void test_question_clone_on_edit_and_validation(void) {
     const char *tmp_db = "/tmp/mooc_test_clone_edit.db";
     cleanup_tmp_db(tmp_db);
@@ -913,6 +1002,12 @@ static void test_question_clone_on_edit_and_validation(void) {
     printf("[PASS] test_question_clone_on_edit_and_validation\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_room_transactions_security_and_members                        */
+/* Mục đích: Kiểm tra bảo mật phòng PRIVATE, giới hạn max_participants, chặn    */
+/*   phòng thiếu bankId, bảo toàn joined_at khi phân công lại, bảo toàn        */
+/*   is_assigned khi rời phòng chờ và chặn xóa phòng/SV đã có lượt thi.         */
+/* ---------------------------------------------------------------------------- */
 static void test_room_transactions_security_and_members(void) {
     const char *tmp_db = "/tmp/mooc_test_room_sec.db";
     cleanup_tmp_db(tmp_db);
@@ -1032,6 +1127,12 @@ static void test_room_transactions_security_and_members(void) {
     printf("[PASS] test_room_transactions_security_and_members\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_attempt_options_snapshot_and_auto_submit                      */
+/* Mục đích: Kiểm tra chặn gian lận khi lưu đáp án (questionId ngoài đề,        */
+/*   optionId của câu khác, >1 lựa chọn trên SINGLE_CHOICE) và kiểm tra        */
+/*   finish_room_by_id() chuyển sang AUTO_SUBMITTED kèm snapshot điểm số.      */
+/* ---------------------------------------------------------------------------- */
 static void test_attempt_options_snapshot_and_auto_submit(void) {
     const char *tmp_db = "/tmp/mooc_test_attempt_snap.db";
     cleanup_tmp_db(tmp_db);
@@ -1129,6 +1230,13 @@ static void test_attempt_options_snapshot_and_auto_submit(void) {
     printf("[PASS] test_attempt_options_snapshot_and_auto_submit\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_audit_logs_and_no_n_plus_1_consistency                        */
+/* Mục đích: Xác minh tính nhất quán giữa handle_room_results(), monitorRows và */
+/*   handle_get_audit_logs() trên 4 SV ở 4 trạng thái khác nhau (nộp đúng,     */
+/*   đang làm + TAB_SWITCH, nộp rỗng, chưa bắt đầu); đồng thời chạy            */
+/*   EXPLAIN QUERY PLAN chứng minh audit_logs dùng chỉ mục ix_audit_logs_room_id*/
+/* ---------------------------------------------------------------------------- */
 static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     const char *tmp_db = "/tmp/mooc_test_nplus1.db";
     cleanup_tmp_db(tmp_db);
@@ -1242,6 +1350,13 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     printf("[PASS] test_audit_logs_and_no_n_plus_1_consistency\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_semester_subject_bank_1to1_and_import_all_or_nothing          */
+/* Mục đích: Kiểm tra CRUD học kỳ, bất biến 1 môn = 1 ngân hàng (cho trùng mã  */
+/*   môn khác kỳ, chặn trùng cùng kỳ, chặn tạo bank thứ 2, chặn clone-bank,    */
+/*   chặn xóa kỳ còn môn), câu hỏi động 6 phương án và import Excel             */
+/*   all-or-nothing (1 câu sai trong lô -> 0 câu được ghi vào DB).              */
+/* ---------------------------------------------------------------------------- */
 static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     const char *tmp_db = "/tmp/mooc_c_server_academic_1to1.db";
     cleanup_tmp_db(tmp_db);
@@ -1326,7 +1441,7 @@ static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     ASSERT_TRUE(json_array_size(json_object_get(out, "options")) == 6, "6 options saved");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 4. Import all-or-nothing: invalid bankId rejected; 1 bad row rejects entire batch (0 inserted) */
+    /* Import all-or-nothing: bankId sai bị chặn; 1 câu lỗi hủy cả lô (0 dòng) */
     req = json_pack("{s:s, s:i, s:[{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}]}",
                     "action", "import-questions", "bankId", 99999,
                     "questions",
@@ -1376,6 +1491,17 @@ static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     printf("[PASS] test_semester_subject_bank_1to1_and_import_all_or_nothing\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm test: test_room_schedule_constraints_and_late_entry                      */
+/* Mục đích: Kiểm tra chi tiết quy tắc lịch thi schema v2:                     */
+/*   1. Chặn tạo phòng startsAt trong quá khứ và biên đúng 1,5x duration.       */
+/*   2. Chấp nhận biên 1,5x + 1 giây (901s cho bài 600s).                       */
+/*   3. UPDATE nguyên tử đổi đồng thời durationSeconds + endsAt không lỗi CHECK.*/
+/*   4. Biên vào muộn 50%: đúng 300/600s vẫn cho vào (đủ 600s); 301/600s chặn   */
+/*      thí sinh mới nhưng thí sinh cũ vẫn F5 resume bình thường.               */
+/*   5. Hết hạn cá nhân (deadline_epoch) tự AUTO_SUBMITTED dù phòng còn RUNNING.*/
+/*   6. Phòng WAITING quá ends_epoch tự đóng thẳng sang ENDED.                  */
+/* ---------------------------------------------------------------------------- */
 static void test_room_schedule_constraints_and_late_entry(void) {
     const char *tmp_db = "/tmp/mooc_test_room_schedule.db";
     cleanup_tmp_db(tmp_db);
@@ -1441,7 +1567,7 @@ static void test_room_schedule_constraints_and_late_entry(void) {
     ASSERT_TRUE(rid > 0 && strcmp(jstr(out, "status", ""), "WAITING") == 0, "room starts as WAITING");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 4. Simultaneous atomic update of durationSeconds (600 -> 1200) and endsAt (span 2000 > 1800) */
+    /* 4. UPDATE nguyên tử đổi đồng thời duration (600->1200) và endsAt (2000>1800) */
     format_iso_utc(now_t + 120 + 2000, e_iso, sizeof(e_iso));
     req = json_pack("{s:i,s:i,s:s}", "id", rid, "durationSeconds", 1200, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "atomic update duration + endsAt");
@@ -1522,6 +1648,12 @@ static void test_room_schedule_constraints_and_late_entry(void) {
     printf("[PASS] test_room_schedule_constraints_and_late_entry\n");
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm: main                                                                    */
+/* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ 10 suite    */
+/*   kiểm thử (gặp lỗi sẽ dừng ngay qua ASSERT_TRUE và trả exit code 1).       */
+/* Đầu ra: 0 khi cả 10 suite đều PASS.                                          */
+/* ---------------------------------------------------------------------------- */
 int main(void) {
     test_protocol_framing_and_sticky_stream();
     test_sha256_hashing();

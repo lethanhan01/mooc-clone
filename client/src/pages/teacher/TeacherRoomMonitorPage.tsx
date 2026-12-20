@@ -1,3 +1,26 @@
+/**
+ * @file TeacherRoomMonitorPage.tsx
+ * @route `/teacher/rooms/:roomId/monitor`
+ *
+ * Vai trò nghiệp vụ:
+ * - Bảng điều khiển giám sát trực tuyến phòng thi theo thời gian thực dành cho giáo viên:
+ *   hiển thị 3 KPI (`Thí sinh tham gia`, `Tổng câu hỏi đề thi`, `Thời gian còn lại`) và bảng tiến độ từng thí sinh
+ *   (trạng thái làm bài, số câu đã trả lời, số lần rời tab vi phạm, điểm nếu đã nộp).
+ * - Kết hợp 2 cơ chế đồng bộ mạng (hybrid sync):
+ *   1. Polling thích ứng từ `useRoomDetailQuery(roomId)` (`WAITING`: 2000 ms, `RUNNING`: 3000 ms, `ENDED`: tắt polling).
+ *   2. Realtime PUSH từ TCP Server C11 qua `gatewayClient.onBroadcast(...)` để refetch ngay lập tức khi có biến cố.
+ * - Thời gian còn lại được tính theo mốc đồng hồ máy chủ `room.serverNow` nhằm hạn chế lệch giờ giữa máy client và server.
+ * - Lưu ý thực tế code hiện tại: màn hình này CHƯA gắn nút "Đóng phòng sớm" (`useFinishRoomMutation` không được gọi ở đây);
+ *   việc đóng phòng diễn ra theo lịch `endsAt` / sự kiện `EXAM_ENDED` do Server C11 phát.
+ *
+ * API / TanStack Query / Mutation sử dụng:
+ * - `useRoomDetailQuery(roomId)` -> gọi `ROOM_LIST_REQ` (`detail: true`), kèm polling thích ứng theo trạng thái phòng.
+ * - `gatewayClient.onBroadcast(...)` -> lắng nghe gói PUSH từ Electron/native client qua IPC.
+ *
+ * Sự kiện realtime liên quan (`MONITOR_EVENTS`):
+ * - `PARTICIPANT_JOINED`, `STUDENT_LEFT`, `ANSWER_PROGRESS`, `STUDENT_SUBMITTED`,
+ *   `TAB_SWITCH` (hiện thêm `toast.warning`), `ROOM_STARTED`, `EXAM_ENDED`, `FORCE_SUBMIT`.
+ */
 import { useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { Users, Activity, Clock, RefreshCw } from 'lucide-react'
@@ -13,6 +36,9 @@ import { formatDateTime } from '@/utils/date'
 import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
 
+/**
+ * Từ điển ánh xạ trạng thái lượt làm bài (`attemptStatus`) sang nhãn tiếng Việt và tông màu Badge.
+ */
 const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | 'neutral' }> = {
   SUBMITTED: { label: 'Đã nộp bài', tone: 'accent' },
   AUTO_SUBMITTED: { label: 'Tự động nộp', tone: 'accent' },
@@ -20,24 +46,49 @@ const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | '
   WAITING: { label: 'Trong phòng chờ', tone: 'neutral' },
 }
 
+/**
+ * Tập hợp các mã sự kiện PUSH realtime từ Server C11 khiến bảng giám sát cần gọi `refetch()` ngay.
+ */
 const MONITOR_EVENTS = new Set([
   'PARTICIPANT_JOINED', 'STUDENT_LEFT', 'ANSWER_PROGRESS', 'STUDENT_SUBMITTED',
   'TAB_SWITCH', 'ROOM_STARTED', 'EXAM_ENDED', 'FORCE_SUBMIT',
 ])
 
+/**
+ * Trang giám sát phòng thi trực tuyến theo cơ chế polling thích ứng + TCP PUSH broadcast.
+ *
+ * @param Không nhận props (đọc `roomId` từ URL params qua `useParams()`).
+ * @returns Giao diện gồm header hành động, 3 `StatCard` KPI và bảng danh sách thí sinh trong phòng.
+ *
+ * Thuật toán:
+ * 1. Tải dữ liệu phòng thi chi tiết (bao gồm `monitorRows`, `participantUsernames`, `serverNow`, `endsAt`).
+ * 2. Đăng ký listener `gatewayClient.onBroadcast` lọc đúng `roomId` và đúng `MONITOR_EVENTS`;
+ *    nếu gặp `TAB_SWITCH` thì bắn cảnh báo toast tức thì rồi gọi `refetch()`.
+ * 3. Nếu server chưa trả `monitorRows` nhưng có `participantUsernames`, dựng fallback rows ở trạng thái `WAITING`.
+ * 4. Tính số giây còn lại `remain = max(0, floor((Date.parse(endsAt) - serverNowMs) / 1000))`
+ *    (trả 0 nếu phòng đã `ENDED`/`finished`; nếu thiếu `endsAt` thì fallback về `durationSeconds`).
+ */
 export default function TeacherRoomMonitorPage() {
   const { roomId = '' } = useParams()
+  // Polling mặc định = true: tự chạy mỗi 2s khi WAITING, 3s khi RUNNING và dừng khi ENDED.
   const { data: room, isLoading, refetch } = useRoomDetailQuery(roomId)
 
+  // Đăng ký nhận gói PUSH realtime từ Server C11 thông qua cầu nối TCP -> native client -> Electron -> renderer.
   useEffect(() => {
+    // Ưu tiên ID chuẩn số nguyên từ object `room`; fallback về param URL khi dữ liệu chưa tải xong.
     const targetId = room?.id ?? Number(roomId)
     if (!Number.isInteger(targetId) || targetId <= 0) return
     return gatewayClient.onBroadcast((raw) => {
+      // Bảo vệ kiểu dữ liệu đầu vào vì payload broadcast có kiểu `unknown`.
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; roomId?: number; displayName?: string; username?: string }
+      // Bỏ qua sự kiện của các phòng thi khác.
       if (ev.roomId !== undefined && Number(ev.roomId) !== targetId) return
+      // Chỉ phản ứng với các sự kiện thuộc tập MONITOR_EVENTS.
       if (!ev.eventType || !MONITOR_EVENTS.has(ev.eventType)) return
+      // Riêng vi phạm rời tab: bật thông báo cảnh báo trực quan ngay trên màn hình giám thị.
       if (ev.eventType === 'TAB_SWITCH') toast.warning(`Cảnh báo chuyển tab: ${ev.displayName || ev.username || 'Thí sinh'}`)
+      // Gọi làm mới dữ liệu chi tiết phòng để cập nhật tiến độ câu hỏi, số lần rời tab và điểm nộp bài.
       refetch()
     })
   }, [room?.id, roomId, refetch])
@@ -47,16 +98,21 @@ export default function TeacherRoomMonitorPage() {
     return <PageStateCard message={`Không tìm thấy phòng thi #${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
+  // Chuẩn bị dữ liệu hiển thị cho 3 KPI và bảng thí sinh.
   const participants = room.participantUsernames ?? []
   const totalQ = room.easyCount + room.mediumCount + room.hardCount
+  // Ưu tiên bảng tiến độ chi tiết `monitorRows` do server tổng hợp; fallback sang danh sách username khi ở phòng chờ.
   const monitorRows = room.monitorRows?.length
     ? room.monitorRows
     : participants.map((username, idx) => ({
         userId: idx + 1, username, displayName: username, attemptStatus: 'WAITING',
         answeredCount: 0, totalQuestions: totalQ, score10: 0, tabSwitchCount: 0,
       }))
+  // Xác định phòng đã kết thúc (tương thích cả 'ENDED' mới và 'finished' cũ).
   const isEnded = room.status?.toUpperCase() === 'ENDED' || room.status === 'finished'
+  // Neo mốc hiện tại theo đồng hồ server (`room.serverNow`) để tránh lệch giờ hệ thống của máy giáo viên.
   const serverNowMs = room.serverNow ? Date.parse(room.serverNow) : Date.now()
+  // Tính số giây còn lại không âm; nếu phòng không có `endsAt` thì fallback sang tổng thời lượng gốc.
   const remain = isEnded ? 0 : room.endsAt ? Math.max(0, Math.floor((Date.parse(room.endsAt) - serverNowMs) / 1000)) : room.durationSeconds
 
   return (
@@ -77,6 +133,7 @@ export default function TeacherRoomMonitorPage() {
         </div>
       </header>
 
+      {/* Hàng 3 thẻ KPI tổng quan: số thí sinh, tổng câu hỏi và thời gian còn lại theo serverNow */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="KPI giám sát">
         <StatCard label="Thí sinh tham gia" value={String(participants.length)} icon={<Users size={20} />} />
         <StatCard label="Tổng câu hỏi đề thi" value={String(totalQ)} icon={<Activity size={20} />} />
@@ -98,7 +155,9 @@ export default function TeacherRoomMonitorPage() {
           </TableHeader>
           <TableBody>
             {monitorRows.map((row, idx) => {
+              // Tra cứu nhãn/tông màu badge; nếu trạng thái lạ thì fallback về WAITING.
               const badge = ATTEMPT_BADGE[row.attemptStatus] ?? ATTEMPT_BADGE.WAITING
+              // Chỉ hiển thị điểm số khi thí sinh đã nộp bài (tự nộp hoặc hệ thống thu bài tự động).
               const isSubmitted = row.attemptStatus === 'SUBMITTED' || row.attemptStatus === 'AUTO_SUBMITTED'
               return (
                 <TableRow key={row.username}>

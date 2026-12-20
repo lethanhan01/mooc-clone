@@ -1,3 +1,17 @@
+/* ============================================================================ */
+/* Tệp: server/src/bank/question_bank.c                                         */
+/* Mục đích: Quản lý câu hỏi trắc nghiệm (SINGLE_CHOICE, MULTIPLE_CHOICE) và    */
+/*   nhập câu hỏi hàng loạt (Excel/JSON) theo cơ chế all-or-nothing.            */
+/* Tầng kiến trúc: Tầng nghiệp vụ (Handler) dưới g_db_mutex.                    */
+/* Luồng nghiệp vụ chính:                                                       */
+/*   1. Clone-on-Edit (save_question_to_db): nếu câu cũ đã từng nằm trong đề    */
+/*      thi (attempt_answers) thì chuyển sang ARCHIVED và INSERT bản mới.       */
+/*   2. Import hàng loạt (handle_question_import): validate 100% trước khi ghi,   */
+/*      lỗi 1 câu sẽ ROLLBACK toàn bộ transaction (không chèn dở dang).         */
+/*   3. Truy vấn (handle_question_query), tạo/sửa (handle_question_create),     */
+/*      xóa mềm (handle_question_delete -> ARCHIVED).                           */
+/* ============================================================================ */
+
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
@@ -5,6 +19,19 @@
 #include <string.h>
 
 /* Tạo JSON cho 1 câu hỏi kèm danh sách phương án trả lời */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: build_question_json                                                     */
+/* Mục đích: Đọc dòng hiện tại của con trỏ questions và truy vấn kèm mảng       */
+/*   phương án từ question_options (giữ thứ tự position tăng dần).              */
+/* Đầu vào: st (sqlite3_stmt đang đứng ở 1 dòng hợp lệ của bảng questions).     */
+/* Đầu ra: json_t* mới gồm {id, bankId, topic, difficulty, questionType,       */
+/*   content, status, createdAt, options[{id, content, position, isCorrect}]}. */
+/* Ánh xạ cột SELECT questions:                                                */
+/*   0=id, 1=bank_id, 2=topic, 3=difficulty, 4=question_type,                  */
+/*   5=content, 6=status, 7=created_at.                                         */
+/* Ánh xạ cột SELECT options: 0=id, 1=content, 2=position, 3=is_correct.        */
+/* Lưu ý: Hàm này dành cho giáo viên nên luôn trả kèm isCorrect.                */
+/* ---------------------------------------------------------------------------- */
 static json_t *build_question_json(sqlite3_stmt *st) {
     int qid = db_read_int(st, 0);
     json_t *q = json_object();
@@ -19,6 +46,7 @@ static json_t *build_question_json(sqlite3_stmt *st) {
     jset_str(q, "status", db_read_text(st, 6));
     jset_str(q, "createdAt", db_read_text(st, 7));
 
+    /* Nạp toàn bộ phương án trả lời theo đúng thứ tự position (1..n) */
     json_t *options = json_array();
     sqlite3_stmt *opt_st = db_prepare(
         "SELECT id, content, position, is_correct FROM question_options "
@@ -32,12 +60,21 @@ static json_t *build_question_json(sqlite3_stmt *st) {
         jset_bool(opt, "isCorrect", db_read_int(opt_st, 3));
         json_array_append_new(options, opt);
     }
+    /* Đóng opt_st trước khi chuyển ownership mảng options vào q */
     db_close_stmt(opt_st);
     jset_obj(q, "options", options);
     return q;
 }
 
 /* Đọc toàn bộ các dòng câu hỏi còn lại trong stmt thành 1 mảng JSON */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: read_questions_array                                                    */
+/* Mục đích: Duyệt toàn bộ dòng còn lại của stmt câu hỏi, chuyển thành JSON     */
+/*   array và tự động đóng stmt sau khi duyệt xong.                             */
+/* Đầu vào: st (con trỏ truy vấn questions; chấp nhận NULL -> trả mảng rỗng).   */
+/* Đầu ra: json_t* mảng các object câu hỏi (caller sở hữu, cần json_decref).    */
+/* Độ phức tạp: O(N * M) với N câu hỏi và M phương án/câu (thường M = 4).       */
+/* ---------------------------------------------------------------------------- */
 static json_t *read_questions_array(sqlite3_stmt *st) {
     json_t *arr = json_array();
     if (!st) return arr;
@@ -49,6 +86,12 @@ static json_t *read_questions_array(sqlite3_stmt *st) {
 }
 
 /* Tìm và trả về JSON của 1 câu hỏi theo id (kèm phương án trả lời) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: load_question_by_id                                                     */
+/* Mục đích: Nạp chi tiết 1 câu hỏi (kèm options) theo khóa chính id.           */
+/* Đầu vào: qid (id bảng questions).                                            */
+/* Đầu ra: json_t* của câu hỏi hoặc NULL nếu không tồn tại.                     */
+/* ---------------------------------------------------------------------------- */
 static json_t *load_question_by_id(int qid) {
     sqlite3_stmt *st = db_prepare(
         "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
@@ -62,6 +105,13 @@ static json_t *load_question_by_id(int qid) {
 }
 
 /* Lấy toàn bộ câu hỏi ACTIVE thuộc 1 bộ đề (dùng lại ở bank_manager.c) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: list_bank_questions_json (export dùng chung với bank_manager.c)         */
+/* Mục đích: Lấy mọi câu hỏi đang ACTIVE trong 1 ngân hàng (sắp xếp theo id).   */
+/* Đầu vào: bank_id (id bảng question_banks).                                   */
+/* Đầu ra: json_t* mảng câu hỏi ACTIVE (bỏ qua câu ARCHIVED và DRAFT).         */
+/* Hiệu năng: Tận dụng chỉ mục ix_questions_bank_status (bank_id, status).      */
+/* ---------------------------------------------------------------------------- */
 json_t *list_bank_questions_json(int bank_id) {
     sqlite3_stmt *st = db_prepare(
         "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
@@ -71,6 +121,13 @@ json_t *list_bank_questions_json(int bank_id) {
 }
 
 /* Chuẩn hóa loại câu hỏi: chỉ chấp nhận SINGLE/SINGLE_CHOICE và MULTI/MULTIPLE_CHOICE */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: normalize_question_type                                                 */
+/* Mục đích: Chuẩn hóa bí danh loại câu hỏi từ client về đúng giá trị CHECK.    */
+/* Đầu vào: qtype (chuỗi loại câu hỏi).                                         */
+/* Đầu ra: 'SINGLE_CHOICE', 'MULTIPLE_CHOICE', hoặc NULL nếu không hợp lệ.      */
+/* Ghi chú schema v2: Loại FILL/FILL_BLANK đã bị gỡ bỏ, trả NULL để chặn sớm.  */
+/* ---------------------------------------------------------------------------- */
 static const char *normalize_question_type(const char *qtype) {
     if (!qtype) return NULL;
     if (strcmp(qtype, "SINGLE") == 0 || strcmp(qtype, "SINGLE_CHOICE") == 0) {
@@ -83,6 +140,17 @@ static const char *normalize_question_type(const char *qtype) {
 }
 
 /* Kiểm tra dữ liệu 1 câu hỏi có đủ trường bắt buộc và hợp lệ hay không (2..8 phương án) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: is_valid_question                                                       */
+/* Mục đích: Kiểm tra toàn bộ điều kiện nghiệp vụ của 1 câu hỏi trước khi ghi.  */
+/* Đầu vào: topic, difficulty, qtype, content, options (mảng JSON).            */
+/* Đầu ra: 1 nếu hợp lệ; 0 nếu vi phạm bất kỳ ràng buộc nào.                    */
+/* Quy tắc bắt buộc:                                                            */
+/*   - topic, content không rỗng; qtype thuộc SINGLE/MULTIPLE_CHOICE.           */
+/*   - difficulty thuộc {'EASY', 'MEDIUM', 'HARD'}.                             */
+/*   - options có từ 2 đến 8 phần tử; mỗi option phải có content không rỗng.    */
+/*   - SINGLE_CHOICE có đúng 1 đáp án đúng; MULTIPLE_CHOICE có >= 1 đáp án đúng.*/
+/* ---------------------------------------------------------------------------- */
 static int is_valid_question(const char *topic, const char *difficulty, const char *qtype,
                              const char *content, const json_t *options) {
     const char *norm_type = normalize_question_type(qtype);
@@ -93,6 +161,7 @@ static int is_valid_question(const char *topic, const char *difficulty, const ch
     if (strcmp(difficulty, "EASY") != 0 && strcmp(difficulty, "MEDIUM") != 0 &&
         strcmp(difficulty, "HARD") != 0) return 0;
 
+    /* Duyệt kiểm tra nội dung từng phương án và đếm số đáp án isCorrect=true */
     int correct_cnt = 0;
     for (int i = 0; i < n; i++) {
         json_t *opt = json_array_get(options, i);
@@ -105,6 +174,12 @@ static int is_valid_question(const char *topic, const char *difficulty, const ch
     return 1;
 }
 
+/* ---------------------------------------------------------------------------- */
+/* Hàm: bank_exists                                                             */
+/* Mục đích: Kiểm tra ngân hàng câu hỏi bank_id có tồn tại trong DB hay không.  */
+/* Đầu vào: bank_id.                                                            */
+/* Đầu ra: 1 nếu tồn tại; 0 nếu bank_id <= 0 hoặc không có bản ghi.             */
+/* ---------------------------------------------------------------------------- */
 static int bank_exists(int bank_id) {
     if (bank_id <= 0) return 0;
     sqlite3_stmt *chk = db_prepare("SELECT COUNT(*) FROM question_banks WHERE id = ?;");
@@ -112,7 +187,25 @@ static int bank_exists(int bank_id) {
     return db_get_int_and_close(chk) > 0;
 }
 
-/* Lưu 1 câu hỏi vào DB: nếu câu cũ đã từng có trong bài thi thì Clone-on-Edit để giữ lịch sử */
+/* Lưu 1 câu hỏi: nếu đã xuất hiện trong bài thi thì Clone-on-Edit */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: save_question_to_db                                                     */
+/* Mục đích: Thêm mới hoặc chỉnh sửa 1 câu hỏi kèm toàn bộ phương án trả lời.   */
+/* Đầu vào:                                                                     */
+/*   - edit_qid: 0 nếu tạo mới, > 0 nếu sửa câu cũ.                             */
+/*   - bank_id: ngân hàng đích (khi sửa có thể truyền 0 để giữ bank_id cũ).     */
+/*   - topic, difficulty, qtype, content, options: dữ liệu đã được validate.    */
+/*   - teacher_id: người tạo (created_by); now_iso: mốc UTC ISO hiện tại.       */
+/* Đầu ra: id câu hỏi vừa lưu (> 0) hoặc 0 nếu thất bại/câu đã ARCHIVED.        */
+/* Cơ chế Clone-on-Edit (rất quan trọng khi bảo vệ đồ án):                      */
+/*   - Nếu câu cũ CHƯA dùng trong attempt_answers: UPDATE tại chỗ, giữ nguyên   */
+/*     question_id, xóa rồi chèn lại question_options.                          */
+/*   - Nếu câu cũ ĐÃ từng có trong attempt_answers: KHÔNG sửa đè (tránh sai     */
+/*     điểm/lịch sử thi và tránh lỗi FK attempt_answer_options). Thay vào đó:   */
+/*     đổi câu cũ sang ARCHIVED (giữ bank_id & options cũ), INSERT câu mới      */
+/*     ACTIVE với id mới và bộ options mới.                                     */
+/* Lưu ý: Hàm này không tự mở transaction; caller phải bọc BEGIN/COMMIT/ROLLBACK*/
+/* ---------------------------------------------------------------------------- */
 static int save_question_to_db(int edit_qid, int bank_id, const char *topic, const char *difficulty,
                                const char *qtype, const char *content, const json_t *options,
                                int teacher_id, const char *now_iso) {
@@ -123,6 +216,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
     int eff_bank_id = bank_id;
     int should_insert = 1;
 
+    /* Nhánh chỉnh sửa: đọc bank_id, status cũ và kiểm tra đã từng thi chưa */
     if (edit_qid > 0) {
         int found = 0;
         int old_bank_id = 0;
@@ -135,20 +229,25 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
             snprintf(old_status, sizeof(old_status), "%s", db_read_text(chk, 1));
         }
         db_close_stmt(chk);
+        /* Từ chối sửa nếu câu hỏi không tồn tại hoặc đã bị ARCHIVED */
         if (!found || strcmp(old_status, "ARCHIVED") == 0) return 0;
+        /* Giữ nguyên ngân hàng cũ nếu client không gửi bankId khi sửa */
         if (eff_bank_id <= 0) eff_bank_id = old_bank_id;
 
+        /* Kiểm tra xem câu hỏi đã từng được bốc vào đề thi nào chưa */
         sqlite3_stmt *used_st = db_prepare("SELECT 1 FROM attempt_answers WHERE question_id = ? LIMIT 1;");
         db_set_int(used_st, 1, edit_qid);
         int used_in_attempt = db_get_int_and_close(used_st);
 
         if (used_in_attempt) {
-            /* Clone-on-Edit: lưu trữ câu cũ (giữ nguyên bank_id & question_options), tạo câu mới */
+            /* Clone-on-Edit: giữ nguyên bank_id/options câu cũ, */
+            /* đổi sang ARCHIVED và INSERT bản ghi câu hỏi mới */
             sqlite3_stmt *arch = db_prepare("UPDATE questions SET status = 'ARCHIVED' WHERE id = ?;");
             db_set_int(arch, 1, edit_qid);
             if (db_run_and_close(arch) < 0) return 0;
             should_insert = 1;
         } else {
+            /* Sửa tại chỗ (in-place) vì chưa bài thi nào tham chiếu câu này */
             sqlite3_stmt *upd = db_prepare(
                 "UPDATE questions SET bank_id = ?, topic = ?, difficulty = ?, question_type = ?, content = ? "
                 "WHERE id = ?;");
@@ -168,6 +267,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
         }
     }
 
+    /* Tạo bản ghi câu hỏi mới (cho cả tạo mới lẫn nhánh Clone-on-Edit) */
     if (should_insert) {
         sqlite3_stmt *ins = db_prepare(
             "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_by, created_at) "
@@ -183,6 +283,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
     }
 
     /* Chèn danh sách phương án trả lời mới vào bảng question_options theo thứ tự chuẩn 1..n */
+    /* Chèn lại options với position chuẩn 1..n để khớp UNIQUE(question_id,pos) */
     if (qid > 0) {
         int n = json_array_size(options);
         for (int i = 0; i < n; i++) {
@@ -200,7 +301,21 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
     return qid;
 }
 
-/* Nhập hàng loạt câu hỏi từ Excel/JSON vào bộ đề theo cơ chế all-or-nothing trong 1 transaction */
+/* Nhập hàng loạt câu hỏi từ Excel/JSON theo cơ chế all-or-nothing */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_question_import                                                  */
+/* Mục đích: Xử lý nhập hàng loạt câu hỏi từ Excel/JSON vào 1 ngân hàng.        */
+/* Đầu vào:                                                                     */
+/*   - cli: phiên TCP client (bắt buộc quyền TEACHER).                          */
+/*   - req: JSON gồm 'bankId' và mảng 'questions[]'.                            */
+/*   - out: con trỏ nhận {importedCount, skippedCount=0}.                       */
+/*   - err, err_sz: bộ đệm thông báo lỗi kèm vị trí câu bị sai.                 */
+/* Đầu ra: 1 nếu nhập thành công toàn bộ; 0 nếu có bất kỳ câu nào lỗi.          */
+/* Thuật toán all-or-nothing (2 pha):                                           */
+/*   - Pha 1: Duyệt validate 100% mảng questions trước khi chạm transaction.    */
+/*   - Pha 2: Mở BEGIN IMMEDIATE, lần lượt save_question_to_db; lỗi 1 câu sẽ    */
+/*     ROLLBACK toàn bộ để DB không rơi vào trạng thái nhập nửa vời.            */
+/* ---------------------------------------------------------------------------- */
 int handle_question_import(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
     int teacher_id = 0;
@@ -239,6 +354,7 @@ int handle_question_import(ClientSession *cli, const json_t *req,
     now_iso_utc(now_iso, sizeof(now_iso));
     int imported = 0;
 
+    /* Pha 2: Ghi toàn bộ trong 1 transaction duy nhất + cập nhật updated_at */
     db_run_sql("BEGIN IMMEDIATE;");
     for (int i = 0; i < n; i++) {
         json_t *qobj = json_array_get(qlist, i);
@@ -271,6 +387,13 @@ int handle_question_import(ClientSession *cli, const json_t *req,
 }
 
 /* Truy vấn câu hỏi: theo questionId lẻ, theo bankId, theo topic, hoặc tất cả câu ACTIVE */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_question_query                                                   */
+/* Mục đích: Truy vấn câu hỏi theo id lẻ, theo bankId, theo topic, hoặc tất cả. */
+/* Đầu vào: req chứa tùy chọn 'questionId', 'bankId', 'topic'.                  */
+/* Đầu ra: JSON object (nếu questionId > 0) hoặc JSON array các câu ACTIVE.     */
+/* Lưu ý: Lọc topic dùng lower(topic) = lower(?) để không phân biệt hoa/thường. */
+/* ---------------------------------------------------------------------------- */
 int handle_question_query(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
     (void)cli;
@@ -305,6 +428,16 @@ int handle_question_query(ClientSession *cli, const json_t *req,
 }
 
 /* Tạo mới hoặc chỉnh sửa 1 câu hỏi (dữ liệu đặt trong req.question) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_question_create                                                  */
+/* Mục đích: Tạo mới hoặc chỉnh sửa 1 câu hỏi (payload nằm trong req.question). */
+/* Đầu vào:                                                                     */
+/*   - cli: phiên client (bắt buộc quyền TEACHER).                              */
+/*   - req.question: {id?, bankId?, topic, difficulty, questionType, content,   */
+/*     options[]}. Nếu id <= 0 thì bắt buộc bankId hợp lệ.                      */
+/*   - out: con trỏ nhận JSON đầy đủ của câu hỏi vừa lưu (kèm id & options).    */
+/* Transaction: BEGIN IMMEDIATE bọc save_question_to_db + cập nhật updated_at.  */
+/* ---------------------------------------------------------------------------- */
 int handle_question_create(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
     int teacher_id = 0;
@@ -327,6 +460,7 @@ int handle_question_create(ClientSession *cli, const json_t *req,
     const char *qtype = jstr(qobj, "questionType", "");
     const char *content = jstr(qobj, "content", "");
 
+    /* Khi tạo câu mới bắt buộc bankId phải tồn tại trong question_banks */
     if (edit_qid <= 0 && !bank_exists(bank_id)) {
         snprintf(err, err_sz, "Không tìm thấy ngân hàng câu hỏi ID: %d", bank_id);
         return 0;
@@ -346,6 +480,7 @@ int handle_question_create(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Không thể lưu câu hỏi");
         return 0;
     }
+    /* Đồng bộ mốc updated_at của ngân hàng chứa câu hỏi vừa thêm/sửa */
     int eff_bank_id = bank_id;
     if (eff_bank_id <= 0) {
         sqlite3_stmt *bst = db_prepare("SELECT bank_id FROM questions WHERE id = ? LIMIT 1;");
@@ -365,6 +500,14 @@ int handle_question_create(ClientSession *cli, const json_t *req,
 }
 
 /* Xóa mềm câu hỏi (chuyển status sang ARCHIVED để không ảnh hưởng bài thi cũ) */
+/* ---------------------------------------------------------------------------- */
+/* Hàm: handle_question_delete                                                  */
+/* Mục đích: Xóa mềm câu hỏi (chuyển status sang 'ARCHIVED').                   */
+/* Đầu vào: req chứa 'questionId'; yêu cầu quyền TEACHER.                       */
+/* Đầu ra: {deleted: true} nếu thành công; 0 nếu thiếu mã hoặc lỗi DB.          */
+/* Vì sao xóa mềm: Giữ nguyên dữ liệu để không làm hỏng khóa ngoại RESTRICT     */
+/*   từ attempt_answers và kết quả các bài thi đã nộp trước đó.                */
+/* ---------------------------------------------------------------------------- */
 int handle_question_delete(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
     int qid = jint(req, "questionId", 0);
