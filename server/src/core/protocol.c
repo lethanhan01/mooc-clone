@@ -12,6 +12,8 @@
 #include "protocol.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 
@@ -137,4 +139,30 @@ char *recv_frame(int fd, int *out_len) {
     buf[len] = '\0';
     if (out_len) *out_len = len;
     return buf;
+}
+
+/* Định dạng IPv4 + cổng nguồn TCP để phân biệt nhiều client trên cùng một máy. */
+int format_client_addr(const struct sockaddr_in *cli_addr, char *out_buf, size_t out_sz) {
+    if (cli_addr == NULL || out_buf == NULL || out_sz == 0) {
+        return 0;
+    }
+
+    char ip_only[INET_ADDRSTRLEN];
+    if (inet_ntop(AF_INET, &cli_addr->sin_addr, ip_only, sizeof(ip_only)) == NULL) {
+        snprintf(out_buf, out_sz, "127.0.0.1");
+        return 0;
+    }
+
+    uint16_t port = ntohs(cli_addr->sin_port);
+    int written = 0;
+    if (port > 0) {
+        written = snprintf(out_buf, out_sz, "%s:%u", ip_only, (unsigned int)port);
+    } else {
+        written = snprintf(out_buf, out_sz, "%s", ip_only);
+    }
+
+    if (written < 0 || (size_t)written >= out_sz) {
+        return 0;
+    }
+    return 1;
 }

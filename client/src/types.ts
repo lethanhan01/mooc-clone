@@ -233,8 +233,6 @@ export interface AttemptAnswerResponse {
   questionId: number; position: number; selectedOptionId?: number | null; selectedOptionIds?: number[]
   answeredAt?: string | null; isCorrect?: boolean; isFlagged?: boolean
 }
-/** Thống kê tình trạng runtime của Server C11 trả về qua `PING` với `{ action: 'stats' }`. */
-export interface ServerStatsDto { status: string; onlineSockets: number; activeSessions: number; totalAuditLogs: number }
 /** Thống kê kết quả chi tiết phân theo từng chủ đề câu hỏi sau khi chấm bài. */
 export interface AttemptTopicBreakdown {
   topic: string; totalQuestions: number; correctCount: number; score10: number; correctPercent: number
@@ -273,7 +271,7 @@ export interface AttemptResultResponse {
   answers: AttemptAnswerResponse[]; questions?: AttemptQuestionResponse[]; topicBreakdowns?: AttemptTopicBreakdown[]
 }
 
-/** Bản ghi nhật ký kiểm toán (Audit Log) do Server C11 ghi nhận vào SQLite3 (giám sát phòng thi và toàn hệ thống). */
+/** Bản ghi nhật ký kiểm toán (Audit Log) phòng thi do Server C11 ghi nhận vào SQLite3. */
 export interface AuditLogResponse {
   id: number; actorUserId?: number | null; actorDisplayName?: string | null; action: string
   entityType: string; entityId?: number | null; ipAddress?: string | null; metadata?: string | null; occurredAt: string

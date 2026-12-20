@@ -40,7 +40,6 @@ import type {
   RoomStatus,
   RoomSummaryDto,
   SemesterDto,
-  ServerStatsDto,
   StartAttemptRequest,
   StudentAccountDto,
   StudentExcelRow,
@@ -90,7 +89,7 @@ export const GATEWAY_OPCODES = {
   AUTH_LOGIN_REQ: 0x01,
   /** Đăng ký tài khoản sinh viên mới */
   AUTH_REGISTER_REQ: 0x03,
-  /** Truy vấn danh sách phòng, chi tiết phòng, câu hỏi, lịch sử thi và audit logs */
+  /** Truy vấn danh sách phòng, chi tiết phòng, câu hỏi và lịch sử thi */
   ROOM_LIST_REQ: 0x10,
   /** Tạo/sửa/xóa phòng thi và tạo/xóa câu hỏi lẻ */
   ROOM_CREATE_REQ: 0x12,
@@ -108,7 +107,7 @@ export const GATEWAY_OPCODES = {
   STUDENT_ADMIN_REQ: 0x34,
   /** Quản trị phòng thi: xem kết quả, xem nhật ký phòng, phân công sinh viên */
   ROOM_ADMIN_REQ: 0x36,
-  /** Kiểm tra sống/chết kết nối và lấy thống kê server (`action: 'stats'`) */
+  /** Kiểm tra sống/chết kết nối TCP với Server C11 */
   PING: 0xfe,
 } as const
 
@@ -165,8 +164,6 @@ export const gatewayClient = {
    */
   onBroadcast: (cb: (data: unknown) => void) =>
     typeof window !== 'undefined' && window.gatewayApi ? window.gatewayApi.onPush(cb) : () => {},
-  /** Lấy thống kê nhanh tình trạng server (số socket online, session hoạt động, số log). */
-  getServerStats: () => gatewayClient.request<ServerStatsDto>(GATEWAY_OPCODES.PING, { action: 'stats' }),
 }
 
 /**
@@ -204,7 +201,6 @@ export const queryKeys = {
     list: (userId?: string) => ['attempts', 'list', userId ?? 'anon'] as const,
     detail: (id: string) => ['attempts', 'detail', id] as const,
   },
-  auditLogs: { all: ['auditLogs'] as const, list: () => ['auditLogs', 'list'] as const },
 } as const
 
 /**
@@ -367,11 +363,6 @@ export const studentAdminService = {
   deleteStudent: (studentId: number) => gatewayClient.request(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'delete', studentId }),
 }
 
-/** Dịch vụ đọc nhật ký hệ thống (Audit Logs) toàn cục. */
-export const auditService = {
-  getLogs: () => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'audit-logs' }),
-}
-
 /* ============================================================================
  * CÁC HÀM & HOOK REACT QUERY V5 (Quản lý Cache, Polling & Invalidation)
  * ============================================================================ */
@@ -484,9 +475,8 @@ export const useMyAttemptsQuery = () => {
   return useQuery({ queryKey: queryKeys.attempts.list(userId), queryFn: () => attemptService.getMyAttempts(), enabled: Boolean(userId) })
 }
 
-// Nhóm query & mutation quản trị sinh viên và nhật ký hệ thống
+// Nhóm query & mutation quản trị sinh viên
 export const useStudentsListQuery = () => useQuery({ queryKey: queryKeys.students.list(), queryFn: studentAdminService.listStudents })
 export const useImportStudentsMutation = () => useMut(studentAdminService.importStudents, [queryKeys.students.all])
 /** Xóa sinh viên cũng có thể ảnh hưởng số thí sinh đã gán trong phòng thi nên invalidate thêm `queryKeys.rooms.all`. */
 export const useDeleteStudentMutation = () => useMut(studentAdminService.deleteStudent, [queryKeys.students.all, queryKeys.rooms.all])
-export const useAuditLogsQuery = () => useQuery({ queryKey: queryKeys.auditLogs.list(), queryFn: auditService.getLogs })

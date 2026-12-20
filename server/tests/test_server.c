@@ -743,12 +743,6 @@ static void test_business_modules_and_timer(void) {
         json_decref(req); json_decref(out); out = NULL;
     }
 
-    req = json_object();
-    ASSERT_TRUE(handle_server_stats(&teacher_cli, req, &out) == 1, "server stats");
-    ASSERT_TRUE(jint(out, "activeSessions", 0) >= 2, "at least 2 active sessions");
-    ASSERT_TRUE(jint(out, "totalAuditLogs", 0) >= 1, "audit logs counted");
-    json_decref(req); json_decref(out); out = NULL;
-
     char stu_tok[65];
     snprintf(stu_tok, sizeof(stu_tok), "%s", student_cli.token);
     AuthSession chk_sess;
@@ -1333,6 +1327,11 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     ASSERT_TRUE(jint(json_array_get(out, 0), "entityId", 0) == rid, "derived entityId == rid");
     json_decref(req); json_decref(out); out = NULL;
 
+    req = json_object();
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "logs without roomId");
+    ASSERT_TRUE(json_array_size(out) == 0, "logs without roomId returns empty array");
+    json_decref(req); json_decref(out); out = NULL;
+
     /* Check EXPLAIN QUERY PLAN uses ix_audit_logs_room_id */
     sqlite3_stmt *eqp = db_prepare(
         "EXPLAIN QUERY PLAN SELECT id FROM audit_logs WHERE room_id = 1 ORDER BY id DESC LIMIT 200;");
@@ -1648,14 +1647,47 @@ static void test_room_schedule_constraints_and_late_entry(void) {
     printf("[PASS] test_room_schedule_constraints_and_late_entry\n");
 }
 
+/* Hàm test: kiểm tra định dạng IPv4:port của client và các trường hợp biên. */
+static void test_format_client_addr(void) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    ASSERT_TRUE(inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) == 1, "inet_pton loopback");
+    addr.sin_port = htons(54321);
+
+    char buf[64];
+    ASSERT_TRUE(format_client_addr(&addr, buf, sizeof(buf)) == 1, "format loopback:port");
+    ASSERT_TRUE(strcmp(buf, "127.0.0.1:54321") == 0, "loopback:port matches");
+
+    ASSERT_TRUE(inet_pton(AF_INET, "192.168.1.25", &addr.sin_addr) == 1, "inet_pton lan");
+    addr.sin_port = htons(65535);
+    ASSERT_TRUE(format_client_addr(&addr, buf, sizeof(buf)) == 1, "format lan:port");
+    ASSERT_TRUE(strcmp(buf, "192.168.1.25:65535") == 0, "lan:port matches");
+
+    addr.sin_port = 0;
+    ASSERT_TRUE(format_client_addr(&addr, buf, sizeof(buf)) == 1, "format lan without port");
+    ASSERT_TRUE(strcmp(buf, "192.168.1.25") == 0, "port 0 omits suffix");
+
+    addr.sin_port = htons(54321);
+    char tiny[8];
+    ASSERT_TRUE(format_client_addr(&addr, tiny, sizeof(tiny)) == 0, "reject truncated buffer");
+    ASSERT_TRUE(format_client_addr(NULL, buf, sizeof(buf)) == 0, "reject NULL addr");
+    ASSERT_TRUE(format_client_addr(&addr, NULL, sizeof(buf)) == 0, "reject NULL buf");
+    ASSERT_TRUE(format_client_addr(&addr, buf, 0) == 0, "reject zero buffer size");
+
+    g_pass++;
+    printf("[PASS] test_format_client_addr\n");
+}
+
 /* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
-/* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ 10 suite    */
+/* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ 11 suite    */
 /*   kiểm thử (gặp lỗi sẽ dừng ngay qua ASSERT_TRUE và trả exit code 1).       */
-/* Đầu ra: 0 khi cả 10 suite đều PASS.                                          */
+/* Đầu ra: 0 khi cả 11 suite đều PASS.                                          */
 /* ---------------------------------------------------------------------------- */
 int main(void) {
     test_protocol_framing_and_sticky_stream();
+    test_format_client_addr();
     test_sha256_hashing();
     test_db_schema_v2_constraints_and_version();
     test_question_clone_on_edit_and_validation();

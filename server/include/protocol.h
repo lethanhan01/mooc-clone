@@ -11,7 +11,9 @@
 #ifndef PROTOCOL_H
 #define PROTOCOL_H
 
+#include <netinet/in.h>
 #include <pthread.h>
+#include <stddef.h>
 
 /** Giới hạn kích thước tối đa của 1 khung JSON: 4 MiB (chống cấp phát bộ nhớ quá mức). */
 #define MAX_FRAME_SIZE (4 * 1024 * 1024)
@@ -27,7 +29,7 @@
 #define OP_AUTH_REGISTER_REQ  0x03
 /** Phản hồi cho `OP_AUTH_REGISTER_REQ`. */
 #define OP_AUTH_REGISTER_RESP 0x04
-/** Yêu cầu liệt kê phòng thi hoặc truy vấn câu hỏi, `my-attempts`, `audit-logs`. */
+/** Yêu cầu liệt kê phòng thi hoặc truy vấn câu hỏi, `my-attempts`. */
 #define OP_ROOM_LIST_REQ      0x10
 /** Phản hồi cho `OP_ROOM_LIST_REQ`. */
 #define OP_ROOM_LIST_RESP     0x11
@@ -65,7 +67,7 @@
 #define OP_ROOM_ADMIN_RESP    0x37
 /** Sự kiện đẩy chủ động từ server tới mọi client (broadcast), luôn đi kèm `seq = 0`. */
 #define OP_SERVER_BROADCAST   0x80
-/** Gói kiểm tra kết nối hoặc lấy thống kê server (`action = "stats"`). */
+/** Gói kiểm tra kết nối TCP tới server. */
 #define OP_PING               0xFE
 /** Phản hồi cho `OP_PING` (và cũng là mã lỗi mặc định khi gói JSON hỏng không đọc được `msg`). */
 #define OP_PONG               0xFF
@@ -128,5 +130,19 @@ int send_frame(int fd, pthread_mutex_t *send_lock, const char *buf, int len);
  *         Trả NULL nếu client ngắt kết nối, lỗi đọc, sai độ dài khung hoặc hết RAM.
  */
 char *recv_frame(int fd, int *out_len);
+
+/**
+ * @brief Định dạng địa chỉ IPv4 và cổng nguồn TCP của client thành chuỗi `"a.b.c.d:port"`.
+ *
+ * Giúp phân biệt nhiều kết nối client mở trên cùng một máy tính khi ghi `audit_logs`
+ * và `logs/server.log`. Nếu `cli_addr` có cổng bằng `0`, chỉ ghi phần địa chỉ IPv4.
+ * Nếu `inet_ntop()` thất bại, ghi mặc định `"127.0.0.1"` và trả về `0`.
+ *
+ * @param[in]  cli_addr Con trỏ cấu trúc địa chỉ IPv4 nhận từ `accept()`.
+ * @param[out] out_buf  Bộ đệm đích chứa chuỗi kết thúc `'\0'`.
+ * @param[in]  out_sz   Kích thước bộ đệm `out_buf` theo byte (khuyến nghị `>= 22`).
+ * @return `1` nếu định dạng đầy đủ không bị cắt cụt; `0` nếu tham số lỗi hoặc cắt cụt.
+ */
+int format_client_addr(const struct sockaddr_in *cli_addr, char *out_buf, size_t out_sz);
 
 #endif

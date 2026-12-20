@@ -4,7 +4,7 @@
 /* Mục đích:                                                                 */
 /*   - Ghi đồng thời audit log vào bảng audit_logs (SQLite) và logs/server.  */
 /*   - Ghi sự kiện ONLINE khi sinh viên quay lại phòng EXAM sau OFFLINE.     */
-/*   - Trả danh sách nhật ký (toàn hệ thống hoặc lọc theo roomId).           */
+/*   - Trả danh sách nhật ký theo roomId (Log phòng thi).                   */
 /*   - Trả lịch sử thi/luyện tập của chính sinh viên trong 1 truy vấn SQL.   */
 /* Lưu ý đa luồng: Các hàm trong tệp phải được gọi khi giữ g_db_mutex.       */
 /* Phụ thuộc: db.h, handlers.h, server.h, <stdio.h>, <string.h>.             */
@@ -121,10 +121,8 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
 /* Hàm: handle_get_audit_logs                                                */
 /* Mục đích: Truy vấn danh sách nhật ký từ bảng audit_logs (LEFT JOIN users).*/
 /* Đầu vào JSON (req):                                                       */
-/*   - "roomId" (tùy chọn):                                                  */
-/*     * > 0: lọc theo phòng (dùng ix_audit_logs_room_id), tối đa 2000 dòng. */
-/*     * có khóa nhưng <= 0: trả ngay mảng rỗng [] (tránh lộ log toàn hệ).   */
-/*     * không truyền: lấy 200 dòng mới nhất toàn hệ thống.                  */
+/*   - "roomId" (bắt buộc, > 0): lọc theo phòng (dùng ix_audit_logs_room_id),*/
+/*     tối đa 2000 dòng. Thiếu hoặc <= 0 sẽ trả ngay mảng rỗng [].           */
 /* Đầu ra: 1 kèm *out là mảng JSON các bản ghi log (router.c json_decref).   */
 /* Ánh xạ cột SELECT:                                                        */
 /*   0=id, 1=actor_user_id, 2=display_name, 3=action, 4=room_id,             */
@@ -137,34 +135,20 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
     (void)cli;
     (void)err;
     (void)err_sz;
-    int room_id = 0;
-    int has_room_filter = 0;
-    if (req != NULL && jhas(req, "roomId")) {
-        has_room_filter = 1;
-        room_id = jint(req, "roomId", 0);
+    int room_id = (req != NULL && jhas(req, "roomId")) ? jint(req, "roomId", 0) : 0;
+    if (room_id <= 0) {
+        *out = json_array();
+        return *out != NULL;
     }
 
     /* Dùng LEFT JOIN users để vẫn giữ log khi actor_user_id NULL/đã xóa. */
-    sqlite3_stmt *st = NULL;
-    if (room_id > 0) {
-        st = db_prepare(
-            "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
-            "       a.room_id, a.attempt_id, a.ip_address, a.metadata, a.occurred_at "
-            "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
-            "WHERE a.room_id = ? "
-            "ORDER BY a.id DESC LIMIT 2000;");
-        db_set_int(st, 1, room_id);
-    } else if (has_room_filter) {
-        /* Có truyền roomId nhưng không hợp lệ (<= 0) -> trả [] ngay. */
-        *out = json_array();
-        return *out != NULL;
-    } else {
-        st = db_prepare(
-            "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
-            "       a.room_id, a.attempt_id, a.ip_address, a.metadata, a.occurred_at "
-            "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
-            "ORDER BY a.id DESC LIMIT 200;");
-    }
+    sqlite3_stmt *st = db_prepare(
+        "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
+        "       a.room_id, a.attempt_id, a.ip_address, a.metadata, a.occurred_at "
+        "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
+        "WHERE a.room_id = ? "
+        "ORDER BY a.id DESC LIMIT 2000;");
+    db_set_int(st, 1, room_id);
 
     json_t *arr = json_array();
     while (db_next_row(st)) {

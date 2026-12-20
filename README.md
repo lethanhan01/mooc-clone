@@ -401,7 +401,6 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
     6. **`SUBMIT_EXAM` — Nộp bài thi:** khi sinh viên nộp bài thi chính thức (`roomCode`, `attemptId`).
   - **Không ghi log:** toàn bộ thao tác của **giáo viên** (tạo/sửa/xóa/mở/đóng phòng, quản lý ngân hàng đề/câu hỏi, nhập/xóa/phân công sinh viên), thao tác **tài khoản** (đăng ký, đăng nhập, đăng xuất, đổi mật khẩu, cập nhật hồ sơ), **vào/rời phòng chờ**, và toàn bộ chế độ **Luyện tập (`PRACTICE`)**.
 - **Log phòng thi (`/teacher/rooms/:roomId/logs`):** hiển thị dòng thời gian tối đa **2.000** bản ghi mới nhất của riêng phòng thi đó, tự làm mới định kỳ. Nút **Xuất Excel (`.xlsx`)** (tự khóa khi phòng chưa có log) tải xuống file `log-phong-<MãPhòng>.xlsx` gồm các cột: `STT`, `Thời gian`, `Sinh viên`, `Sự kiện`, `Mã sự kiện`, `Địa chỉ IP`, `Chi tiết`.
-- **Nhật ký kiểm toán hệ thống (`/teacher/logs`):** xem thống kê vận hành trực tiếp (**Số kết nối đang mở**, **Số phiên đăng nhập hoạt động**, **Tổng bản ghi nhật ký**); tra cứu và tìm kiếm **200** bản ghi thi chính thức gần nhất toàn hệ thống theo tên sinh viên, loại hành động, đối tượng hoặc chi tiết đi kèm, kèm địa chỉ IP và thời gian.
 - **Hồ sơ cá nhân:** giáo viên xem và cập nhật Họ tên hiển thị, Email; thực hiện Đăng xuất.
 
 ### Các quy trình tự động của hệ thống

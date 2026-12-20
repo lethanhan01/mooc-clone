@@ -40,7 +40,6 @@ const TeacherRoomResultsPage = lazy(() => import('@/pages/teacher/TeacherRoomRes
 const TeacherRoomAssignPage = lazy(() => import('@/pages/teacher/TeacherRoomAssignPage'))
 const TeacherRoomLogsPage = lazy(() => import('@/pages/teacher/TeacherRoomLogsPage'))
 const TeacherStudentsImportPage = lazy(() => import('@/pages/teacher/TeacherStudentsImportPage'))
-const TeacherSystemLogsPage = lazy(() => import('@/pages/teacher/TeacherSystemLogsPage'))
 const TeacherAcademicPage = lazy(() => import('@/pages/teacher/TeacherAcademicPage'))
 const TeacherQuestionBanksPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBanksPage'))
 const TeacherQuestionBankDetailPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBankDetailPage'))
@@ -115,7 +114,6 @@ export function AppRoutes() {
             <Route path="/teacher/rooms/:roomId/assign" element={<TeacherRoomAssignPage />} />
             <Route path="/teacher/rooms/:roomId/logs" element={<TeacherRoomLogsPage />} />
             <Route path="/teacher/students/import" element={<TeacherStudentsImportPage />} />
-            <Route path="/teacher/logs" element={<TeacherSystemLogsPage />} />
           </Route>
 
           {/* Phân khu Sinh viên: chỉ cho phép vai trò `student` */}

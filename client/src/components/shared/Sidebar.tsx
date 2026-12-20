@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLocation, NavLink } from 'react-router-dom'
-import { BookOpen, DoorOpen, GraduationCap, History, Layers3, LayoutDashboard, ScrollText, UserPlus } from 'lucide-react'
+import { BookOpen, DoorOpen, GraduationCap, History, Layers3, LayoutDashboard, UserPlus } from 'lucide-react'
 import { useAuthStore, getHomePathForRoles, type Role } from '@/store'
 
 /** Một mục liên kết đơn trong thanh điều hướng. */
@@ -25,7 +25,7 @@ export interface NavSection { label?: string; items: NavItem[] }
  * Được tái sử dụng bởi cả `Sidebar` (giáo viên) và `StudentTaskbar` (học sinh).
  *
  * @param roles Mảng vai trò người dùng; mặc định `['student']`.
- * @returns Danh sách `NavSection` tương ứng quyền giáo viên (5 mục) hoặc học sinh (2 mục).
+ * @returns Danh sách `NavSection` tương ứng quyền giáo viên (4 mục) hoặc học sinh (2 mục).
  */
 export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
   if (roles.includes('teacher')) {
@@ -36,7 +36,6 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
         { label: 'Ngân hàng câu hỏi', to: '/teacher/question-banks', icon: <Layers3 size={16} /> },
         { label: 'Phòng thi', to: '/teacher/rooms', icon: <DoorOpen size={16} /> },
         { label: 'Đăng ký sinh viên', to: '/teacher/students/import', icon: <UserPlus size={16} /> },
-        { label: 'Nhật ký hệ thống', to: '/teacher/logs', icon: <ScrollText size={16} /> },
       ],
     }]
   }

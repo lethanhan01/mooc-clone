@@ -1,13 +1,12 @@
 /* ========================================================================= */
 /* Tệp: server/src/core/session.c                                            */
-/* Tầng: Core (Quản lý phiên đăng nhập RAM, phân quyền, broadcast, thống kê) */
+/* Tầng: Core (Quản lý phiên đăng nhập RAM, phân quyền và broadcast)        */
 /* Mục đích:                                                                 */
 /*   - Lưu, tra cứu và xóa AuthSession theo token trong g_sessions.          */
 /*   - Xác định danh tính người gọi (resolve_actor_user / require_uid /      */
 /*     require_teacher) hỗ trợ cả kết nối liên tục lẫn reconnect qua token.  */
 /*   - Hàng đợi broadcast (queue -> flush) để tách việc gửi TCP ra ngoài     */
 /*     g_db_mutex, giảm nghẽn DB và đảm bảo đúng thứ tự khóa mutex.          */
-/*   - Cung cấp API thống kê nhanh cho OP_PING action="stats".               */
 /* Thứ tự khóa bắt buộc: g_db_mutex -> g_clients_mutex -> cli->send_lock.    */
 /* Phụ thuộc: db.h, handlers.h, protocol.h, server.h.                        */
 /* ========================================================================= */
@@ -285,42 +284,4 @@ void session_flush_broadcasts(ClientSession *cli) {
         cli->pending_broadcasts[i] = NULL;
         if (ev) broadcast_all(ev);
     }
-}
-
-/* ------------------------------------------------------------------------- */
-/* Hàm: handle_server_stats                                                  */
-/* Mục đích: Trả thống kê thời gian thực cho OP_PING (action = "stats").     */
-/* Đầu vào:                                                                  */
-/*   - cli, req: Không sử dụng.                                              */
-/*   - out: Nhận object JSON {"status":"OK", "onlineSockets",                */
-/*          "activeSessions", "totalAuditLogs"}. router.c sẽ json_decref().  */
-/* Đầu ra: 1 nếu cấp phát *out thành công; 0 nếu thất bại.                   */
-/* Lưu ý khóa: Được gọi trong lúc router.c giữ g_db_mutex, bên trong lại lấy */
-/*   g_clients_mutex để đếm socket/phiên (đúng thứ tự g_db -> g_clients),    */
-/*   sau đó nhả g_clients_mutex trước khi truy vấn SQLite audit_logs.        */
-/* ------------------------------------------------------------------------- */
-int handle_server_stats(ClientSession *cli, const json_t *req, json_t **out) {
-    (void)cli;
-    (void)req;
-    int online_sockets = 0;
-    int active_sessions = 0;
-
-    /* Đếm số socket đang hoạt động và số phiên token còn hiệu lực. */
-    pthread_mutex_lock(&g_clients_mutex);
-    for (int i = 0; i < MAX_CLIENTS; i++) {
-        if (g_clients[i].active && g_clients[i].fd >= 0) online_sockets++;
-    }
-    for (int i = 0; i < MAX_SESSIONS; i++) {
-        if (g_sessions[i].active) active_sessions++;
-    }
-    pthread_mutex_unlock(&g_clients_mutex);
-
-    /* Cột 0 của COUNT(*) là tổng số bản ghi trong bảng audit_logs. */
-    int total_logs = db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM audit_logs;"));
-    *out = json_object();
-    jset_str(*out, "status", "OK");
-    jset_int(*out, "onlineSockets", online_sockets);
-    jset_int(*out, "activeSessions", active_sessions);
-    jset_int(*out, "totalAuditLogs", total_logs);
-    return *out != NULL;
 }

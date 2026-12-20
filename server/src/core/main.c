@@ -209,6 +209,7 @@ int main(int argc, char **argv) {
     /* Vòng lặp chính chấp nhận kết nối TCP đến vô hạn. */
     while (1) {
         struct sockaddr_in cli_addr;
+        memset(&cli_addr, 0, sizeof(cli_addr));
         socklen_t cli_len = sizeof(cli_addr);
         int cfd = accept(listen_fd, (struct sockaddr *)&cli_addr, &cli_len);
         if (cfd < 0) {
@@ -217,9 +218,9 @@ int main(int argc, char **argv) {
             break;
         }
 
-        /* Chuyển địa chỉ IPv4 nhị phân của client sang chuỗi dạng "a.b.c.d" để ghi log. */
+        /* Chuyển IPv4 và cổng nguồn TCP sang "a.b.c.d:port" để phân biệt client cùng máy. */
         char ip_buf[64] = "127.0.0.1";
-        inet_ntop(AF_INET, &cli_addr.sin_addr, ip_buf, sizeof(ip_buf));
+        format_client_addr(&cli_addr, ip_buf, sizeof(ip_buf));
 
         /* Tìm một ô chưa sử dụng (active == 0) trong mảng g_clients dưới khóa mutex. */
         ClientSession *slot = NULL;

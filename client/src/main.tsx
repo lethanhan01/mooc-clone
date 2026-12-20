@@ -46,7 +46,7 @@ const queryClient = new QueryClient({
 // Đăng ký listener dọn toàn bộ cache React Query và cờ sessionStorage khi người dùng đăng xuất,
 // giúp ngăn rò rỉ dữ liệu phòng thi/ngân hàng câu hỏi từ tài khoản cũ sang tài khoản đăng nhập sau.
 onLogout(() => {
-  // Xóa sạch cache mọi query key (rooms, banks, questions, attempts, students, auditLogs...)
+  // Xóa sạch cache mọi query key (rooms, banks, questions, attempts, students...)
   queryClient.clear()
   try {
     // Xóa cờ chống reload lặp vô hạn khi tải dynamic chunk thất bại (nếu từng được lưu trong phiên)

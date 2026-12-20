@@ -64,17 +64,6 @@ int require_uid(ClientSession *cli, const json_t *req, int *out_uid,
 int require_teacher(ClientSession *cli, const json_t *req, int *out_uid,
                     char *err, int err_sz, const char *msg);
 
-/**
- * @brief Thu thập thống kê tức thời của server (số socket, số phiên, tổng số audit log).
- *
- * @param[in]  cli Không dùng (có thể NULL).
- * @param[in]  req Không dùng (có thể NULL).
- * @param[out] out Nhận object JSON chứa `status`, `onlineSockets`, `activeSessions`,
- *                 `totalAuditLogs` (`router.c` gọi `json_decref`).
- * @return `1` nếu tạo JSON thành công; `0` nếu cấp phát thất bại.
- */
-int handle_server_stats(ClientSession *cli, const json_t *req, json_t **out);
-
 /* ==== Nhóm 2: Thống kê theo chủ đề (dùng trong chấm điểm/báo cáo) ==== */
 
 /** Thống kê số câu đúng trên tổng số câu theo từng chủ đề (`topic`). */
@@ -163,12 +152,12 @@ int handle_auth_register(ClientSession *cli, const json_t *req, json_t **out, ch
 int handle_student_admin(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
- * @brief Truy vấn danh sách nhật ký hoạt động từ bảng `audit_logs`.
+ * @brief Truy vấn danh sách nhật ký hoạt động của một phòng thi từ bảng `audit_logs`.
  *
- * Hỗ trợ lọc theo `req["roomId"]` (tối đa 2000 dòng) hoặc lấy 200 dòng mới nhất toàn hệ thống.
+ * Yêu cầu `req["roomId"] > 0` (tối đa 2000 dòng); thiếu hoặc không hợp lệ sẽ trả `[]`.
  *
  * @param[in]  cli    Không dùng trực tiếp.
- * @param[in]  req    Payload JSON tùy chọn chứa `roomId`.
+ * @param[in]  req    Payload JSON chứa `roomId`.
  * @param[out] out    Nhận mảng JSON các dòng log (`router.c` giải phóng).
  * @param[out] err    Không dùng trong hiện thực hiện tại.
  * @param[in]  err_sz Dung lượng buffer `err` (byte).

@@ -83,9 +83,8 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
                            json_t **out, char *err_buf, int err_sz) {
     const char *action = jstr(req, "action", "");
 
-    /* Ping kiểm tra sống/chết hoặc lấy thống kê hệ thống (action="stats"). */
+    /* Ping kiểm tra sống/chết kết nối TCP. */
     if (msg_type == OP_PING) {
-        if (strcmp(action, "stats") == 0) return handle_server_stats(cli, req, out);
         *out = json_object();
         jset_str(*out, "status", "OK");
         return 1;
@@ -97,14 +96,13 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
     if (msg_type == OP_BANK_LIST_REQ)     return handle_bank_list(cli, req, out, err_buf, err_sz);
     if (msg_type == OP_STUDENT_ADMIN_REQ) return handle_student_admin(cli, req, out, err_buf, err_sz);
 
-    /* OP_ROOM_LIST_REQ: đa hợp truy vấn câu hỏi, lịch sử thi, log, danh sách phòng. */
+    /* OP_ROOM_LIST_REQ: đa hợp truy vấn câu hỏi, lịch sử thi, danh sách phòng. */
     if (msg_type == OP_ROOM_LIST_REQ) {
         const char *type = jstr(req, "type", "");
         if (strcmp(type, "questions") == 0 || jhas(req, "topic") || jhas(req, "questionId") || jhas(req, "bankId")) {
             return handle_question_query(cli, req, out, err_buf, err_sz);
         }
         if (strcmp(type, "my-attempts") == 0) return handle_get_my_attempts(cli, req, out, err_buf, err_sz);
-        if (strcmp(type, "audit-logs") == 0)  return handle_get_audit_logs(cli, req, out, err_buf, err_sz);
         return handle_room_list(cli, req, out, err_buf, err_sz);
     }
     /* OP_ROOM_CREATE_REQ: tạo/sửa câu hỏi, xóa câu hỏi, hoặc tạo/cập nhật phòng. */

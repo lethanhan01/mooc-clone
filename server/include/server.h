@@ -35,7 +35,7 @@ typedef struct {
     char role[16];
     /** Token hex 64 ký tự + `'\0'` của phiên hiện tại (rỗng nếu đăng ký chưa cấp token). */
     char token[65];
-    /** Địa chỉ IPv4 dạng chuỗi của client (ví dụ `"127.0.0.1"`), dùng cho ghi audit log. */
+    /** Địa chỉ IPv4 kèm cổng nguồn của client (ví dụ `"127.0.0.1:54321"`), dùng cho audit log. */
     char ip_address[64];
     /** Mutex riêng bảo vệ thao tác gửi khung TCP để tránh 2 luồng ghi đè byte trên `fd`. */
     pthread_mutex_t send_lock;
