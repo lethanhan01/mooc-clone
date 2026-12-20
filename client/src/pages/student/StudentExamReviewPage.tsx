@@ -16,13 +16,11 @@
  * - Sự kiện realtime: trang này không đăng ký broadcast/push nào.
  */
 import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
-import { Badge } from '@/components/ui/Badge'
-import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
-import { normalizeQuestionType } from '@/components/exam/exam-session.utils'
+import { AttemptQuestionReviewCard } from '@/components/exam/AttemptQuestionReviewCard'
 import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
 import { useExamStore } from '@/store'
 
@@ -77,7 +75,7 @@ export default function StudentExamReviewPage() {
   const isRoomClosed = room?.status?.toUpperCase() === 'ENDED' || room?.status?.toUpperCase() === 'CANCELLED'
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto flex max-w-3xl flex-col gap-6 pb-2">
       {/* Tiêu đề trang kèm điểm thang 10 và tỷ lệ số câu đúng trên tổng số câu */}
       <header className="space-y-1">
         <Heading level={1} className="text-2xl font-extrabold">
@@ -90,91 +88,17 @@ export default function StudentExamReviewPage() {
       </header>
 
       {/* Danh sách chi tiết từng câu hỏi đã chấm */}
-      <ol className="m-0 list-none space-y-4 p-0">
-        {questions.map((q, i) => {
-          // Tra cứu câu trả lời của học sinh ứng với câu hỏi `q.id`
-          const ans = answersMap.get(q.id)
-          // Chuẩn hóa loại câu hỏi (`SINGLE`, `MULTI`, `TRUE_FALSE`...) để đọc đúng trường ID đã chọn
-          const kind = normalizeQuestionType(q.questionType)
-          // Gom các ID phương án học sinh đã chọn về cùng một mảng `selectedIds`:
-          // - Câu chọn nhiều (`MULTI`): dùng mảng `selectedOptionIds`
-          // - Câu chọn một: bọc `selectedOptionId` thành mảng 1 phần tử (hoặc rỗng nếu chưa chọn)
-          const selectedIds =
-            kind === 'MULTI'
-              ? ans?.selectedOptionIds ?? []
-              : ans?.selectedOptionId
-                ? [ans.selectedOptionId]
-                : []
-          // Phân loại trạng thái câu trả lời: bỏ trống / đúng / sai
-          const unanswered = selectedIds.length === 0
-          const isCorrect = Boolean(ans?.isCorrect)
-          // Lọc sẵn danh sách các phương án chuẩn để hiển thị dòng tóm tắt khi làm sai hoặc bỏ trống
-          const correctOpts = q.options.filter((o) => Boolean(o.isCorrect))
-
-          // Giá trị mặc định cho trường hợp bỏ trống
-          let cardBorderBg = 'border-line-subtle bg-surface'
-          let badgeTone: 'neutral' | 'accent' | 'danger' = 'neutral'
-          let badgeText = 'Bỏ trống'
-
-          // Nếu học sinh có chọn đáp án thì đổi màu viền/nền và badge sang Đúng hoặc Sai
-          if (!unanswered) {
-            if (isCorrect) {
-              cardBorderBg = 'border-status-success-fg/40 bg-status-success-bg/30'
-              badgeTone = 'accent'
-              badgeText = 'Đúng'
-            } else {
-              cardBorderBg = 'border-status-danger-fg/40 bg-status-danger-bg/30'
-              badgeTone = 'danger'
-              badgeText = 'Sai'
-            }
-          }
-
-          return (
-            <li key={q.id}>
-              <Card as="article" className={`space-y-3 rounded-2xl border p-5 shadow-card ${cardBorderBg}`}>
-                <header className="flex flex-wrap items-start justify-between gap-2">
-                  <Heading level={2} className="text-sm font-semibold leading-relaxed">
-                    Câu {i + 1}. {q.content}
-                  </Heading>
-                  <Badge tone={badgeTone} size="sm">
-                    {badgeText}
-                  </Badge>
-                </header>
-
-                {/* Danh sách phương án: tô xanh cho đáp án chuẩn, tô đỏ nếu học sinh chọn nhầm */}
-                <ul className="m-0 list-none space-y-1.5 p-0">
-                  {q.options.map((opt, oi) => {
-                    // Kiểm tra phương án này có nằm trong lựa chọn của học sinh hay là đáp án đúng không
-                    const isSel = selectedIds.includes(opt.id)
-                    const isAns = Boolean(opt.isCorrect)
-                    let optionClass = 'border-transparent text-text-secondary'
-                    // Ưu tiên tô xanh đáp án đúng kể cả khi học sinh có chọn nó
-                    if (isAns) {
-                      optionClass = 'border-status-success-fg/50 bg-status-success-bg/50 font-medium'
-                    } else if (isSel) {
-                      optionClass = 'border-status-danger-fg/50 bg-status-danger-bg/40'
-                    }
-                    return (
-                      <li key={opt.id} className={`rounded-xl border px-3 py-2 text-sm ${optionClass}`}>
-                        {/* Mã ASCII 65 là chữ `'A'`, tăng dần theo `oi` thành `A.`, `B.`, `C.`, `D.`... */}
-                        <strong>{String.fromCodePoint(65 + oi)}.</strong> {opt.content}
-                        {isAns ? ' ✓ (Đáp án đúng)' : null}
-                        {isSel && !isAns ? ' (Lựa chọn của bạn)' : null}
-                      </li>
-                    )
-                  })}
-                </ul>
-
-                {/* Khi làm sai hoặc bỏ trống, in thêm dòng liệt kê đáp án chính xác để học sinh đối chiếu nhanh */}
-                {(!isCorrect || unanswered) && correctOpts.length > 0 ? (
-                  <p className="text-xs text-text-muted">
-                    Đáp án chính xác: {correctOpts.map((o) => o.content).join(', ')}
-                  </p>
-                ) : null}
-              </Card>
-            </li>
-          )
-        })}
+      <ol className="list-none space-y-4 p-0">
+        {questions.map((q, i) => (
+          <li key={q.id} id={`review-question-${q.id}`} className="scroll-mt-24">
+            <AttemptQuestionReviewCard
+              question={q}
+              questionNumber={i + 1}
+              answer={answersMap.get(q.id)}
+              wrongSelectionLabel=" (Lựa chọn của bạn)"
+            />
+          </li>
+        ))}
       </ol>
 
       {/* Thanh nút điều hướng cuối trang */}

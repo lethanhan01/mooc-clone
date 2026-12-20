@@ -521,8 +521,22 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:s, s:i}", "action", "results", "roomId", mf_rid);
     ASSERT_TRUE(handle_room_results(&teacher_cli, req, &out, err, sizeof(err)) == 1, "room results");
     ASSERT_TRUE(json_array_size(json_object_get(out, "rows")) >= 1, "room results rows non-empty");
+    ASSERT_TRUE(jint(json_array_get(json_object_get(out, "rows"), 0), "attemptId", 0) == mf_aid, "room results exposes attemptId");
     ASSERT_TRUE(jint(json_object_get(out, "summary"), "submittedCount", 0) >= 1, "room results KPI submittedCount");
     ASSERT_TRUE(jint(json_object_get(out, "summary"), "passRate", 0) == 100, "room results KPI passRate");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Giáo viên xem chi tiết từng câu đúng/sai của thí sinh qua attemptId; SV bị chặn xem chéo */
+    req = json_pack("{s:i}", "attemptId", mf_aid);
+    ASSERT_TRUE(handle_attempt_get_result(&teacher_cli, req, &out, err, sizeof(err)) == 1, "teacher views student attempt detail");
+    ASSERT_TRUE(jint(out, "correctCount", 0) == 2 && jint(out, "wrongCount", -1) == 0, "teacher sees graded counts");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "questions")) == 2, "teacher sees student questions");
+    json_t *tq0_opt0 = json_array_get(json_object_get(json_array_get(json_object_get(out, "questions"), 0), "options"), 0);
+    ASSERT_TRUE(jhas(tq0_opt0, "isCorrect"), "teacher sees isCorrect on submitted attempt");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "results", "roomId", mf_rid);
+    ASSERT_TRUE(handle_room_results(&student_cli, req, &out, err, sizeof(err)) == 0, "student blocked from room results");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_object();

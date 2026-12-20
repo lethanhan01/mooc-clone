@@ -217,7 +217,7 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
 
--- Phòng 3: EXAM đã ENDED (cách đây 2 ngày, span 3600 > 1.5*1800, có 2 bài đã nộp)
+-- Phòng 3: EXAM đã ENDED (cách đây 2 ngày, span 3600 > 1.5*1800, có 3 bài đã nộp)
 (3, 1, 2, 'EXAM', 'Thi thử Cơ sở dữ liệu 3NF',
  'Phòng thi đã hoàn tất và công bố kết quả chấm điểm',
  'Cơ sở dữ liệu', 2, 1, 1, 'ENDED', 1800, 100,
@@ -267,7 +267,7 @@ INSERT OR IGNORE INTO room_members (room_id, user_id, is_assigned, joined_at) VA
 (3, 4, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
 (3, 5, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
 (3, 6, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(3, 7, 1, NULL),
+(3, 7, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
 (4, 4, 1, NULL),
 (4, 6, 1, NULL),
 (5, 4, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
@@ -281,6 +281,7 @@ INSERT OR IGNORE INTO room_members (room_id, user_id, is_assigned, joined_at) VA
 -- Lượt 1: Alice (4) nộp phòng CSDL #3 — 3/4 câu đúng = 7.5 điểm
 -- Lượt 2: Alice (4) luyện tập phòng PRACTICE #5 — 4/4 câu đúng = 10.0 điểm (deadline rỗng/0)
 -- Lượt 3: 20235760 (6) nộp phòng CSDL #3 — 4/4 câu đúng = 10.0 điểm
+-- Lượt 4: 20235761 (7) tự động thu bài phòng CSDL #3 — 2 đúng, 1 sai, 1 bỏ trống = 5.0 điểm
 INSERT OR IGNORE INTO exam_attempts
 (id, user_id, room_id, status, started_at, deadline_at, deadline_epoch, submitted_at, graded_at, score10, correct_count, total_questions)
 VALUES
@@ -305,7 +306,15 @@ VALUES
  CAST(strftime('%s', 'now') AS INTEGER) - 171000,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes'),
- 10.0, 4, 4);
+ 10.0, 4, 4),
+
+(4, 7, 3, 'AUTO_SUBMITTED',
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'),
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'),
+ CAST(strftime('%s', 'now') AS INTEGER) - 171000,
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'),
+ strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'),
+ 5.0, 2, 4);
 
 -- ============================================================================
 -- 7. Attempt Answers & Attempt Answer Options (tách phương án đã chọn theo chuẩn 1NF)
@@ -325,10 +334,15 @@ INSERT OR IGNORE INTO attempt_answers (attempt_id, question_id, position, is_fla
 (3, 7,  1, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+5 minutes')),
 (3, 8,  2, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+10 minutes')),
 (3, 9,  3, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+15 minutes')),
-(3, 10, 4, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+20 minutes'));
+(3, 10, 4, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+20 minutes')),
+
+(4, 7,  1, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+4 minutes')),
+(4, 8,  2, 1, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+8 minutes')),
+(4, 9,  3, 1, 0, NULL),
+(4, 10, 4, 0, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+16 minutes'));
 
 -- Lựa chọn thực tế của thí sinh tách sang bảng attempt_answer_options (chuẩn 1NF)
--- Chú ý lượt 1 câu 10 chọn option_id = 38 (đáp án sai) khớp is_correct = 0 ở trên
+-- Lượt 1 câu 10 chọn option 38 (sai); lượt 4 câu 8 chọn 30 (sai), câu 9 bỏ trống (không có dòng)
 INSERT OR IGNORE INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES
 (1, 7,  25),
 (1, 8,  29),
@@ -343,17 +357,22 @@ INSERT OR IGNORE INTO attempt_answer_options (attempt_id, question_id, option_id
 (3, 7,  25),
 (3, 8,  29),
 (3, 9,  33),
-(3, 10, 37);
+(3, 10, 37),
+
+(4, 7,  25),
+(4, 8,  30),
+(4, 10, 37);
 
 -- ============================================================================
 -- 8. Audit Logs (chuẩn hóa room_id / attempt_id & metadata key=value)
 -- ============================================================================
--- 4 bản ghi audit log mẫu dùng metadata key=value để minh họa màn hình xem log của giáo viên
+-- 5 bản ghi audit log mẫu dùng metadata key=value để minh họa màn hình xem log của giáo viên
 INSERT OR IGNORE INTO audit_logs (id, actor_user_id, action, room_id, attempt_id, ip_address, metadata, occurred_at) VALUES
 (1, 1, 'CREATE_ROOM', 1, NULL, '127.0.0.1', 'roomId=1',                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
 (2, 2, 'START_ROOM',  2, NULL, '127.0.0.1', 'roomId=2',                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 minutes')),
 (3, 4, 'SUBMIT_EXAM', 3, 1,    '127.0.0.1', 'roomId=3 attemptId=1 score10=7.50',    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+22 minutes')),
-(4, 6, 'SUBMIT_EXAM', 3, 3,    '127.0.0.1', 'roomId=3 attemptId=3 score10=10.00',   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes'));
+(4, 6, 'SUBMIT_EXAM', 3, 3,    '127.0.0.1', 'roomId=3 attemptId=3 score10=10.00',   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+25 minutes')),
+(5, 7, 'SUBMIT_EXAM', 3, 4,    '127.0.0.1', 'roomId=3 attemptId=4 score10=5.00 auto=1', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+30 minutes'));
 
 -- Kết thúc và ghi bền vững toàn bộ dữ liệu mẫu vào CSDL SQLite3
 COMMIT;

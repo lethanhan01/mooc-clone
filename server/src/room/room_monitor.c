@@ -309,7 +309,9 @@ int handle_room_finish(ClientSession *cli, const json_t *req,
 /* ---------------------------------------------------------------------------- */
 int handle_room_results(ClientSession *cli, const json_t *req,
                         json_t **out, char *err, int err_sz) {
-    (void)cli;
+    if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên mới có quyền xem bảng điểm phòng thi")) {
+        return 0;
+    }
     int room_id = jint(req, "roomId", 0);
     if (room_id <= 0) {
         snprintf(err, err_sz, "Thiếu mã phòng thi");

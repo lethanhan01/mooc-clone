@@ -60,7 +60,7 @@ export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>)
         {/* Cột phải: các nút điều hướng nghiệp vụ theo đúng trạng thái vòng đời phòng thi */}
         <Flex align="center" gap={2} wrap="wrap" className="shrink-0">
           {isRunning ? <ButtonLink to={`/teacher/rooms/${room.id}/monitor`} size="sm" variant="primary">Giám sát</ButtonLink> : null}
-          {isEnded ? <ButtonLink to={`/teacher/rooms/${room.id}/results`} size="sm" variant="outline">Xem điểm</ButtonLink> : null}
+          {isRunning || isEnded ? <ButtonLink to={`/teacher/rooms/${room.id}/results`} size="sm" variant="outline">Xem điểm</ButtonLink> : null}
           <ButtonLink to={`/teacher/rooms/${room.id}/edit`} size="sm" variant="ghost">Chỉnh sửa</ButtonLink>
           <ButtonLink to={`/teacher/rooms/${room.id}/logs`} size="sm" variant="ghost">Log</ButtonLink>
         </Flex>
