@@ -26,7 +26,7 @@
  * - Dữ liệu phiên thi được persist qua `useExamStore` (`window.gatewayApi` file session trên Electron
  *   hoặc `localStorage` khi chạy trình duyệt thường).
  */
-import { type RefObject, useCallback, useEffect, useMemo, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
@@ -133,8 +133,40 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   // Mảng questionId đang có request submitAnswer bay lên server (khóa nút Submit của riêng câu đó)
   const [submittingIds, setSubmittingIds] = useState<number[]>([])
+  // Mảng questionId vừa gửi thành công lên server để hiển thị chữ "Đã gửi" trong 2 giây
+  const [sentNoticeIds, setSentNoticeIds] = useState<number[]>([])
+  const sentTimersRef = useRef<Record<number, number>>({})
   // Mảng questionId đang bật hiển thị đáp án đúng trong chế độ luyện tập
   const [revealedIds, setRevealedIds] = useState<number[]>([])
+
+  const hideSentNotice = useCallback((questionId: number) => {
+    const timer = sentTimersRef.current[questionId]
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      delete sentTimersRef.current[questionId]
+    }
+    setSentNoticeIds((prev) => (prev.includes(questionId) ? prev.filter((id) => id !== questionId) : prev))
+  }, [])
+
+  const showSentNotice = useCallback((questionId: number) => {
+    const prevTimer = sentTimersRef.current[questionId]
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer)
+    }
+    setSentNoticeIds((prev) => (prev.includes(questionId) ? prev : [...prev, questionId]))
+    sentTimersRef.current[questionId] = window.setTimeout(() => {
+      delete sentTimersRef.current[questionId]
+      setSentNoticeIds((prev) => prev.filter((id) => id !== questionId))
+    }, 1500)
+  }, [])
+
+  // Hủy toàn bộ timer thông báo "Đã gửi" đang chạy khi rời màn hình làm bài
+  useEffect(() => {
+    const timers = sentTimersRef.current
+    return () => {
+      Object.values(timers).forEach((t) => window.clearTimeout(t))
+    }
+  }, [])
 
   // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
   const { flushPendingSync } = useExamOfflineSync({
@@ -282,6 +314,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         : { questionId: question.id, selectedOptionId: answers[question.id] }
 
     setSubmittingIds((prev) => (prev.includes(question.id) ? prev : [...prev, question.id]))
+    hideSentNotice(question.id)
     // Đưa vào hàng đợi trước khi gọi mạng để đảm bảo an toàn dữ liệu khi rớt mạng/sập app
     store.queuePendingAnswer(payload)
     store.markSubmittedAnswer(question.id, sig)
@@ -289,7 +322,10 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     submitAnswerMutation.mutate(
       { attemptId, payload },
       {
-        onSuccess: () => store.clearPendingAnswer(question.id),
+        onSuccess: () => {
+          store.clearPendingAnswer(question.id)
+          showSentNotice(question.id)
+        },
         onError: (err) => {
           if (isOfflineConnectError(err)) {
             // Mất kết nối: giữ nguyên trạng thái đã lưu cục bộ + hàng đợi để tự đồng bộ lại sau
@@ -319,7 +355,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     attemptService
       .toggleFlag(attemptId, questionId, nextFlagged)
       .then(() => store.clearPendingFlag(questionId))
-      .catch(() => {})
+      .catch(() => { })
   }
 
   // Soạn mô tả cảnh báo trong ConfirmDialog; nhấn mạnh số câu nháp chưa bấm Submit nếu có
@@ -385,12 +421,19 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
               selectedOptionIds={multiAnswers[question.id] ?? []}
               canSubmit={canSubmit}
               isSubmitting={submittingIds.includes(question.id)}
+              justSent={sentNoticeIds.includes(question.id)}
               isFlagged={flaggedQuestionIds.includes(question.id)}
               isPendingOffline={Boolean(pendingSyncAnswers[question.id])}
               allowRevealAnswer={allowRevealAnswer}
               isAnswerRevealed={Boolean(allowRevealAnswer && revealedIds.includes(question.id))}
-              onSelectSingle={(optionId) => store.selectAnswer(question.id, optionId)}
-              onToggleMulti={(optionId) => store.toggleMultiAnswer(question.id, optionId)}
+              onSelectSingle={(optionId) => {
+                hideSentNotice(question.id)
+                store.selectAnswer(question.id, optionId)
+              }}
+              onToggleMulti={(optionId) => {
+                hideSentNotice(question.id)
+                store.toggleMultiAnswer(question.id, optionId)
+              }}
               onSubmitQuestion={() => handleSubmitQuestion(question)}
               onToggleFlag={() => handleToggleFlag(question.id)}
               onToggleRevealAnswer={() =>

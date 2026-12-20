@@ -46,7 +46,7 @@ import { toast } from "@/utils/toast";
  * Thuật toán:
  * 1. Tải danh sách học kỳ (`semesters`) và dùng `useEffect` duy trì `selectedSemesterId` hợp lệ (ưu tiên `isCurrent`).
  * 2. Gọi `useBanksListQuery` truyền `semesterId` (nếu `> 0`) để backend chỉ trả ngân hàng thuộc kỳ đó.
- * 3. Form tạo nhanh validate bắt buộc mã môn & tên môn, chuẩn hóa mã môn viết hoa, tách `tags` bởi dấu phẩy.
+ * 3. Form tạo nhanh validate bắt buộc mã môn & tên môn, chuẩn hóa mã môn viết hoa.
  * 4. Xóa ngân hàng qua `ConfirmDialog` (server lưu trữ câu hỏi cũ thành `ARCHIVED` thay vì mất lịch sử đề thi).
  */
 export default function TeacherQuestionBanksPage() {
@@ -81,9 +81,7 @@ export default function TeacherQuestionBanksPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [subjCode, setSubjCode] = useState("");
   const [subjName, setSubjName] = useState("");
-  const [subjDept, setSubjDept] = useState("CNTT");
   const [description, setDescription] = useState("");
-  const [tags, setTags] = useState("");
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
 
   // Tìm bản ghi học kỳ tương ứng để hiển thị thông báo ngữ cảnh bên trong form tạo nhanh.
@@ -114,13 +112,8 @@ export default function TeacherQuestionBanksPage() {
       const created = await createSubjectMutation.mutateAsync({
         code: subjCode.trim().toUpperCase(),
         name: subjName.trim(),
-        department: subjDept.trim() || "CNTT",
         semesterId: selectedSemesterId || undefined,
         description: description.trim(),
-        tags: tags
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
       });
       toast.success(
         `Đã tạo môn ${created.code} — ${created.name} kèm ngân hàng câu hỏi`,
@@ -129,9 +122,7 @@ export default function TeacherQuestionBanksPage() {
       setShowCreate(false);
       setSubjCode("");
       setSubjName("");
-      setSubjDept("CNTT");
       setDescription("");
-      setTags("");
     } catch (err) {
       toast.error(
         err instanceof Error
@@ -201,7 +192,7 @@ export default function TeacherQuestionBanksPage() {
                 ? `Tạo môn học mới trong Học kỳ ${activeSemester.code} — hệ thống tự khởi tạo ngân hàng 1-1.`
                 : "Chưa có kỳ học — hệ thống sẽ tự khởi tạo kỳ mặc định HK1 cùng môn học và ngân hàng 1-1."}
             </Text>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FormField
                 id="subj-code"
                 label="Mã môn"
@@ -234,14 +225,6 @@ export default function TeacherQuestionBanksPage() {
                   placeholder="VD: Lập trình mạng"
                 />
               </FormField>
-              <FormField id="subj-dept" label="Khoa / Bộ môn">
-                <Input
-                  id="subj-dept"
-                  value={subjDept}
-                  onChange={(e) => setSubjDept(e.target.value)}
-                  placeholder="CNTT"
-                />
-              </FormField>
             </div>
             <FormField id="bank-desc" label="Mô tả ngân hàng">
               <Textarea
@@ -249,18 +232,6 @@ export default function TeacherQuestionBanksPage() {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 rows={2}
-              />
-            </FormField>
-            <FormField
-              id="bank-tags"
-              label="Tags"
-              hint="Cách nhau bởi dấu phẩy"
-            >
-              <Input
-                id="bank-tags"
-                value={tags}
-                onChange={(e) => setTags(e.target.value)}
-                placeholder="giữa kỳ, cuối kỳ"
               />
             </FormField>
             <Button
@@ -297,18 +268,9 @@ export default function TeacherQuestionBanksPage() {
                   </Badge>
                 </header>
                 {bank.description && (
-                  <Text size="sm" tone="muted" className="mb-2 block">
+                  <Text size="sm" tone="muted" className="mb-3 block">
                     {bank.description}
                   </Text>
-                )}
-                {bank.tags.length > 0 && (
-                  <div className="mb-3 flex flex-wrap gap-1.5">
-                    {bank.tags.map((tag) => (
-                      <Badge key={tag} tone="info" size="sm">
-                        {tag}
-                      </Badge>
-                    ))}
-                  </div>
                 )}
                 <footer className="flex flex-wrap gap-2">
                   <ButtonLink
@@ -324,13 +286,6 @@ export default function TeacherQuestionBanksPage() {
                     size="sm"
                   >
                     Thêm câu hỏi
-                  </ButtonLink>
-                  <ButtonLink
-                    to={`/teacher/question-banks/${bank.id}/import`}
-                    variant="outline"
-                    size="sm"
-                  >
-                    Nạp Excel
                   </ButtonLink>
                   <Button
                     type="button"

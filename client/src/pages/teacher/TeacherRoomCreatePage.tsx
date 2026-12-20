@@ -4,8 +4,8 @@
  *
  * Vai trò nghiệp vụ:
  * - Tái sử dụng chung 1 trang form cho cả 3 thao tác quản lý vòng đời cấu hình phòng thi (schema v2):
- *   1. Tạo phòng mới: gắn ngân hàng câu hỏi (`bankId`), chế độ (`EXAM`/`PRACTICE`), quyền truy cập (`PUBLIC`/`PRIVATE`),
- *      sức chứa (`maxParticipants`), số câu hỏi mỗi đề (tự chia đều 3 độ khó), thời lượng và khung giờ `startsAt` – `endsAt`.
+ *   1. Tạo phòng mới: gắn ngân hàng câu hỏi (`bankId`), chế độ (`EXAM`/`PRACTICE`),
+ *      sức chứa (`maxParticipants`), số câu hỏi mỗi đề (tự chia đều 3 độ khó), thời lượng và khung giờ `startsAt` – `endsAt` (mọi phòng đều riêng tư).
  *   2. Chỉnh sửa phòng hiện có (`isEdit = true`): nạp sẵn cấu hình hiện tại từ SQLite để giáo viên cập nhật.
  *   3. Xóa phòng thi (khi `isEdit = true`): qua hộp thoại xác nhận `ConfirmDialog`.
  * - Lưu ý nghiệp vụ khung giờ thi chính thức (`EXAM`): bắt buộc thỏa bất đẳng thức `2 * (endsMs - startsMs) > 3 * durationMinutes * 60_000`
@@ -125,7 +125,6 @@ export default function TeacherRoomCreatePage() {
   const [name, setName] = useState('')
   const [questionBankId, setQuestionBankId] = useState('')
   const [mode, setMode] = useState<RoomMode>('EXAM')
-  const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>('PUBLIC')
   const [capacity, setCapacity] = useState(100)
   const [durationMinutes, setDurationMinutes] = useState(45)
   const [totalQuestions, setTotalQuestions] = useState(6)
@@ -152,7 +151,6 @@ export default function TeacherRoomCreatePage() {
     setName(existing.name)
     if (existing.bankId) setQuestionBankId(String(existing.bankId))
     setMode(existing.mode === 'PRACTICE' ? 'PRACTICE' : 'EXAM')
-    setVisibility(existing.visibility?.toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC')
     setCapacity(existing.maxParticipants ?? 100)
     // Đổi từ giây (backend) sang phút (UI), tối thiểu 1 phút nếu là phòng thi có giới hạn thời gian.
     setDurationMinutes(existing.durationSeconds > 0 ? Math.max(1, Math.round(existing.durationSeconds / 60)) : 45)
@@ -228,7 +226,6 @@ export default function TeacherRoomCreatePage() {
       bankId: Number(questionBankId),
       topic: selectedBank?.subjectName ?? existing?.topic ?? 'Tổng hợp',
       mode,
-      visibility,
       totalQuestions,
       ...diffSplit,
       maxParticipants: capacity,
@@ -337,16 +334,6 @@ export default function TeacherRoomCreatePage() {
                   }}
                 >
                   {m === 'EXAM' ? 'Thi chính thức' : 'Luyện tập'}
-                </Button>
-              ))}
-            </div>
-          </FormField>
-
-          <FormField id="room-visibility" label="Quyền truy cập phòng">
-            <div className="flex flex-wrap gap-2">
-              {(['PUBLIC', 'PRIVATE'] as const).map((v) => (
-                <Button key={v} type="button" size="sm" variant={visibility === v ? 'primary' : 'outline'} onClick={() => setVisibility(v)}>
-                  {v === 'PUBLIC' ? 'Công khai' : 'Riêng tư (chỉ SV được gán)'}
                 </Button>
               ))}
             </div>

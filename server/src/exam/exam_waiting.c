@@ -26,7 +26,7 @@
 /*   - err, err_sz: bộ đệm thông báo lỗi tiếng Việt.                            */
 /* Đầu ra: 1 nếu thành công; 0 nếu chưa đăng nhập, sai quyền hoặc phòng đầy.    */
 /* Quy tắc nghiệp vụ:                                                           */
-/*   - Phòng PRIVATE chỉ cho TEACHER hoặc SV có is_assigned=1 truy cập.         */
+/*   - Mọi phòng đều riêng tư: chỉ TEACHER hoặc SV có is_assigned=1 truy cập.  */
 /*   - Rời phòng khi is_assigned=1 chỉ xóa joined_at để SV vẫn vào lại được.    */
 /*   - Sức chứa max_participants chỉ chặn người chưa có trong room_members.     */
 /* Broadcast: Đẩy STUDENT_LEFT hoặc PARTICIPANT_JOINED qua queue của phiên.     */
@@ -53,22 +53,20 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
     sync_room_schedule_by_id(room_id);
 
     char status[32] = {0};
-    char visibility[16] = {0};
     int max_part = 0;
     int has_max = 0;
     int found = 0;
 
-    /* Ánh xạ cột SELECT: 0=status, 1=visibility, 2=max_participants (nullable) */
+    /* Ánh xạ cột SELECT: 0=status, 1=max_participants (nullable) */
     sqlite3_stmt *st = db_prepare(
-        "SELECT status, visibility, max_participants FROM exam_rooms WHERE id = ? LIMIT 1;");
+        "SELECT status, max_participants FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(st, 1, room_id);
     if (db_next_row(st)) {
         found = 1;
         snprintf(status, sizeof(status), "%s", db_read_text(st, 0));
-        snprintf(visibility, sizeof(visibility), "%s", db_read_text(st, 1));
-        if (!db_is_null(st, 2)) {
+        if (!db_is_null(st, 1)) {
             has_max = 1;
-            max_part = db_read_int(st, 2);
+            max_part = db_read_int(st, 1);
         }
     }
     db_close_stmt(st);
@@ -115,8 +113,8 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    /* Bước 4: Phòng PRIVATE chỉ cho sinh viên đã được giáo viên phân công hoặc giáo viên vào */
-    if (strcmp(visibility, "PRIVATE") == 0 && strcmp(role, "TEACHER") != 0) {
+    /* Bước 4: Mọi phòng đều riêng tư — chỉ cho sinh viên đã được phân công hoặc giáo viên vào */
+    if (strcmp(role, "TEACHER") != 0) {
         sqlite3_stmt *chk = db_prepare(
             "SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ? AND is_assigned = 1 LIMIT 1;");
         db_set_int(chk, 1, room_id);

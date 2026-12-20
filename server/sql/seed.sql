@@ -37,21 +37,20 @@ INSERT OR IGNORE INTO semesters (id, code, is_current) VALUES
 (3, '2024-2', 0);
 
 -- 5 môn học mẫu: 4 môn thuộc kỳ hiện tại 2025-2, 1 môn (IT4015) thuộc kỳ trước 2025-1
-INSERT OR IGNORE INTO subjects (id, code, name, semester_id, department) VALUES
-(1, 'IT4062', 'Lập trình mạng',                      1, 'Trường CNTT&TT'),
-(2, 'IT3090', 'Cơ sở dữ liệu',                       1, 'Trường CNTT&TT'),
-(3, 'IT3030', 'Kiến trúc máy tính',                  1, 'Trường CNTT&TT'),
-(4, 'IT4409', 'Công nghệ Web và dịch vụ trực tuyến', 1, 'Trường CNTT&TT'),
-(5, 'IT4015', 'Nhập môn An toàn thông tin',          2, 'Trường CNTT&TT');
+INSERT OR IGNORE INTO subjects (id, code, name, semester_id) VALUES
+(1, 'IT4062', 'Lập trình mạng',                      1),
+(2, 'IT3090', 'Cơ sở dữ liệu',                       1),
+(3, 'IT3030', 'Kiến trúc máy tính',                  1),
+(4, 'IT4409', 'Công nghệ Web và dịch vụ trực tuyến', 1),
+(5, 'IT4015', 'Nhập môn An toàn thông tin',          2);
 
 -- 5 ngân hàng câu hỏi tương ứng 1-1 với 5 môn học ở trên (subject_id từ 1 đến 5)
--- Cột tags lưu dạng chuỗi phân cách bằng dấu phẩy để build_bank_json() tách thành mảng JSON
-INSERT OR IGNORE INTO question_banks (id, subject_id, description, tags, owner_id, updated_at) VALUES
-(1, 1, 'Bộ câu hỏi lập trình mạng POSIX, framing và đa luồng',  'Mạng máy tính, TCP, POSIX',  1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(2, 2, 'Bộ câu hỏi thiết kế CSDL chuẩn 3NF và WAL',            'Cơ sở dữ liệu, SQLite, 3NF', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(3, 3, 'Tổng hợp Kiến trúc máy tính, Web và An toàn thông tin', 'Kiến trúc, Web, Security',   2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
-(4, 4, 'Ngân hàng câu hỏi Công nghệ Web và dịch vụ trực tuyến', 'Web, React, HTTP',           1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
-(5, 5, 'Ngân hàng câu hỏi Nhập môn An toàn thông tin',          'An toàn thông tin, Crypto',  2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
+INSERT OR IGNORE INTO question_banks (id, subject_id, description, owner_id, updated_at) VALUES
+(1, 1, 'Bộ câu hỏi lập trình mạng POSIX, framing và đa luồng',  1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(2, 2, 'Bộ câu hỏi thiết kế CSDL chuẩn 3NF và WAL',            1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(3, 3, 'Tổng hợp Kiến trúc máy tính, Web và An toàn thông tin', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
+(4, 4, 'Ngân hàng câu hỏi Công nghệ Web và dịch vụ trực tuyến', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
+(5, 5, 'Ngân hàng câu hỏi Nhập môn An toàn thông tin',          2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
 
 -- ============================================================================
 -- 3. Questions (20 câu SINGLE_CHOICE) & Question Options (80 đáp án)
@@ -194,12 +193,12 @@ INSERT OR IGNORE INTO question_options (id, question_id, content, position, is_c
 --    ràng buộc CHECK: ends_epoch - starts_epoch > 1.5 * duration_seconds)
 -- ============================================================================
 INSERT OR IGNORE INTO exam_rooms
-(id, owner_id, bank_id, mode, name, description, topic, easy_count, medium_count, hard_count, visibility, status, duration_seconds, max_participants, starts_at, ends_at, starts_epoch, ends_epoch, ended_at, created_at)
+(id, owner_id, bank_id, mode, name, description, topic, easy_count, medium_count, hard_count, status, duration_seconds, max_participants, starts_at, ends_at, starts_epoch, ends_epoch, ended_at, created_at)
 VALUES
--- Phòng 1: EXAM PUBLIC đang WAITING (mở sau 10 phút, đóng sau 70 phút; span 3600 > 1.5*1800)
+-- Phòng 1: EXAM đang WAITING (mở sau 10 phút, đóng sau 70 phút; span 3600 > 1.5*1800)
 (1, 1, 1, 'EXAM', 'Kiểm tra giữa kỳ Mạng máy tính',
  'Phòng thi chính thức môn Lập trình mạng (IT4062) — Tự động mở đúng giờ bắt đầu',
- 'Mạng máy tính', 2, 2, 1, 'PUBLIC', 'WAITING', 1800, 100,
+ 'Mạng máy tính', 2, 2, 1, 'WAITING', 1800, 100,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+10 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+70 minutes'),
  CAST(strftime('%s', 'now') AS INTEGER) + 600,
@@ -207,10 +206,10 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')),
 
--- Phòng 2: EXAM PUBLIC đang RUNNING (đã mở 5 phút, còn 115 phút; span 7200 > 1.5*3600)
+-- Phòng 2: EXAM đang RUNNING (đã mở 5 phút, còn 115 phút; span 7200 > 1.5*3600)
 (2, 2, 1, 'EXAM', 'Thực hành TCP Socket & Đa luồng',
  'Phòng thi đang diễn ra — Hỗ trợ vào thi và đồng bộ đồng hồ thời gian thực',
- 'Mạng máy tính', 2, 2, 1, 'PUBLIC', 'RUNNING', 3600, 100,
+ 'Mạng máy tính', 2, 2, 1, 'RUNNING', 3600, 100,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+115 minutes'),
  CAST(strftime('%s', 'now') AS INTEGER) - 300,
@@ -218,10 +217,10 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
 
--- Phòng 3: EXAM PUBLIC đã ENDED (cách đây 2 ngày, span 3600 > 1.5*1800, có 2 bài đã nộp)
+-- Phòng 3: EXAM đã ENDED (cách đây 2 ngày, span 3600 > 1.5*1800, có 2 bài đã nộp)
 (3, 1, 2, 'EXAM', 'Thi thử Cơ sở dữ liệu 3NF',
  'Phòng thi đã hoàn tất và công bố kết quả chấm điểm',
- 'Cơ sở dữ liệu', 2, 1, 1, 'PUBLIC', 'ENDED', 1800, 100,
+ 'Cơ sở dữ liệu', 2, 1, 1, 'ENDED', 1800, 100,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+60 minutes'),
  CAST(strftime('%s', 'now') AS INTEGER) - 172800,
@@ -229,10 +228,10 @@ VALUES
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+60 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')),
 
--- Phòng 4: EXAM PRIVATE đang WAITING (mở sau 15 phút, tối đa 50 SV, đã phân công id 4 và 6)
+-- Phòng 4: EXAM đang WAITING (mở sau 15 phút, tối đa 50 SV, chỉ phân công id 4 và 6 để demo chặn SV chưa gán)
 (4, 3, 3, 'EXAM', 'Đánh giá An toàn thông tin',
  'Phòng thi chuyên đề bảo mật mật khẩu & phiên TCP',
- 'An toàn thông tin', 1, 1, 1, 'PRIVATE', 'WAITING', 1200, 50,
+ 'An toàn thông tin', 1, 1, 1, 'WAITING', 1200, 50,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+15 minutes'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+60 minutes'),
  CAST(strftime('%s', 'now') AS INTEGER) + 900,
@@ -240,10 +239,10 @@ VALUES
  NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 minutes')),
 
--- Phòng 5: PRACTICE PUBLIC đang RUNNING (duration=0 không giới hạn giờ, max_participants=NULL)
+-- Phòng 5: PRACTICE đang RUNNING (duration=0 không giới hạn giờ, max_participants=NULL)
 (5, 1, 1, 'PRACTICE', 'Luyện tập Mạng máy tính',
  'Phòng luyện tập tự do môn Lập trình mạng (IT4062) — Không giới hạn thời gian',
- 'Mạng máy tính', 2, 2, 0, 'PUBLIC', 'RUNNING', 0, NULL,
+ 'Mạng máy tính', 2, 2, 0, 'RUNNING', 0, NULL,
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'),
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+30 days'),
  CAST(strftime('%s', 'now') AS INTEGER) - 172800,
@@ -252,21 +251,29 @@ VALUES
  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'));
 
 -- ============================================================================
--- 5. Room Members (thành viên phòng chờ và danh sách phân công phòng PRIVATE)
+-- 5. Room Members (danh sách phân công và trạng thái vào phòng chờ)
 -- ============================================================================
--- is_assigned = 1: giáo viên phân công trước (phòng PRIVATE #4, chưa vào phòng chờ nên joined_at=NULL)
--- is_assigned = 0: sinh viên tự tham gia phòng chờ/vào phòng (đã có joined_at)
+-- Mọi phòng đều riêng tư: is_assigned = 1 cho SV được phân công.
+-- Phòng 1, 2, 3, 5 gán sẵn cả 4 SV mẫu (id 4..7); phòng 4 chỉ gán Alice (4) và 20235760 (6).
 INSERT OR IGNORE INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES
-(1, 4, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
-(1, 5, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-50 minutes')),
-(2, 4, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes')),
-(2, 6, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-8 minutes')),
-(3, 4, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(3, 5, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
-(3, 6, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(1, 4, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hours')),
+(1, 5, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-50 minutes')),
+(1, 6, 1, NULL),
+(1, 7, 1, NULL),
+(2, 4, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes')),
+(2, 5, 1, NULL),
+(2, 6, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-8 minutes')),
+(2, 7, 1, NULL),
+(3, 4, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(3, 5, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(3, 6, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days')),
+(3, 7, 1, NULL),
 (4, 4, 1, NULL),
 (4, 6, 1, NULL),
-(5, 4, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
+(5, 4, 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
+(5, 5, 1, NULL),
+(5, 6, 1, NULL),
+(5, 7, 1, NULL);
 
 -- ============================================================================
 -- 6. Exam Attempts (kèm snapshot điểm số score10 / correct_count / total_questions)

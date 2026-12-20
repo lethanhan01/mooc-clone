@@ -23,7 +23,6 @@ export type Role = 'student' | 'teacher'
  * @property token - Token phiên đăng nhập do Server C11 cấp (nếu có), tự động gửi kèm mọi RPC.
  * @property avatarUrl - Đường dẫn ảnh đại diện tùy chọn.
  * @property studentId - Mã số sinh viên tùy chọn.
- * @property department - Khoa/bộ môn tùy chọn.
  * @property memberId - Mã thành viên tùy chọn.
  */
 export interface AuthUser {
@@ -35,7 +34,6 @@ export interface AuthUser {
   token?: string
   avatarUrl?: string | null
   studentId?: string | null
-  department?: string | null
   memberId?: string | null
 }
 
@@ -107,31 +105,31 @@ export interface CreateSemesterRequest { code: string; isCurrent?: boolean }
 export interface UpdateSemesterRequest { semesterId: number; code?: string; isCurrent?: boolean }
 /** Thông tin môn học gắn với học kỳ và ngân hàng câu hỏi tương ứng (nếu đã liên kết). */
 export interface SubjectDto {
-  id: number; code: string; name: string; semesterId: number; department: string
+  id: number; code: string; name: string; semesterId: number
   bankId?: number; questionCount?: number
 }
 /** Danh mục học vụ tổng hợp gồm danh sách học kỳ và môn học. */
 export interface AcademicCatalogResponse { semesters: SemesterDto[]; subjects: SubjectDto[] }
 /** Payload tạo mới môn học (tùy chọn tạo kèm ngân hàng câu hỏi ở phía server). */
 export interface CreateSubjectRequest {
-  code: string; name: string; department?: string; semesterId?: number
-  description?: string; tags?: string[] | string
+  code: string; name: string; semesterId?: number
+  description?: string
 }
 /** Payload cập nhật thông tin môn học. */
 export interface UpdateSubjectRequest {
-  subjectId: number; code?: string; name?: string; department?: string; semesterId?: number
+  subjectId: number; code?: string; name?: string; semesterId?: number
 }
 
 /** DTO ngân hàng câu hỏi (có thể kèm mảng `questions` khi lấy chi tiết). */
 export interface QuestionBankDto {
   id: number; subjectId: number; subjectCode: string; subjectName: string
   semesterId?: number; semesterCode?: string
-  description: string; tags: string[]; updatedAt: string; questionCount: number; questions?: QuestionResponse[]
+  description: string; updatedAt: string; questionCount: number; questions?: QuestionResponse[]
 }
 /** Payload tạo ngân hàng câu hỏi mới cho một môn học. */
-export interface CreateBankRequest { subjectId: number; description?: string; tags?: string[] | string }
-/** Payload cập nhật mô tả/tên môn/thẻ tag của ngân hàng câu hỏi. */
-export interface UpdateBankRequest { id: number; subjectName?: string; description?: string; tags?: string[] | string }
+export interface CreateBankRequest { subjectId: number; description?: string }
+/** Payload cập nhật mô tả/tên môn của ngân hàng câu hỏi. */
+export interface UpdateBankRequest { id: number; subjectName?: string; description?: string }
 /** Kết quả sau khi import hàng loạt câu hỏi vào ngân hàng. */
 export interface ImportQuestionsResponse { importedCount: number; skippedCount: number }
 /** Thông tin một lỗi dữ liệu theo số dòng Excel (đánh số bắt đầu từ dòng 2 vì dòng 1 là tiêu đề). */
@@ -145,8 +143,6 @@ export interface QuestionExcelParseResult { questions: CreateQuestionRequest[]; 
 
 /** Trạng thái phòng thi (gồm cả dạng chữ hoa từ Server C11 và chữ thường legacy). */
 export type RoomStatus = 'WAITING' | 'RUNNING' | 'ENDED' | 'CANCELLED' | 'waiting' | 'in_progress' | 'finished' | 'cancelled'
-/** Phạm vi truy cập phòng thi: công khai (`PUBLIC`) hoặc chỉ sinh viên được gán (`PRIVATE`). */
-export type RoomVisibility = 'PUBLIC' | 'PRIVATE' | 'public' | 'private'
 /** Chế độ phòng thi: thi chính thức tính giờ (`EXAM`) hoặc luyện tập (`PRACTICE`). */
 export type RoomMode = 'EXAM' | 'PRACTICE'
 
@@ -158,7 +154,7 @@ export interface RoomSummaryDto {
   id: number; roomName: string; status: RoomStatus; durationSeconds: number
   totalQuestions: number; participantsCount: number; ownerId?: number; ownerDisplayName?: string
   subjectId?: number | null; bankId?: number | null; mode?: RoomMode | string; topic?: string
-  subjectName?: string; visibility?: RoomVisibility
+  subjectName?: string
   startsAt: string; endsAt: string; serverNow?: string | null
 }
 
@@ -171,7 +167,7 @@ export interface RoomMonitorRow {
 /** Thông tin chi tiết đầy đủ một phòng thi (cấu hình câu hỏi, lịch thi, danh sách thí sinh gán và bảng giám sát). */
 export interface RoomDetailResponse {
   id: number; name: string; description?: string; topic?: string
-  easyCount: number; mediumCount: number; hardCount: number; visibility: RoomVisibility; status: RoomStatus
+  easyCount: number; mediumCount: number; hardCount: number; status: RoomStatus
   durationSeconds: number; maxParticipants?: number | null
   startsAt: string; endsAt: string; serverNow?: string | null; ownerId?: number
   ownerDisplayName?: string; subjectId?: number | null; bankId?: number | null; mode?: RoomMode | string
@@ -183,14 +179,14 @@ export interface RoomDetailResponse {
 export interface CreateRoomRequest {
   name: string; description?: string; topic?: string; bankId: number
   mode?: RoomMode; totalQuestions?: number; questionCount?: number
-  easyCount?: number; mediumCount?: number; hardCount?: number; visibility: RoomVisibility
+  easyCount?: number; mediumCount?: number; hardCount?: number
   durationSeconds: number; maxParticipants?: number | null
   startsAt: string; endsAt: string
   assignedStudentIds?: number[]
 }
 /** Payload cập nhật cấu hình phòng thi (các trường đều tùy chọn để cập nhật một phần). */
 export interface UpdateRoomRequest {
-  name?: string; description?: string; topic?: string; visibility?: RoomVisibility; mode?: RoomMode
+  name?: string; description?: string; topic?: string; mode?: RoomMode
   bankId?: number; totalQuestions?: number; questionCount?: number
   easyCount?: number; mediumCount?: number; hardCount?: number
   durationSeconds?: number; maxParticipants?: number | null

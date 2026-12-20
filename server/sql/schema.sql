@@ -66,8 +66,6 @@ CREATE TABLE IF NOT EXISTS subjects (
     name        TEXT NOT NULL,
     -- semester_id: FK tới semesters; ON DELETE CASCADE (tầng app vẫn chặn xóa kỳ còn môn)
     semester_id INTEGER NOT NULL REFERENCES semesters(id) ON DELETE CASCADE,
-    -- department: khoa/trường phụ trách môn học (mặc định 'CNTT')
-    department  TEXT NOT NULL DEFAULT 'CNTT',
     -- UNIQUE (semester_id, code): cùng 1 học kỳ không được tạo 2 môn trùng mã
     UNIQUE (semester_id, code)
 );
@@ -83,8 +81,6 @@ CREATE TABLE IF NOT EXISTS question_banks (
     subject_id  INTEGER NOT NULL UNIQUE REFERENCES subjects(id) ON DELETE CASCADE,
     -- description: mô tả ngắn về phạm vi kiến thức của bộ đề
     description TEXT NOT NULL DEFAULT '',
-    -- shortcut: CSV tags để giữ schema gọn; tách bảng bank_tags nếu cần lọc SQL theo tag
-    tags        TEXT NOT NULL DEFAULT '',
     -- owner_id: giáo viên tạo/sở hữu bộ đề; SET NULL nếu tài khoản chủ sở hữu bị xóa
     owner_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
     -- updated_at: mốc cập nhật gần nhất (UTC ISO), được cập nhật khi thêm/sửa/xóa/import câu
@@ -164,8 +160,6 @@ CREATE TABLE IF NOT EXISTS exam_rooms (
     easy_count       INTEGER NOT NULL DEFAULT 0 CHECK (easy_count >= 0),
     medium_count     INTEGER NOT NULL DEFAULT 0 CHECK (medium_count >= 0),
     hard_count       INTEGER NOT NULL DEFAULT 0 CHECK (hard_count >= 0),
-    -- visibility: 'PUBLIC' (ai cũng vào được) hoặc 'PRIVATE' (chỉ sinh viên được phân công)
-    visibility       TEXT NOT NULL DEFAULT 'PUBLIC'  CHECK (visibility IN ('PUBLIC', 'PRIVATE')),
     -- status: vòng đời phòng WAITING -> RUNNING -> ENDED (hoặc CANCELLED)
     status           TEXT NOT NULL DEFAULT 'WAITING' CHECK (status IN ('WAITING', 'RUNNING', 'ENDED', 'CANCELLED')),
     -- duration_seconds: thời lượng làm bài tính bằng giây (0 cho PRACTICE, 60..7200 cho EXAM)
@@ -198,7 +192,7 @@ CREATE TABLE IF NOT EXISTS room_members (
     room_id     INTEGER NOT NULL REFERENCES exam_rooms(id) ON DELETE CASCADE,
     -- user_id: FK -> users(id), xóa tài khoản sẽ xóa khỏi phòng
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    -- is_assigned: 1 nếu được giáo viên phân công (dùng cho phòng PRIVATE), 0 nếu tự vào
+    -- is_assigned: 1 nếu được giáo viên phân công vào phòng (mọi phòng đều riêng tư), 0 nếu bị gỡ quyền
     is_assigned INTEGER NOT NULL DEFAULT 0 CHECK (is_assigned IN (0, 1)),
     -- joined_at: thời điểm vào phòng chờ; NULL nếu mới chỉ phân công hoặc đã rời phòng chờ
     joined_at   TEXT,

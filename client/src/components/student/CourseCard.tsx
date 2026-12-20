@@ -4,7 +4,7 @@
  *
  * Thư viện nền:
  * - Không dùng Radix UI hay CVA; xây dựng bằng React + Tailwind CSS từ các UI primitive nội bộ (`Card`, `Button`, `ButtonLink`, `Heading`, `Text`).
- * - Icon từ `lucide-react` (`Building2`, `CalendarDays`, `Settings`).
+ * - Icon từ `lucide-react` (`BookOpen`, `CalendarDays`, `Settings`).
  *
  * Design tokens sử dụng chung:
  * - Bề mặt & viền: `bg-surface-card`, `border-line-subtle`.
@@ -12,7 +12,7 @@
  * - Màu chữ: `text-fg-primary`, `text-fg-muted`.
  */
 
-import { Building2, CalendarDays, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, Settings } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
@@ -21,7 +21,6 @@ import { Heading, Text } from '@/components/ui/Typography'
  * Props đầu vào cho component `CourseCard`.
  *
  * @property title - Tên đầy đủ của khóa học (hiển thị bằng thẻ tiêu đề cấp 2 `Heading level={2}`).
- * @property department - Tên khoa/viện phụ trách. Nếu truyền chuỗi rỗng, thẻ chỉ hiển thị `code` để tránh thừa dấu `·`.
  * @property code - Mã khóa học/lớp học phần (vừa dùng làm nhãn trang trí trên ô ảnh đại diện bên trái, vừa ghép ở dòng mô tả).
  * @property statusLabel - Chuỗi mô tả trạng thái/thời gian khóa học (ví dụ: đang mở, học kỳ, ngày kết thúc).
  * @property ended - Cờ cho biết khóa học đã kết thúc hay chưa. Mặc định `false`; khi `true` nút hành động đổi nhãn thành `'Xem khóa học cũ'`.
@@ -30,7 +29,6 @@ import { Heading, Text } from '@/components/ui/Typography'
  */
 export interface CourseCardProps {
   title: string
-  department: string
   code: string
   statusLabel: string
   ended?: boolean
@@ -47,12 +45,11 @@ export interface CourseCardProps {
  * Ghi chú kỹ thuật & a11y:
  * - `shadow-none` và `p-4 ... sm:p-5` ghi đè bóng đổ/padding mặc định của `Card` nhờ `tailwind-merge` bên trong `cn()`.
  * - Ô bên trái đặt `aria-hidden` vì mã môn đã có ở phần văn bản bên phải, tránh trình đọc màn hình đọc lặp 2 lần.
- * - Các icon trang trí (`Building2`, `CalendarDays`) cũng gắn `aria-hidden`.
+ * - Các icon trang trí (`BookOpen`, `CalendarDays`) cũng gắn `aria-hidden`.
  * - Nút cài đặt chỉ có icon nên bắt buộc có `aria-label="Cài đặt khóa học"` để đảm bảo khả năng tiếp cận.
  */
 export function CourseCard({
   title,
-  department,
   code,
   statusLabel,
   ended = false,
@@ -94,12 +91,10 @@ export function CourseCard({
           ) : null}
         </header>
 
-        {/* Dòng đơn vị phụ trách và mã môn: nếu `department` rỗng thì chỉ in `code`, không sinh dấu phân cách `·` thừa. */}
+        {/* Dòng thông tin mã phòng, môn học và khung giờ */}
         <p className="m-0 flex items-center gap-2 text-sm text-fg-muted">
-          <Building2 size={14} aria-hidden />
-          <span>
-            {department ? `${department} · ${code}` : code}
-          </span>
+          <BookOpen size={14} aria-hidden />
+          <span>{code}</span>
         </p>
         {/* Dòng hiển thị trạng thái hoặc thời gian diễn ra khóa học. */}
         <p className="m-0 flex items-center gap-2 text-sm text-fg-muted">

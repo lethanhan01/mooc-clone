@@ -108,7 +108,7 @@ static void shuffle_qids(int *qids, int n) {
 /* Đầu ra: 1 và *out = JSON lượt thi từ build_attempt_result(); 0 nếu lỗi.     */
 /* Quy tắc chính:                                                               */
 /*   - Chặn phòng WAITING, ENDED, CANCELLED; sync lịch trước khi kiểm tra.      */
-/*   - PRIVATE cần is_assigned=1; PUBLIC tự ghi danh nếu chưa vượt max.         */
+/*   - Mọi phòng (EXAM & PRACTICE) đều riêng tư, cần is_assigned=1 trong room_members. */
 /*   - F5 resume: trả lại bài IN_PROGRESS (hoặc bài đã nộp nếu là EXAM).        */
 /*   - Vào muộn EXAM: chặn nếu 2*(now - starts_epoch) > duration_seconds (50%). */
 /*   - Bốc đề: EASY -> MEDIUM -> HARD -> bù ngẫu nhiên cho đủ target -> shuffle.  */
@@ -135,47 +135,38 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     int med_cnt = 0;
     int hard_cnt = 0;
     int dur_sec = 1800;
-    int has_max = 0;
-    int max_part = 0;
     long starts_epoch = 0;
     long ends_epoch = 0;
     long deadline_epoch = 0;
     long now_t = (long)time(NULL);
     int found = 0;
     char status[32] = {0};
-    char visibility[16] = {0};
     char room_mode[16] = "EXAM";
     char room_topic[128] = {0};
 
     /* Bước 1: Đọc cấu hình phòng thi (trạng thái, chế độ EXAM/PRACTICE, lịch mở/đóng) */
-    /* Ánh xạ cột SELECT exam_rooms (0..11):                                    */
-    /*   0=status, 1=visibility, 2=duration_seconds, 3=starts_epoch,            */
-    /*   4=ends_epoch, 5=bank_id, 6=topic, 7=easy_count, 8=medium_count,        */
-    /*   9=hard_count, 10=mode, 11=max_participants (nullable).                   */
+    /* Ánh xạ cột SELECT exam_rooms (0..9):                                     */
+    /*   0=status, 1=duration_seconds, 2=starts_epoch, 3=ends_epoch,            */
+    /*   4=bank_id, 5=topic, 6=easy_count, 7=medium_count, 8=hard_count, 9=mode.*/
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT status, visibility, duration_seconds, starts_epoch, ends_epoch, "
-        "       bank_id, topic, easy_count, medium_count, hard_count, mode, max_participants "
+        "SELECT status, duration_seconds, starts_epoch, ends_epoch, "
+        "       bank_id, topic, easy_count, medium_count, hard_count, mode "
         "FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(stmt, 1, room_id);
     if (db_next_row(stmt)) {
         found = 1;
         snprintf(status, sizeof(status), "%s", db_read_text(stmt, 0));
-        snprintf(visibility, sizeof(visibility), "%s", db_read_text(stmt, 1));
-        dur_sec = db_read_int(stmt, 2);
-        starts_epoch = db_read_int(stmt, 3);
-        ends_epoch = db_read_int(stmt, 4);
-        bank_id = db_read_int(stmt, 5);
-        snprintf(room_topic, sizeof(room_topic), "%s", db_read_text(stmt, 6));
-        easy_cnt = db_read_int(stmt, 7);
-        med_cnt = db_read_int(stmt, 8);
-        hard_cnt = db_read_int(stmt, 9);
-        const char *m = db_read_text(stmt, 10);
+        dur_sec = db_read_int(stmt, 1);
+        starts_epoch = db_read_int(stmt, 2);
+        ends_epoch = db_read_int(stmt, 3);
+        bank_id = db_read_int(stmt, 4);
+        snprintf(room_topic, sizeof(room_topic), "%s", db_read_text(stmt, 5));
+        easy_cnt = db_read_int(stmt, 6);
+        med_cnt = db_read_int(stmt, 7);
+        hard_cnt = db_read_int(stmt, 8);
+        const char *m = db_read_text(stmt, 9);
         if (m[0]) {
             snprintf(room_mode, sizeof(room_mode), "%s", m);
-        }
-        if (!db_is_null(stmt, 11)) {
-            has_max = 1;
-            max_part = db_read_int(stmt, 11);
         }
     }
     db_close_stmt(stmt);
@@ -195,8 +186,8 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Phòng thi đã kết thúc");
         return 0;
     }
-    /* Bước 3: PRIVATE phải được phân công; PUBLIC tự ghi danh nếu chưa đầy */
-    if (strcmp(visibility, "PRIVATE") == 0) {
+    /* Bước 3: Mọi phòng đều riêng tư — thí sinh phải được giáo viên phân công */
+    {
         sqlite3_stmt *mem_chk = db_prepare(
             "SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ? AND is_assigned = 1 LIMIT 1;");
         db_set_int(mem_chk, 1, room_id);
@@ -205,29 +196,6 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
             snprintf(err, err_sz, "Phòng riêng tư: bạn chưa được giáo viên thêm vào phòng");
             return 0;
         }
-    } else {
-        sqlite3_stmt *mem_chk = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ? AND user_id = ?;");
-        db_set_int(mem_chk, 1, room_id);
-        db_set_int(mem_chk, 2, user_id);
-        int is_member = db_get_int_and_close(mem_chk) > 0;
-        if (!is_member && has_max && max_part > 0) {
-            sqlite3_stmt *cnt = db_prepare("SELECT COUNT(*) FROM room_members WHERE room_id = ?;");
-            db_set_int(cnt, 1, room_id);
-            if (db_get_int_and_close(cnt) >= max_part) {
-                snprintf(err, err_sz, "Phòng thi đã đầy");
-                return 0;
-            }
-        }
-        /* UPSERT vào phòng PUBLIC: giữ nguyên joined_at nếu SV đã vào trước đó */
-        char j_iso[32];
-        format_iso_utc(now_t, j_iso, sizeof(j_iso));
-        sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO room_members (room_id, user_id, is_assigned, joined_at) VALUES (?, ?, 0, ?) "
-            "ON CONFLICT(room_id, user_id) DO UPDATE SET joined_at = COALESCE(room_members.joined_at, excluded.joined_at);");
-        db_set_int(ins, 1, room_id);
-        db_set_int(ins, 2, user_id);
-        db_set_text(ins, 3, j_iso);
-        db_run_and_close(ins);
     }
 
     /* Bước 4: Nếu đã có bài đang làm (hoặc đã nộp ở chế độ EXAM) thì trả lại bài cũ (hỗ trợ F5) */

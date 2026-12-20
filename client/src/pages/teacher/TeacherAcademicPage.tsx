@@ -89,7 +89,6 @@ export default function TeacherAcademicPage() {
   const [editingSubject, setEditingSubject] = useState<SubjectDto | null>(null)
   const [subCode, setSubCode] = useState('')
   const [subName, setSubName] = useState('')
-  const [subDept, setSubDept] = useState('CNTT')
   const [subDesc, setSubDesc] = useState('')
   const [deleteSubTarget, setDeleteSubTarget] = useState<SubjectDto | null>(null)
 
@@ -204,7 +203,6 @@ export default function TeacherAcademicPage() {
     setEditingSubject(null)
     setSubCode('')
     setSubName('')
-    setSubDept('CNTT')
     setSubDesc('')
     setShowSubForm(true)
   }
@@ -213,7 +211,7 @@ export default function TeacherAcademicPage() {
    * Mở form chỉnh sửa môn học với dữ liệu hiện tại của môn được chọn.
    *
    * @param sub Bản ghi môn học (`SubjectDto`) cần chỉnh sửa.
-   * @returns Side-effect: nạp mã môn, tên môn, khoa/bộ môn vào form và mở `showSubForm`.
+   * @returns Side-effect: nạp mã môn và tên môn vào form và mở `showSubForm`.
    *
    * Thuật toán: Sao chép thông tin sẵn có; trường `subDesc` chỉ dùng khi tạo mới ngân hàng 1-1 nên reset rỗng.
    */
@@ -221,7 +219,6 @@ export default function TeacherAcademicPage() {
     setEditingSubject(sub)
     setSubCode(sub.code)
     setSubName(sub.name)
-    setSubDept(sub.department || 'CNTT')
     setSubDesc('')
     setShowSubForm(true)
   }
@@ -259,7 +256,6 @@ export default function TeacherAcademicPage() {
           subjectId: editingSubject.id,
           code: subCode.trim().toUpperCase(),
           name: subName.trim(),
-          department: subDept.trim() || 'CNTT',
         })
         toast.success(`Đã cập nhật môn ${updated.code} — ${updated.name}`)
       } else {
@@ -267,7 +263,6 @@ export default function TeacherAcademicPage() {
         const created = await createSubjectMutation.mutateAsync({
           code: subCode.trim().toUpperCase(),
           name: subName.trim(),
-          department: subDept.trim() || 'CNTT',
           semesterId: selectedSemesterId,
           description: subDesc.trim(),
         })
@@ -404,15 +399,12 @@ export default function TeacherAcademicPage() {
             <Heading level={3} className="mb-2 text-sm font-semibold">
               {editingSubject ? `Chỉnh sửa môn ${editingSubject.code}` : `Thêm môn học vào kỳ ${activeSemester.code}`}
             </Heading>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FormField id="sub-code" label="Mã môn" required>
                 <Input id="sub-code" value={subCode} onChange={(e) => setSubCode(e.target.value)} placeholder="VD: IT4062" />
               </FormField>
               <FormField id="sub-name" label="Tên môn học" required>
                 <Input id="sub-name" value={subName} onChange={(e) => setSubName(e.target.value)} placeholder="VD: Lập trình mạng" />
-              </FormField>
-              <FormField id="sub-dept" label="Khoa / Bộ môn">
-                <Input id="sub-dept" value={subDept} onChange={(e) => setSubDept(e.target.value)} placeholder="CNTT" />
               </FormField>
             </div>
             {!editingSubject && (
@@ -444,7 +436,6 @@ export default function TeacherAcademicPage() {
                 <TableRow>
                   <TableHead>Mã môn</TableHead>
                   <TableHead>Tên môn học</TableHead>
-                  <TableHead>Khoa / Bộ môn</TableHead>
                   <TableHead>Ngân hàng câu hỏi</TableHead>
                   <TableHead className="text-right">Thao tác</TableHead>
                 </TableRow>
@@ -454,7 +445,6 @@ export default function TeacherAcademicPage() {
                   <TableRow key={sub.id}>
                     <TableCell className="font-medium">{sub.code}</TableCell>
                     <TableCell>{sub.name}</TableCell>
-                    <TableCell>{sub.department}</TableCell>
                     <TableCell>
                       {sub.bankId ? (
                         <ButtonLink to={`/teacher/question-banks/${sub.bankId}`} variant="outline" size="sm">

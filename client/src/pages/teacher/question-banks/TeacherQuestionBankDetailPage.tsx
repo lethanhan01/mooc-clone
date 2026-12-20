@@ -4,7 +4,7 @@
  *
  * Vai trò nghiệp vụ:
  * - Trang xem chi tiết một ngân hàng câu hỏi thuộc 1 môn học (schema v2: `bank.subjectCode`, `bank.subjectName`, `bank.semesterCode`).
- * - Cho phép cập nhật metadata của ngân hàng (mô tả + danh sách `tags` cách nhau bởi dấu phẩy).
+ * - Cho phép cập nhật mô tả của ngân hàng.
  * - Hiển thị bảng câu hỏi trong ngân hàng kèm lọc đa tiêu chí (từ khóa áp dụng, độ khó `EASY`/`MEDIUM`/`HARD`, chủ đề),
  *   xuất danh sách câu hỏi đang lọc ra Excel `.xlsx`, điều hướng sang nạp Excel / thêm câu mới / sửa câu hỏi, và xóa câu hỏi.
  * - Lưu ý thực tế code hiện tại: trang này KHÔNG có chức năng nhân bản (clone) câu hỏi hay ngân hàng.
@@ -12,7 +12,7 @@
  * API / TanStack Query / Mutation sử dụng:
  * - `useBankDetailQuery(bankId)` -> gọi `BANK_LIST_REQ` (`bankId`) lấy metadata và `bank.questions`.
  * - `useQuestionsByBankQuery(bankId)` -> gọi `ROOM_LIST_REQ` (`bankId`) làm nguồn dự phòng khi `bank.questions` rỗng.
- * - `useUpdateBankMutation()` -> gọi `BANK_MUTATE_REQ` (`action: 'update-bank'`) lưu mô tả và tags.
+ * - `useUpdateBankMutation()` -> gọi `BANK_MUTATE_REQ` (`action: 'update-bank'`) lưu mô tả ngân hàng.
  * - `useDeleteQuestionMutation()` -> gọi `ROOM_CREATE_REQ` (`action: 'delete'`) xóa câu hỏi.
  *
  * Sự kiện realtime liên quan:
@@ -21,7 +21,6 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Download, FileUp, Pencil, Plus } from 'lucide-react'
-import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
 import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
@@ -88,13 +87,12 @@ export default function TeacherQuestionBankDetailPage() {
   const [difficultyFilter, setDifficultyFilter] = useState('')
   const [topicFilter, setTopicFilter] = useState('')
   const [deleteQuestionId, setDeleteQuestionId] = useState<number | null>(null)
-  // Lưu nháp mô tả/tags gắn với đúng `bankId` hiện tại để tránh rò rỉ dữ liệu nháp khi đổi route sang ngân hàng khác.
-  const [metaDraft, setMetaDraft] = useState<{ bankId: string; description: string; tags: string } | null>(null)
+  // Lưu nháp mô tả gắn với đúng `bankId` hiện tại để tránh rò rỉ dữ liệu nháp khi đổi route sang ngân hàng khác.
+  const [metaDraft, setMetaDraft] = useState<{ bankId: string; description: string } | null>(null)
 
   // Hợp nhất nguồn danh sách câu hỏi và suy diễn giá trị hiện tại của form metadata.
   const bankQuestions = bank?.questions?.length ? bank.questions : fetchedQuestions
   const description = metaDraft?.bankId === bankId ? metaDraft.description : (bank?.description ?? '')
-  const tagsText = metaDraft?.bankId === bankId ? metaDraft.tags : (bank?.tags.join(', ') ?? '')
 
   if (isBankLoading || isQuestionsLoading) return <PageStateCard message="Đang tải chi tiết bộ câu hỏi..." />
   if (!bank) {
@@ -127,11 +125,10 @@ export default function TeacherQuestionBankDetailPage() {
       await updateBankMutation.mutateAsync({
         id: bank.id,
         description: description.trim(),
-        tags: tagsText.split(',').map((t) => t.trim()).filter(Boolean),
       })
       // Xóa nháp để form quay về đọc trực tiếp dữ liệu mới nhất từ cache TanStack Query.
       setMetaDraft(null)
-      toast.success('Đã lưu mô tả và tags của ngân hàng câu hỏi')
+      toast.success('Đã lưu mô tả ngân hàng câu hỏi')
     } catch {
       toast.error('Không thể cập nhật thông tin ngân hàng câu hỏi')
     }
@@ -147,21 +144,13 @@ export default function TeacherQuestionBankDetailPage() {
           <Text size="sm" tone="muted">
             {[bank.semesterCode ? `Học kỳ ${bank.semesterCode}` : null, bank.description].filter(Boolean).join(' · ')}
           </Text>
-          <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật mô tả và tags ngân hàng" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
+          <Form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" aria-label="Cập nhật mô tả ngân hàng" noValidate onSubmit={(e) => void handleSaveMeta(e)}>
             <FormField id="bank-desc" label="Mô tả ngân hàng" className="sm:min-w-56 sm:flex-1">
               <Input
                 id="bank-desc"
                 value={description}
                 placeholder="Mô tả ngắn gọn về ngân hàng môn học"
-                onChange={(e) => setMetaDraft({ bankId, description: e.target.value, tags: tagsText })}
-              />
-            </FormField>
-            <FormField id="bank-tags" label="Tags (cách nhau bởi dấu phẩy)" className="sm:min-w-56 sm:flex-1">
-              <Input
-                id="bank-tags"
-                value={tagsText}
-                placeholder="giữa kỳ, cuối kỳ"
-                onChange={(e) => setMetaDraft({ bankId, description, tags: e.target.value })}
+                onChange={(e) => setMetaDraft({ bankId, description: e.target.value })}
               />
             </FormField>
             <SubmitButton variant="outline" size="sm" className="min-h-11 shrink-0" loading={updateBankMutation.isPending}>
@@ -193,10 +182,6 @@ export default function TeacherQuestionBankDetailPage() {
           <ButtonLink to={`/teacher/question-banks/${bank.id}/questions/new`} variant="primary" size="sm" leftIcon={<Plus size={14} />}>Thêm câu</ButtonLink>
         </div>
       </header>
-
-      <div className="flex flex-wrap gap-1.5">
-        {bank.tags.map((tag) => <Badge key={tag} tone="info" size="sm">{tag}</Badge>)}
-      </div>
 
       {/* Thanh tìm kiếm từ khóa và 2 dropdown lọc theo độ khó / chủ đề */}
       <Card as="section" className="border border-line-subtle bg-surface-card p-3 shadow-none sm:p-4">
@@ -274,6 +259,14 @@ export default function TeacherQuestionBankDetailPage() {
           <Text size="sm" tone="muted" className="py-6 text-center">Không có câu hỏi khớp từ khóa.</Text>
         )}
       </Card>
+
+      {/* Nút quay lại danh sách ngân hàng câu hỏi căn phải ở cuối trang */}
+      <div className="flex justify-end">
+        <ButtonLink to="/teacher/question-banks" variant="primary" size="md" className="px-6">
+          Quay lại
+        </ButtonLink>
+      </div>
+
       {/* Hộp thoại xác nhận xóa câu hỏi khỏi ngân hàng hiện tại */}
       <ConfirmDialog
         open={Boolean(deleteQuestionId)}

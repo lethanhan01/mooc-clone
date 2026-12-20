@@ -260,10 +260,11 @@ static void test_business_modules_and_timer(void) {
     /* 3. Create room, join, auto-open by schedule, start attempt, save answer, F5 resume, submit */
     char s_iso[32], e_iso[32];
     make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
-    req = json_pack("{s:s, s:i, s:i, s:i, s:i, s:s, s:i, s:s, s:s}",
+    req = json_pack("{s:s, s:i, s:i, s:i, s:i, s:[i], s:i, s:s, s:s}",
                     "name", "Phòng Test C11", "bankId", base_bid,
                     "easyCount", 2, "mediumCount", 1, "hardCount", 0,
-                    "visibility", "PUBLIC", "durationSeconds", 600,
+                    "assignedStudentIds", student_cli.user_id,
+                    "durationSeconds", 600,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create room");
     int tst_rid = jint(out, "id", 0);
@@ -323,10 +324,11 @@ static void test_business_modules_and_timer(void) {
 
     /* 4. Timer expiration auto_finish_expired_rooms */
     make_future_window(60, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
-    req = json_pack("{s:s, s:i, s:i, s:i, s:i, s:s, s:i, s:s, s:s}",
+    req = json_pack("{s:s, s:i, s:i, s:i, s:i, s:[i], s:i, s:s, s:s}",
                     "name", "Phòng Hết Giờ", "bankId", base_bid,
                     "easyCount", 1, "mediumCount", 0, "hardCount", 0,
-                    "visibility", "PUBLIC", "durationSeconds", 60,
+                    "assignedStudentIds", student_cli.user_id,
+                    "durationSeconds", 60,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create EXP99");
     int exp_rid = jint(out, "id", 0);
@@ -455,8 +457,10 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject room without startsAt/endsAt");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:s, s:i, s:i, s:i, s:s, s:s}", "name", "Phòng Multi Fill",
-                    "bankId", new_bid, "totalQuestions", 2, "durationSeconds", 600,
+    req = json_pack("{s:s, s:i, s:i, s:[i], s:i, s:s, s:s}", "name", "Phòng Multi Fill",
+                    "bankId", new_bid, "totalQuestions", 2,
+                    "assignedStudentIds", student_cli.user_id,
+                    "durationSeconds", 600,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create bank room");
     ASSERT_TRUE(jint(out, "totalQuestions", 0) == 2, "bank room has 2 questions");
@@ -544,13 +548,14 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(saw_ans_detail == 1, "ANSWER_CHANGE includes chosen answer");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 6. PRIVATE room enforcement, server stats, and session logout */
+    /* 6. Default PRIVATE room enforcement (both EXAM & PRACTICE), server stats, and session logout */
     make_future_window(300, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
-    req = json_pack("{s:s, s:i, s:i, s:s, s:i, s:s, s:s}",
+    req = json_pack("{s:s, s:i, s:i, s:i, s:s, s:s}",
                     "name", "Phòng Riêng Tư", "bankId", base_bid,
-                    "easyCount", 1, "visibility", "PRIVATE", "durationSeconds", 300,
+                    "easyCount", 1, "durationSeconds", 300,
                     "startsAt", s_iso, "endsAt", e_iso);
-    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create PRIVATE room");
+    ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create default PRIVATE room");
+    ASSERT_TRUE(!jhas(out, "visibility"), "room summary omits removed visibility");
     int prv_rid = jint(out, "id", 0);
     json_decref(req); json_decref(out); out = NULL;
 
@@ -596,13 +601,17 @@ static void test_business_modules_and_timer(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     make_future_window(0, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
-    req = json_pack("{s:s, s:s, s:i, s:i, s:s, s:s, s:i, s:s, s:s}",
+    req = json_pack("{s:s, s:s, s:i, s:i, s:s, s:i, s:s, s:s}",
                     "name", "Phòng Luyện Tập Tự Do", "mode", "PRACTICE",
-                    "bankId", new_bid, "totalQuestions", 2, "visibility", "PRIVATE", "topic", "Mạng", "durationSeconds", 0,
+                    "bankId", new_bid, "totalQuestions", 2, "topic", "Mạng", "durationSeconds", 0,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create PRACTICE room");
     ASSERT_TRUE(jint(out, "durationSeconds", -1) == 0, "PRACTICE room unlimited duration=0");
     int prac_rid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "roomId", prac_rid);
+    ASSERT_TRUE(handle_room_join_or_leave(&student_cli, req, &out, err, sizeof(err)) == 0, "block unassigned join PRACTICE");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s, s:i, s:[i]}", "action", "assign", "roomId", prac_rid, "studentIds", student_cli.user_id);
@@ -641,10 +650,12 @@ static void test_business_modules_and_timer(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     /* 8. Balanced equal difficulty split (totalQuestions) + per-student draw */
-    req = json_pack("{s:s, s:s, s:s, s:s, s:s}",
+    req = json_pack("{s:s, s:s, s:s, s:s}",
                     "action", "create-subject", "code", "SUB3", "name", "Ngân hàng Cân Bằng",
-                    "description", "Đủ 3 mức độ", "tags", "balanced");
+                    "description", "Đủ 3 mức độ");
     ASSERT_TRUE(handle_bank_mutate(&teacher_cli, req, &out, err, sizeof(err)) == 1, "create balanced subject+bank");
+    ASSERT_TRUE(!jhas(out, "department"), "subject omits removed department");
+    ASSERT_TRUE(!jhas(json_object_get(out, "bank"), "tags"), "bank omits removed tags");
     int eq_bid = jint(out, "bankId", 0);
     ASSERT_TRUE(eq_bid > 0, "balanced bank id");
     json_decref(req); json_decref(out); out = NULL;
@@ -704,6 +715,11 @@ static void test_business_modules_and_timer(void) {
 
     req = json_pack("{s:s, s:s}", "usernameOrEmail", "sv02", "password", "pass123456");
     ASSERT_TRUE(handle_auth_login(&student2_cli, req, &out, err, sizeof(err)) == 1, "login student2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i, s:[i,i]}", "action", "assign", "roomId", eq06_id,
+                    "studentIds", student_cli.user_id, student2_cli.user_id);
+    ASSERT_TRUE(handle_student_admin(&teacher_cli, req, &out, err, sizeof(err)) == 1, "assign sv01 & sv02 to EQ06");
     json_decref(req); json_decref(out); out = NULL;
 
     ClientSession *stu_list[2] = {&student_cli, &student2_cli};
@@ -944,8 +960,10 @@ static void test_question_clone_on_edit_and_validation(void) {
     /* Create room attached to bank -> delete-bank must be blocked */
     char s_iso[32], e_iso[32];
     make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
-    req = json_pack("{s:s, s:i, s:i, s:i, s:s, s:s}", "name", "Room Clone",
-                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 600,
+    req = json_pack("{s:s, s:i, s:i, s:[i], s:i, s:s, s:s}", "name", "Room Clone",
+                    "bankId", bid, "totalQuestions", 1,
+                    "assignedStudentIds", scli.user_id,
+                    "durationSeconds", 600,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room");
     int cln_rid = jint(out, "id", 0);
@@ -1048,9 +1066,9 @@ static void test_room_transactions_security_and_members(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     /* PRIVATE room + max_participants=2 + assign + join + leave */
-    req = json_pack("{s:s, s:i, s:i, s:i, s:s, s:i, s:[i,i], s:s, s:s}",
+    req = json_pack("{s:s, s:i, s:i, s:i, s:i, s:[i,i], s:s, s:s}",
                     "name", "Private Max 2", "bankId", bid,
-                    "totalQuestions", 1, "durationSeconds", 300, "visibility", "PRIVATE",
+                    "totalQuestions", 1, "durationSeconds", 300,
                     "maxParticipants", 2, "assignedStudentIds", s1.user_id, s2.user_id,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create PV2");
@@ -1179,8 +1197,10 @@ static void test_attempt_options_snapshot_and_auto_submit(void) {
 
     char s_iso[32], e_iso[32];
     make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
-    req = json_pack("{s:s,s:i,s:i,s:i,s:s,s:s}", "name", "Snap Room",
-                    "bankId", bid, "totalQuestions", 1, "durationSeconds", 600,
+    req = json_pack("{s:s,s:i,s:i,s:[i],s:i,s:s,s:s}", "name", "Snap Room",
+                    "bankId", bid, "totalQuestions", 1,
+                    "assignedStudentIds", scli.user_id,
+                    "durationSeconds", 600,
                     "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "room");
     int snp_rid = jint(out, "id", 0);
@@ -1559,8 +1579,9 @@ static void test_room_schedule_constraints_and_late_entry(void) {
     /* 3. Accept ends - starts == 901s > 1.5 * 600s */
     format_iso_utc(now_t + 120, s_iso, sizeof(s_iso));
     format_iso_utc(now_t + 120 + 901, e_iso, sizeof(e_iso));
-    req = json_pack("{s:s,s:i,s:i,s:i,s:s,s:s}", "name", "Valid 1.5x+", "bankId", bid,
-                    "totalQuestions", 1, "durationSeconds", 600, "startsAt", s_iso, "endsAt", e_iso);
+    req = json_pack("{s:s,s:i,s:i,s:[i,i],s:i,s:s,s:s}", "name", "Valid 1.5x+", "bankId", bid,
+                    "totalQuestions", 1, "assignedStudentIds", s1.user_id, s2.user_id,
+                    "durationSeconds", 600, "startsAt", s_iso, "endsAt", e_iso);
     ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "accept > 1.5x duration");
     int rid = jint(out, "id", 0);
     ASSERT_TRUE(rid > 0 && strcmp(jstr(out, "status", ""), "WAITING") == 0, "room starts as WAITING");

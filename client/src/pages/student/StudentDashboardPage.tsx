@@ -9,7 +9,7 @@
  * - Query sử dụng:
  *   1. `useRoomsListQuery()` -> gửi `ROOM_LIST_REQ` (`0x10`) lấy danh sách `RoomSummaryDto[]`.
  *   2. `useAcademicCatalogQuery()` -> gửi `BANK_LIST_REQ` (`0x30`, `type: 'semesters-subjects'`)
- *      để tra cứu thông tin môn học/khoa theo `room.subjectId`.
+ *      để tra cứu thông tin môn học theo `room.subjectId`.
  * - Lưu ý thực tế mã nguồn: trang hiện **không** có ô tìm kiếm/lọc cục bộ và **không**
  *   đăng ký `gatewayClient.onBroadcast(...)` trực tiếp; việc làm mới dữ liệu dựa trên
  *   cơ chế cache/refetch của TanStack Query (khi quay lại trang hoặc khi mutation gọi `invalidateQueries`).
@@ -40,7 +40,7 @@ export default function StudentDashboardPage() {
   const user = useAuthStore((s) => s.user)
   // Tải danh sách phòng thi/luyện tập từ máy chủ qua TanStack Query
   const { data: rooms = [], isLoading } = useRoomsListQuery()
-  // Tải danh mục học vụ (học kỳ & môn học) để ghép khoa/mã môn vào mô tả thẻ phòng
+  // Tải danh mục học vụ (học kỳ & môn học) để ghép mã/tên môn vào mô tả thẻ phòng
   const { data: catalog } = useAcademicCatalogQuery()
 
   // Mảng môn học dự phòng rỗng khi `catalog` chưa tải xong
@@ -75,7 +75,7 @@ export default function StudentDashboardPage() {
       ) : (
         <ul className="m-0 list-none space-y-4 p-0">
           {rooms.map((room) => {
-            // Ghép môn học theo `subjectId` để hiển thị tên khoa, mã môn và tên môn
+            // Ghép môn học theo `subjectId` để hiển thị mã môn và tên môn
             const subject = subjects.find((s) => s.id === room.subjectId)
             // Chuẩn hóa chữ hoa để so sánh trạng thái không phân biệt hoa/thường
             const upperStatus = room.status.toUpperCase()
@@ -87,7 +87,6 @@ export default function StudentDashboardPage() {
                     phòng đã đóng trỏ về `/student/history`, phòng chưa đóng trỏ vào phòng chờ */}
                 <CourseCard
                   title={room.roomName}
-                  department={subject?.department ?? ''}
                   code={`#${room.id}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''} · ${formatDateTime(room.startsAt)} – ${formatDateTime(room.endsAt)}`}
                   statusLabel={`${room.mode === 'PRACTICE' ? 'Luyện tập (làm nhiều lần)' : 'Thi chính thức'} · ${roomStatusLabel(room.status)}`}
                   ended={ended}

@@ -103,12 +103,19 @@ test: $(TEST_BIN)
 #   3. Bật chế độ WAL (cho phép đọc/ghi đồng thời) và kiểm tra khóa ngoại
 #   4. Nạp sql/schema.sql (12 bảng, index, trigger, user_version = 2)
 #   5. Nạp sql/seed.sql (tài khoản demo, môn học, 20 câu hỏi, phòng thi, lượt thi mẫu)
+#      (ưu tiên CLI sqlite3; tự fallback sang python3 tích hợp sẵn nếu chưa cài sqlite3 CLI)
 seed:
 	@mkdir -p data
 	@rm -f data/exam_system.db data/exam_system.db-wal data/exam_system.db-shm
-	sqlite3 data/exam_system.db "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" < /dev/null
-	sqlite3 data/exam_system.db < sql/schema.sql
-	sqlite3 data/exam_system.db < sql/seed.sql
+	@if command -v sqlite3 >/dev/null 2>&1; then \
+		sqlite3 data/exam_system.db "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" < /dev/null && \
+		sqlite3 data/exam_system.db < sql/schema.sql && \
+		sqlite3 data/exam_system.db < sql/seed.sql; \
+	elif command -v python3 >/dev/null 2>&1; then \
+		python3 -c 'import sqlite3; from pathlib import Path; c=sqlite3.connect("data/exam_system.db"); c.execute("PRAGMA journal_mode=WAL;"); c.execute("PRAGMA foreign_keys=ON;"); c.executescript(Path("sql/schema.sql").read_text("utf-8")); c.executescript(Path("sql/seed.sql").read_text("utf-8")); c.close()'; \
+	else \
+		echo "[ERR] Thiếu cả 'sqlite3' lẫn 'python3' để chạy seed." >&2; exit 1; \
+	fi
 	@echo "[DB] Đã khởi tạo schema v2 và nạp dữ liệu mẫu vào data/exam_system.db"
 
 # Target `make run`: biên dịch máy chủ (nếu cần) và khởi chạy lắng nghe cổng TCP 8080
