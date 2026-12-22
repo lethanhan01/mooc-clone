@@ -51,7 +51,7 @@ export function AttemptQuestionReviewCard({
   wrongSelectionLabel = ' (Lựa chọn của bạn)',
   showMetadata = false,
 }: Readonly<AttemptQuestionReviewCardProps>) {
-  const { outcome, selectedIds, correctOpts, isFlagged } = classifyAttemptQuestion(question, answer)
+  const { outcome, selectedIds, isFlagged } = classifyAttemptQuestion(question, answer)
   const style = OUTCOME_STYLE[outcome]
 
   return (
@@ -89,10 +89,6 @@ export function AttemptQuestionReviewCard({
           )
         })}
       </ul>
-
-      {outcome !== 'correct' && correctOpts.length > 0 ? (
-        <p className="m-0 text-xs text-text-muted">Đáp án chính xác: {correctOpts.map((o) => o.content).join(', ')}</p>
-      ) : null}
     </Card>
   )
 }

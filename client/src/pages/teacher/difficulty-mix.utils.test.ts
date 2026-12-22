@@ -5,9 +5,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_DIFFICULTY_PCT,
+  countsFromSplitHandles,
   countsToDifficultyPercent,
   percentFromSplitHandles,
+  rebalanceDifficultyCounts,
   rebalanceDifficultyPercent,
+  rescaleDifficultyCounts,
   splitByDifficultyPercent,
 } from './difficulty-mix.utils'
 
@@ -123,6 +126,45 @@ describe('difficulty-mix.utils', () => {
     it('clamps inverted or out-of-bounds handle positions', () => {
       expect(percentFromSplitHandles(70, 40)).toEqual({ easy: 70, medium: 0, hard: 30 })
       expect(percentFromSplitHandles(-5, 120)).toEqual({ easy: 0, medium: 100, hard: 0 })
+    })
+  })
+
+  describe('count-based difficulty helpers', () => {
+    it('rescales counts proportionally to a new total and falls back to 50/30/20 on zero', () => {
+      expect(rescaleDifficultyCounts({ easyCount: 5, mediumCount: 3, hardCount: 2 }, 7)).toEqual({
+        easyCount: 4,
+        mediumCount: 2,
+        hardCount: 1,
+      })
+      expect(rescaleDifficultyCounts({ easyCount: 0, mediumCount: 0, hardCount: 0 }, 10)).toEqual({
+        easyCount: 5,
+        mediumCount: 3,
+        hardCount: 2,
+      })
+    })
+
+    it('rebalances counts directly within [0..total]', () => {
+      expect(rebalanceDifficultyCounts({ easyCount: 4, mediumCount: 2, hardCount: 1 }, 'easy', 6, 7)).toEqual({
+        easyCount: 6,
+        mediumCount: 0,
+        hardCount: 1,
+      })
+      expect(rebalanceDifficultyCounts({ easyCount: 4, mediumCount: 2, hardCount: 1 }, 'easy', 10, 7)).toEqual({
+        easyCount: 7,
+        mediumCount: 0,
+        hardCount: 0,
+      })
+      expect(rebalanceDifficultyCounts({ easyCount: 4, mediumCount: 2, hardCount: 1 }, 'hard', 5, 7)).toEqual({
+        easyCount: 2,
+        mediumCount: 0,
+        hardCount: 5,
+      })
+    })
+
+    it('maps split handle positions within [0..total] directly to integer question counts', () => {
+      expect(countsFromSplitHandles(3, 5, 7)).toEqual({ easyCount: 3, mediumCount: 2, hardCount: 2 })
+      expect(countsFromSplitHandles(7, 7, 7)).toEqual({ easyCount: 7, mediumCount: 0, hardCount: 0 })
+      expect(countsFromSplitHandles(6, 2, 7)).toEqual({ easyCount: 6, mediumCount: 0, hardCount: 1 })
     })
   })
 })

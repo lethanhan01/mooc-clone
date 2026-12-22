@@ -12,6 +12,7 @@
  *   (tức khoảng mở phòng phải > 1,5 lần thời lượng làm bài) để khớp luật cho phép sinh viên vào muộn tối đa 50% thời lượng.
  *
  * API / TanStack Query / Mutation sử dụng (qua `ROOM_LIST_REQ`, `BANK_LIST_REQ`, `ROOM_CREATE_REQ`):
+ * - `useAcademicCatalogQuery()` -> xác định học kỳ hiện tại (`isCurrent`) để lọc ngân hàng khi tạo phòng mới.
  * - `useBanksListQuery()` -> nạp danh sách ngân hàng câu hỏi (mỗi ngân hàng tương ứng 1–1 với môn học).
  * - `useRoomDetailQuery(roomId, { polling: false })` -> lấy cấu hình phòng cần sửa (chỉ bật khi `roomId` hợp lệ).
  * - `useCreateRoomMutation()` -> tạo phòng mới, thành công chuyển thẳng sang `/teacher/rooms/:id/assign`.
@@ -21,7 +22,7 @@
  * Sự kiện realtime liên quan:
  * - Không đăng ký broadcast PUSH trực tiếp; các mutation đều invalidate `queryKeys.rooms.all`.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
@@ -32,6 +33,7 @@ import { Heading, Text } from '@/components/ui/Typography'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import {
+  useAcademicCatalogQuery,
   useBanksListQuery,
   useCreateRoomMutation,
   useDeleteRoomMutation,
@@ -44,9 +46,9 @@ import type { RoomMode } from '@/types'
 import { DifficultyMixControl } from './DifficultyMixControl'
 import {
   DEFAULT_DIFFICULTY_PCT,
-  countsToDifficultyPercent,
+  rescaleDifficultyCounts,
   splitByDifficultyPercent,
-  type DifficultyPercent,
+  type DifficultyCounts,
 } from './difficulty-mix.utils'
 
 /**
@@ -74,6 +76,10 @@ function defaultSchedule(durationMinutes: number) {
 
 /** Chuỗi class Tailwind dùng chung cho thẻ `<select>` chọn ngân hàng câu hỏi. */
 const SELECT_CLS = 'min-h-11 w-full rounded-lg border border-line-subtle bg-surface-card px-3'
+/** Giới hạn sức chứa tối đa của mỗi phòng thi (khớp server C11 `MAX_ROOM_PARTICIPANTS`). */
+const MAX_ROOM_PARTICIPANTS = 250
+/** Giới hạn thời lượng làm bài tối đa của phòng thi chính thức (khớp server C11 `7200` giây = `120` phút). */
+const MAX_EXAM_DURATION_MINUTES = 120
 
 /**
  * Trang form tạo mới, chỉnh sửa và xóa phòng thi (dùng chung cho 2 route create & edit).
@@ -93,8 +99,9 @@ export default function TeacherRoomCreatePage() {
   const { roomId = '' } = useParams()
   const isEdit = Boolean(roomId)
 
-  // Tải danh sách ngân hàng câu hỏi và (nếu là edit) cấu hình phòng thi hiện tại (tắt polling để không đè form).
-  const { data: banks = [] } = useBanksListQuery()
+  // Tải danh mục học vụ (để lấy học kỳ hiện tại), danh sách ngân hàng câu hỏi và (nếu là edit) cấu hình phòng hiện tại.
+  const { data: catalog, isLoading: isCatalogLoading } = useAcademicCatalogQuery()
+  const { data: banks = [], isLoading: isBanksLoading } = useBanksListQuery()
   const { data: existing, isLoading: isExistingLoading } = useRoomDetailQuery(roomId, { polling: false })
   const createRoomMutation = useCreateRoomMutation()
   const updateRoomMutation = useUpdateRoomMutation()
@@ -112,23 +119,52 @@ export default function TeacherRoomCreatePage() {
   const [capacity, setCapacity] = useState(100)
   const [durationMinutes, setDurationMinutes] = useState(45)
   const [totalQuestions, setTotalQuestions] = useState(6)
-  const [difficultyPct, setDifficultyPct] = useState<DifficultyPercent>(DEFAULT_DIFFICULTY_PCT)
+  const [difficultyCounts, setDifficultyCounts] = useState<DifficultyCounts>(() =>
+    splitByDifficultyPercent(6, DEFAULT_DIFFICULTY_PCT)
+  )
   // Ghi nhận việc giáo viên đã tự sửa số câu hỏi chưa để không tự ghi đè khi đổi ngân hàng.
   const [questionsTouched, setQuestionsTouched] = useState(false)
   const [startsAtLocal, setStartsAtLocal] = useState(initialDates.startsAtLocal)
   const [endsAtLocal, setEndsAtLocal] = useState(initialDates.endsAtLocal)
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
 
-  // Ở chế độ tạo mới: tự động chọn ngân hàng đầu tiên ngay khi tải xong danh sách `banks`.
-  useEffect(() => {
-    if (!isEdit && !questionBankId && banks.length > 0) {
-      setQuestionBankId(String(banks[0].id))
-      // Gợi ý số câu bằng số câu có sẵn trong ngân hàng (tối đa 64) nếu người dùng chưa nhập tay.
-      if (!questionsTouched && banks[0].questionCount > 0) {
-        setTotalQuestions(Math.min(64, banks[0].questionCount))
-      }
+  const currentSemester = useMemo(
+    () => catalog?.semesters.find((s) => s.isCurrent) ?? null,
+    [catalog?.semesters]
+  )
+  // Chỉ lấy ngân hàng thuộc học kỳ hiện tại; khi sửa phòng cũ khác kỳ vẫn giữ lại ngân hàng đang gắn với phòng.
+  const bankOptions = useMemo(() => {
+    const inCurrent = currentSemester
+      ? banks.filter((b) => b.semesterId === currentSemester.id)
+      : banks
+    if (isEdit && existing?.bankId && !inCurrent.some((b) => b.id === existing.bankId)) {
+      return [...banks.filter((b) => b.id === existing.bankId), ...inCurrent]
     }
-  }, [isEdit, banks, questionBankId, questionsTouched])
+    return inCurrent
+  }, [banks, currentSemester, isEdit, existing?.bankId])
+
+  function applyTotalQuestions(nextTotal: number) {
+    setTotalQuestions(nextTotal)
+    if (Number.isFinite(nextTotal) && nextTotal >= 1) {
+      setDifficultyCounts((prev) => rescaleDifficultyCounts(prev, nextTotal))
+    }
+  }
+
+  // Ở chế độ tạo mới: tự động chọn ngân hàng đầu tiên của học kỳ hiện tại sau khi tải xong catalog và banks.
+  useEffect(() => {
+    if (isEdit || isCatalogLoading || isBanksLoading) return
+    const isValid = Boolean(questionBankId) && bankOptions.some((b) => String(b.id) === questionBankId)
+    if (isValid) return
+    if (bankOptions.length > 0) {
+      setQuestionBankId(String(bankOptions[0].id))
+      // Gợi ý số câu bằng số câu có sẵn trong ngân hàng (tối đa 64) nếu người dùng chưa nhập tay.
+      if (!questionsTouched && bankOptions[0].questionCount > 0) {
+        applyTotalQuestions(Math.min(64, bankOptions[0].questionCount))
+      }
+    } else if (questionBankId) {
+      setQuestionBankId('')
+    }
+  }, [isEdit, isCatalogLoading, isBanksLoading, bankOptions, questionBankId, questionsTouched])
 
   // Ở chế độ chỉnh sửa: đồng bộ dữ liệu phòng `existing` từ SQLite vào các state của form đúng 1 lần.
   useEffect(() => {
@@ -139,10 +175,15 @@ export default function TeacherRoomCreatePage() {
     setCapacity(existing.maxParticipants ?? 100)
     // Đổi từ giây (backend) sang phút (UI), tối thiểu 1 phút nếu là phòng thi có giới hạn thời gian.
     setDurationMinutes(existing.durationSeconds > 0 ? Math.max(1, Math.round(existing.durationSeconds / 60)) : 45)
-    // Tổng hợp lại tổng số câu hỏi mỗi đề và suy ngược % từ 3 bộ đếm easy/medium/hard lưu trong DB.
-    const existingTotal = (existing.easyCount || 0) + (existing.mediumCount || 0) + (existing.hardCount || 0)
-    if (existingTotal > 0) setTotalQuestions(existingTotal)
-    setDifficultyPct(countsToDifficultyPercent(existing.easyCount, existing.mediumCount, existing.hardCount))
+    // Nạp trực tiếp 3 bộ đếm easy/medium/hard từ DB (không quy đổi vòng qua %).
+    const existingEasy = existing.easyCount || 0
+    const existingMed = existing.mediumCount || 0
+    const existingHard = existing.hardCount || 0
+    const existingTotal = existingEasy + existingMed + existingHard
+    if (existingTotal > 0) {
+      setTotalQuestions(existingTotal)
+      setDifficultyCounts({ easyCount: existingEasy, mediumCount: existingMed, hardCount: existingHard })
+    }
     setStartsAtLocal(toDateTimeLocalInput(existing.startsAt))
     setEndsAtLocal(toDateTimeLocalInput(existing.endsAt))
     setInitialized(true)
@@ -155,24 +196,95 @@ export default function TeacherRoomCreatePage() {
    * @returns Promise hoàn tất sau khi hiển thị toast và điều hướng sang trang tiếp theo (assign hoặc rooms).
    *
    * Thuật toán:
-   * 1. Kiểm tra các ràng buộc cơ bản: tên phòng, ngân hàng câu hỏi, sức chứa >= 1, thời lượng EXAM `[1, 120]` phút, số câu `[1, 64]`.
+   * 1. Kiểm tra các ràng buộc cơ bản: tên phòng, ngân hàng câu hỏi, sức chứa `[1, 250]`, thời lượng EXAM `[1, 120]` phút, số câu `[1, 64]`.
    * 2. Đổi `startsAtLocal`/`endsAtLocal` sang ISO string để so sánh theo mốc mili-giây (`Date.parse`).
    * 3. Ràng buộc giờ bắt đầu phải ở tương lai đối với phòng mới hoặc phòng `WAITING` có thay đổi giờ bắt đầu.
    * 4. Ràng buộc `endsMs > startsMs` và với chế độ `EXAM` bắt buộc `2 * (endsMs - startsMs) > 3 * durationMinutes * 60_000`
    *    (dùng phép nhân số nguyên thay vì `1.5 * ...` để tránh sai số dấu phẩy động IEEE-754).
    * 5. Nếu hợp lệ, tự chia đều độ khó bằng `splitEqualDifficulty(totalQuestions)` và gọi API create/update.
    */
+  const selectedBank = banks.find((b) => String(b.id) === questionBankId)
+  const maxBankQuestions = selectedBank ? Math.min(64, selectedBank.questionCount) : 64
+  const safeTotalQuestions = Math.max(1, Math.min(64, Math.floor(totalQuestions) || 1))
+  const difficultySplit = rescaleDifficultyCounts(difficultyCounts, safeTotalQuestions)
+
+  const liveCapacityError = (() => {
+    if (!Number.isFinite(capacity) || !Number.isInteger(capacity) || capacity < 1) {
+      return 'Sức chứa tối thiểu 1 thí sinh'
+    }
+    if (capacity > MAX_ROOM_PARTICIPANTS) {
+      return `Sức chứa tối đa là ${MAX_ROOM_PARTICIPANTS} thí sinh cho mỗi phòng thi`
+    }
+    return undefined
+  })()
+
+  const liveDurationError =
+    mode !== 'EXAM'
+      ? undefined
+      : !Number.isFinite(durationMinutes) || !Number.isInteger(durationMinutes) || durationMinutes < 1
+        ? `Thời lượng phải là số nguyên từ 1 đến ${MAX_EXAM_DURATION_MINUTES} phút`
+        : durationMinutes > MAX_EXAM_DURATION_MINUTES
+          ? `Thời lượng làm bài tối đa là ${MAX_EXAM_DURATION_MINUTES} phút`
+          : undefined
+
+  const liveTotalQuestionsError = (() => {
+    if (!Number.isFinite(totalQuestions) || !Number.isInteger(totalQuestions) || totalQuestions < 1) {
+      return 'Số câu hỏi mỗi đề phải là số nguyên từ 1 đến 64'
+    }
+    if (totalQuestions > 64) {
+      return 'Số câu hỏi mỗi đề tối đa là 64 câu'
+    }
+    if (selectedBank && selectedBank.questionCount <= 0) {
+      return `Ngân hàng ${selectedBank.subjectCode} chưa có câu hỏi nào`
+    }
+    if (selectedBank && totalQuestions > selectedBank.questionCount) {
+      return `Số câu hỏi mỗi đề (${totalQuestions}) không được vượt quá số câu trong ngân hàng (${selectedBank.questionCount} câu)`
+    }
+    return undefined
+  })()
+
+  const liveDifficultyErrors: string[] = []
+  if (selectedBank) {
+    if (typeof selectedBank.easyCount === 'number' && difficultySplit.easyCount > selectedBank.easyCount) {
+      liveDifficultyErrors.push(`Dễ cần ${difficultySplit.easyCount} câu nhưng chỉ có ${selectedBank.easyCount}`)
+    }
+    if (typeof selectedBank.mediumCount === 'number' && difficultySplit.mediumCount > selectedBank.mediumCount) {
+      liveDifficultyErrors.push(`Trung bình cần ${difficultySplit.mediumCount} câu nhưng chỉ có ${selectedBank.mediumCount}`)
+    }
+    if (typeof selectedBank.hardCount === 'number' && difficultySplit.hardCount > selectedBank.hardCount) {
+      liveDifficultyErrors.push(`Khó cần ${difficultySplit.hardCount} câu nhưng chỉ có ${selectedBank.hardCount}`)
+    }
+  }
+  const liveDifficultyErrorText =
+    liveDifficultyErrors.length > 0
+      ? `Cơ cấu độ khó vượt quá số câu hiện có trong ngân hàng (${liveDifficultyErrors.join('; ')}).`
+      : undefined
+
+  const existingStatusUpper = existing?.status?.toUpperCase() ?? ''
+  const isLockedRoom = isEdit && Boolean(existing) && existingStatusUpper !== 'WAITING'
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (isLockedRoom) {
+      toast.error('Phòng thi đã bắt đầu hoặc đã kết thúc, không thể chỉnh sửa.')
+      return
+    }
     const next: Record<string, string | undefined> = {}
     // Bước 1: Kiểm tra các trường thông tin cơ bản và giới hạn cấu hình.
     if (!name.trim()) next.name = 'Nhập tên phòng thi'
-    if (!questionBankId) next.bank = 'Chọn ngân hàng câu hỏi (môn thi)'
-    if (capacity < 1) next.capacity = 'Sức chứa tối thiểu 1'
-    if (mode === 'EXAM' && (durationMinutes < 1 || durationMinutes > 120)) {
-      next.duration = 'Thời lượng từ 1 đến 120 phút'
+    if (!questionBankId) {
+      next.bank = 'Chọn ngân hàng câu hỏi (môn thi)'
+    } else if (!isEdit && currentSemester) {
+      if (selectedBank && selectedBank.semesterId !== currentSemester.id) {
+        next.bank = `Chỉ được chọn ngân hàng thuộc học kỳ hiện tại (${currentSemester.code})`
+      }
     }
-    if (totalQuestions < 1 || totalQuestions > 64) next.totalQuestions = 'Số câu hỏi mỗi đề từ 1 đến 64'
+    if (liveCapacityError) next.capacity = liveCapacityError
+    if (liveDurationError) {
+      next.duration = liveDurationError
+    }
+    if (liveTotalQuestionsError) next.totalQuestions = liveTotalQuestionsError
+    if (liveDifficultyErrorText) next.difficulty = liveDifficultyErrorText
 
     // Bước 2: Chuyển giá trị `datetime-local` sang chuỗi ISO UTC để so sánh chính xác và gửi xuống backend.
     const startsIso = fromDateTimeLocalInput(startsAtLocal)
@@ -205,15 +317,13 @@ export default function TeacherRoomCreatePage() {
     if (Object.keys(next).length > 0 || !startsIso || !endsIso) return
 
     // Bước 4: Đóng gói payload tạo/cập nhật phòng khớp DTO schema v2 gửi xuống Server C11.
-    const selectedBank = banks.find((b) => String(b.id) === questionBankId)
-    const diffSplit = splitByDifficultyPercent(totalQuestions, difficultyPct)
     const payload = {
       name: name.trim(),
       bankId: Number(questionBankId),
       topic: selectedBank?.subjectName ?? existing?.topic ?? 'Tổng hợp',
       mode,
       totalQuestions,
-      ...diffSplit,
+      ...difficultySplit,
       maxParticipants: capacity,
       // Phòng luyện tập gửi 0 giây để backend hiểu là không giới hạn thời lượng riêng cho từng lượt.
       durationSeconds: mode === 'PRACTICE' ? 0 : durationMinutes * 60,
@@ -242,11 +352,29 @@ export default function TeacherRoomCreatePage() {
   if (isEdit && !existing) {
     return <PageStateCard message="Không tìm thấy phòng thi để chỉnh sửa." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
+  if (isLockedRoom && existing) {
+    const statusLabel =
+      existingStatusUpper === 'RUNNING' || existing.status === 'in_progress'
+        ? 'đã bắt đầu thi'
+        : existingStatusUpper === 'ENDED' || existing.status === 'finished'
+          ? 'đã kết thúc'
+          : 'đã bị hủy'
+    return (
+      <PageStateCard
+        message={`Phòng thi “${existing.name}” ${statusLabel} nên không thể chỉnh sửa.`}
+        backTo="/teacher/rooms"
+        backLabel="Quay lại danh sách"
+      />
+    )
+  }
 
-  // Tính sẵn tỉ lệ chia độ khó và dòng gợi ý khung giờ để hiển thị trực tiếp trong form.
-  const selectedBank = banks.find((b) => String(b.id) === questionBankId)
-  const safeTotalQuestions = Math.max(1, Math.min(64, Math.floor(totalQuestions) || 1))
-  const difficultySplit = splitByDifficultyPercent(safeTotalQuestions, difficultyPct)
+  // Dựng các chuỗi gợi ý ngân hàng và khung giờ hiển thị trực tiếp trong form.
+  const bankHint = !isEdit && currentSemester
+    ? `Chỉ hiển thị ngân hàng thuộc học kỳ hiện tại (${currentSemester.code}). Mỗi môn học gắn 1–1 với một ngân hàng câu hỏi.`
+    : 'Mỗi môn học gắn 1–1 với một ngân hàng câu hỏi; đề thi được bốc tự động từ ngân hàng này.'
+  const emptyBankOptionLabel = !isEdit && currentSemester && bankOptions.length === 0
+    ? `— Chưa có ngân hàng trong kỳ ${currentSemester.code} —`
+    : '— Chọn ngân hàng / môn thi —'
   const minWindowHint = mode === 'EXAM'
     ? `Phải cách giờ bắt đầu hơn 1,5× thời lượng (> ${Math.ceil(durationMinutes * 1.5)} phút). SV vào muộn quá 50% thời lượng sẽ không được vào thi.`
     : 'Phòng luyện tập tự động mở tại thời gian bắt đầu và đóng tại thời gian kết thúc.'
@@ -307,7 +435,7 @@ export default function TeacherRoomCreatePage() {
             id="room-bank"
             label="Ngân hàng câu hỏi (Môn thi)"
             error={errors.bank}
-            hint="Mỗi môn học gắn 1–1 với một ngân hàng câu hỏi; đề thi được bốc tự động từ ngân hàng này."
+            hint={bankHint}
             required
           >
             <select
@@ -319,15 +447,15 @@ export default function TeacherRoomCreatePage() {
                 setQuestionBankId(val)
                 setErrors((prev) => ({ ...prev, bank: undefined }))
                 if (!isEdit && !questionsTouched) {
-                  const picked = banks.find((b) => String(b.id) === val)
+                  const picked = bankOptions.find((b) => String(b.id) === val)
                   if (picked && picked.questionCount > 0) {
-                    setTotalQuestions(Math.min(64, picked.questionCount))
+                    applyTotalQuestions(Math.min(64, picked.questionCount))
                   }
                 }
               }}
             >
-              <option value="">— Chọn ngân hàng / môn thi —</option>
-              {banks.map((b) => (
+              <option value="">{emptyBankOptionLabel}</option>
+              {bankOptions.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.subjectCode} — {b.subjectName} · {b.questionCount} câu
                 </option>
@@ -335,11 +463,18 @@ export default function TeacherRoomCreatePage() {
             </select>
           </FormField>
 
-          <FormField id="room-capacity" label="Sức chứa (số thí sinh)" error={errors.capacity} required>
+          <FormField
+            id="room-capacity"
+            label="Sức chứa (số thí sinh)"
+            error={errors.capacity ?? liveCapacityError}
+            hint={`Tối đa ${MAX_ROOM_PARTICIPANTS} thí sinh / phòng thi.`}
+            required
+          >
             <Input
               id="room-capacity"
               type="number"
               min={1}
+              max={MAX_ROOM_PARTICIPANTS}
               value={capacity}
               onChange={(e) => {
                 setCapacity(Number(e.target.value))
@@ -351,19 +486,20 @@ export default function TeacherRoomCreatePage() {
           <FormField
             id="room-questions"
             label="Số câu hỏi mỗi đề"
-            error={errors.totalQuestions}
+            error={errors.totalQuestions ?? liveTotalQuestionsError}
+            hint={selectedBank ? `Tối đa ${maxBankQuestions} câu (ngân hàng hiện có ${selectedBank.questionCount} câu).` : undefined}
             required
           >
             <Input
               id="room-questions"
               type="number"
               min={1}
-              max={64}
+              max={Math.max(1, maxBankQuestions)}
               value={totalQuestions}
               onChange={(e) => {
                 setQuestionsTouched(true)
-                setTotalQuestions(Number(e.target.value))
-                setErrors((prev) => ({ ...prev, totalQuestions: undefined }))
+                applyTotalQuestions(Number(e.target.value))
+                setErrors((prev) => ({ ...prev, totalQuestions: undefined, difficulty: undefined }))
               }}
             />
           </FormField>
@@ -375,12 +511,18 @@ export default function TeacherRoomCreatePage() {
               </div>
             </FormField>
           ) : (
-            <FormField id="room-duration" label="Thời lượng làm bài (phút)" error={errors.duration} required>
+            <FormField
+              id="room-duration"
+              label="Thời lượng làm bài (phút)"
+              error={errors.duration ?? liveDurationError}
+              hint={`Tối đa ${MAX_EXAM_DURATION_MINUTES} phút.`}
+              required
+            >
               <Input
                 id="room-duration"
                 type="number"
                 min={1}
-                max={120}
+                max={MAX_EXAM_DURATION_MINUTES}
                 value={durationMinutes}
                 onChange={(e) => {
                   setDurationMinutes(Number(e.target.value))
@@ -396,12 +538,19 @@ export default function TeacherRoomCreatePage() {
               <span className="font-bold text-status-danger-fg" aria-hidden="true">*</span>
             </legend>
             <DifficultyMixControl
-              value={difficultyPct}
               counts={difficultySplit}
               totalQuestions={safeTotalQuestions}
               stock={selectedBank}
-              onChange={setDifficultyPct}
+              onChange={(nextCounts) => {
+                setDifficultyCounts(nextCounts)
+                setErrors((prev) => ({ ...prev, difficulty: undefined }))
+              }}
             />
+            {errors.difficulty ?? liveDifficultyErrorText ? (
+              <p role="alert" className="m-0 mt-1 text-xs font-medium text-status-danger-fg">
+                {errors.difficulty ?? liveDifficultyErrorText}
+              </p>
+            ) : null}
           </fieldset>
 
           <FormField id="room-starts-at" label="Thời gian bắt đầu" error={errors.startsAt} required>

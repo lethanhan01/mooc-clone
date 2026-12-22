@@ -45,9 +45,6 @@ export const QUESTION_TYPE_OPTIONS: { value: EditorQuestionType; label: string }
 export const DIFFICULTY_OPTIONS: { value: EditorDifficulty; label: string }[] = [
   { value: 'EASY', label: 'Dễ' }, { value: 'MEDIUM', label: 'Trung bình' }, { value: 'HARD', label: 'Khó' },
 ]
-/** Danh sách chủ đề gợi ý mặc định luôn hiện trong `QuestionTopicFieldset`. */
-export const DEFAULT_QUESTION_TOPICS = ['Quy trình', 'Kiểm thử', 'Quản lý dự án', 'Agile', 'UX', 'A11y']
-
 /**
  * Loại bỏ chuỗi rỗng/khoảng trắng thừa và khử trùng lặp giữ nguyên thứ tự xuất hiện đầu tiên.
  *
@@ -67,16 +64,16 @@ const uniq = (values: string[]) => Array.from(new Set(values.map((v) => v.trim()
 export const normalizeSingleTopic = (v?: string | null) => (v ?? '').trim()
 
 /**
- * Hợp nhất danh sách chủ đề khả dụng để hiển thị trên lưới radio `QuestionTopicFieldset`.
+ * Hợp nhất danh sách chủ đề khả dụng trong ngân hàng hiện tại để hiển thị trên lưới radio `QuestionTopicFieldset`.
  *
- * @param questions Toàn bộ danh sách câu hỏi đã tải từ hệ thống.
+ * @param questions Danh sách câu hỏi thuộc ngân hàng hiện tại.
  * @param selected Chủ đề hiện tại đang được chọn (đảm bảo chủ đề mới thêm vẫn luôn xuất hiện).
  * @returns Mảng tên chủ đề duy nhất không rỗng.
  *
- * Thuật toán: Gộp `DEFAULT_QUESTION_TOPICS`, chủ đề từ `questions` và `selected` rồi gọi `uniq(...)`.
+ * Thuật toán: Gộp chủ đề từ `questions` và `selected` rồi gọi `uniq(...)`.
  */
 export const getAvailableTopics = (questions: QuestionResponse[], selected: string) =>
-  uniq([...DEFAULT_QUESTION_TOPICS, ...questions.map((q) => normalizeSingleTopic(q.topic)), selected])
+  uniq([...questions.map((q) => normalizeSingleTopic(q.topic)), selected])
 
 /**
  * Chuẩn hóa giá trị loại câu hỏi thô từ API về union `EditorQuestionType`.

@@ -8,7 +8,7 @@
  *
  * API / TanStack Query / Mutation sử dụng:
  * - `useBankDetailQuery(bankId)` -> gọi `BANK_LIST_REQ` lấy thông tin môn/ngân hàng.
- * - `useQuestionsListQuery()` -> gọi `ROOM_LIST_REQ` (`type: 'questions'`) để rút trích chủ đề gợi ý.
+ * - `useQuestionsByBankQuery(bankId)` -> gọi `ROOM_LIST_REQ` (`bankId`) để rút trích chủ đề gợi ý của riêng ngân hàng này.
  * - `useCreateQuestionMutation()` -> gọi `ROOM_CREATE_REQ` (`{ question: payload }`) tạo câu hỏi mới.
  *
  * Sự kiện realtime liên quan:
@@ -16,7 +16,7 @@
  */
 import { useParams } from 'react-router-dom'
 import { PageStateCard } from '@/components/shared/PageStateCard'
-import { useBankDetailQuery, useCreateQuestionMutation, useQuestionsListQuery } from '@/api'
+import { useBankDetailQuery, useCreateQuestionMutation, useQuestionsByBankQuery } from '@/api'
 import { QuestionEditorForm } from './QuestionEditorForm'
 
 /**
@@ -25,24 +25,26 @@ import { QuestionEditorForm } from './QuestionEditorForm'
  * @param Không nhận props (đọc `bankId` từ URL params).
  * @returns `PageStateCard` khi đang tải/không tìm thấy ngân hàng, hoặc `QuestionEditorForm` ở chế độ `create`.
  *
- * Thuật toán: Tải thông tin `bank` và `allQuestions`, kiểm tra tồn tại rồi chuyển callback `createQuestionMutation.mutateAsync` xuống form dùng chung.
+ * Thuật toán: Tải thông tin `bank` và câu hỏi thuộc riêng `bankId`, kiểm tra tồn tại rồi chuyển callback `createQuestionMutation.mutateAsync` xuống form dùng chung.
  */
 export default function TeacherQuestionFormPage() {
   const { bankId = '' } = useParams()
-  // Tải thông tin ngân hàng đích và toàn bộ câu hỏi (để tổng hợp danh sách chủ đề gợi ý).
+  // Tải thông tin ngân hàng đích và chỉ lấy câu hỏi trong ngân hàng này (để gợi ý chủ đề không lẫn ngân hàng khác).
   const { data: bank, isLoading: isBankLoading } = useBankDetailQuery(bankId)
-  const { data: allQuestions = [] } = useQuestionsListQuery()
+  const { data: fetchedQuestions = [] } = useQuestionsByBankQuery(bankId)
   const createQuestionMutation = useCreateQuestionMutation()
 
   if (isBankLoading) return <PageStateCard message="Đang tải thông tin bộ câu hỏi..." backTo="/teacher/question-banks" />
   if (!bank) return <PageStateCard message="Không tìm thấy bộ câu hỏi." backTo="/teacher/question-banks" />
+
+  const bankQuestions = bank.questions?.length ? bank.questions : fetchedQuestions
 
   return (
     /* Tái sử dụng QuestionEditorForm ở chế độ tạo mới, chuyển giao mutation tạo câu hỏi */
     <QuestionEditorForm
       mode="create"
       bank={bank}
-      allQuestions={allQuestions}
+      bankQuestions={bankQuestions}
       isSubmitting={createQuestionMutation.isPending}
       onSubmitPayload={(payload) => createQuestionMutation.mutateAsync(payload)}
     />

@@ -23,7 +23,7 @@ import { cn } from '@/utils/cn'
 interface QuestionTopicFieldsetProps {
   /** Tiền tố ID HTML dùng tạo `id` và nhóm `name` duy nhất cho bộ radio button. */
   idPrefix: string
-  /** Danh sách chủ đề có sẵn (gồm mặc định, chủ đề từ ngân hàng câu hỏi và chủ đề tùy chỉnh hiện chọn). */
+  /** Danh sách chủ đề có sẵn trong ngân hàng câu hỏi hiện tại và chủ đề tùy chỉnh đang chọn. */
   availableTopics: string[]
   /** Chủ đề đang được chọn hiện tại. */
   selectedTopic: string
@@ -77,37 +77,43 @@ export function QuestionTopicFieldset({
           {error}
         </Text>
       ) : null}
-      {/* Lưới radio button cho phép chọn duy nhất 1 chủ đề từ danh sách tổng hợp */}
-      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 md:grid-cols-3">
-        {availableTopics.map((topicName, index) => {
-          // So khớp chính xác tên chủ đề để quyết định trạng thái checked và style viền nổi bật.
-          const checked = selectedTopic === topicName
-          const inputId = `${idPrefix}-topic-${index}`
-          return (
-            <label
-              key={topicName}
-              htmlFor={inputId}
-              className={cn(
-                'flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-sm transition-colors',
-                checked
-                  ? 'border-brand-primary bg-brand-primary/10 font-medium text-fg-primary'
-                  : 'border-line-subtle bg-surface-card text-fg-secondary hover:bg-surface-sunken'
-              )}
-            >
-              <input
-                id={inputId}
-                type="radio"
-                name={`${idPrefix}-topic`}
-                value={topicName}
-                checked={checked}
-                onChange={() => onSelectTopic(topicName)}
-                className="h-4 w-4 accent-brand-primary"
-              />
-              <span className="truncate">{topicName}</span>
-            </label>
-          )
-        })}
-      </div>
+      {/* Lưới radio button cho phép chọn duy nhất 1 chủ đề từ các chủ đề hiện có trong ngân hàng */}
+      {availableTopics.length > 0 ? (
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 md:grid-cols-3">
+          {availableTopics.map((topicName, index) => {
+            // So khớp chính xác tên chủ đề để quyết định trạng thái checked và style viền nổi bật.
+            const checked = selectedTopic === topicName
+            const inputId = `${idPrefix}-topic-${index}`
+            return (
+              <label
+                key={topicName}
+                htmlFor={inputId}
+                className={cn(
+                  'flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-sm transition-colors',
+                  checked
+                    ? 'border-brand-primary bg-brand-primary/10 font-medium text-fg-primary'
+                    : 'border-line-subtle bg-surface-card text-fg-secondary hover:bg-surface-sunken'
+                )}
+              >
+                <input
+                  id={inputId}
+                  type="radio"
+                  name={`${idPrefix}-topic`}
+                  value={topicName}
+                  checked={checked}
+                  onChange={() => onSelectTopic(topicName)}
+                  className="h-4 w-4 accent-brand-primary"
+                />
+                <span className="truncate">{topicName}</span>
+              </label>
+            )
+          })}
+        </div>
+      ) : (
+        <Text size="xs" tone="muted">
+          Ngân hàng này chưa có chủ đề nào. Hãy nhập chủ đề mới bên dưới rồi bấm &quot;Thêm &amp; chọn&quot;.
+        </Text>
+      )}
       {/* Vùng nhập chủ đề tùy chỉnh ngoài danh sách gợi ý */}
       <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
         <Input

@@ -1,18 +1,17 @@
 /**
  * @file DifficultyMixControl.tsx
- * @description Bộ điều khiển tối giản để thiết lập tỷ lệ % cơ cấu độ khó đề thi (Dễ / Trung bình / Khó):
- * vòng tròn SVG mini (72px) + thanh cơ cấu 3 đoạn kéo 2 mốc + 3 ô nhập % tự cân bằng tổng 100%
- * kèm đối chiếu tồn kho mềm theo ngân hàng câu hỏi.
+ * @description Bộ điều khiển cơ cấu độ khó đề thi theo **số câu trực tiếp** (`0..totalQuestions`):
+ * vòng tròn SVG mini (72px) + thanh cơ cấu 3 đoạn kéo 2 mốc (bước 1 câu) + 3 ô nhập số câu tự cân bằng
+ * tổng đúng bằng `totalQuestions`, kèm báo lỗi đỏ ngay khi vượt tồn kho của ngân hàng câu hỏi.
  */
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Input } from '@/components/ui/Input'
 import { cn } from '@/utils/cn'
 import {
-  percentFromSplitHandles,
-  rebalanceDifficultyPercent,
+  countsFromSplitHandles,
+  rebalanceDifficultyCounts,
   type DifficultyCounts,
   type DifficultyKey,
-  type DifficultyPercent,
 } from './difficulty-mix.utils'
 
 export interface DifficultyStock {
@@ -22,11 +21,10 @@ export interface DifficultyStock {
 }
 
 export interface DifficultyMixControlProps {
-  value: DifficultyPercent
   counts: DifficultyCounts
   totalQuestions: number
   stock?: DifficultyStock
-  onChange: (next: DifficultyPercent) => void
+  onChange: (next: DifficultyCounts) => void
 }
 
 const DONUT_RADIUS = 28
@@ -42,28 +40,27 @@ const TIERS: ReadonlyArray<{
   {
     key: 'easy',
     label: 'Dễ',
-    ariaLabel: 'Tỷ lệ câu Dễ',
+    ariaLabel: 'Số câu Dễ',
     countKey: 'easyCount',
     dotClass: 'bg-status-success-solid',
   },
   {
     key: 'medium',
     label: 'Trung bình',
-    ariaLabel: 'Tỷ lệ câu Trung bình',
+    ariaLabel: 'Số câu Trung bình',
     countKey: 'mediumCount',
     dotClass: 'bg-status-warning-solid',
   },
   {
     key: 'hard',
     label: 'Khó',
-    ariaLabel: 'Tỷ lệ câu Khó',
+    ariaLabel: 'Số câu Khó',
     countKey: 'hardCount',
     dotClass: 'bg-status-danger-solid',
   },
 ]
 
 export function DifficultyMixControl({
-  value,
   counts,
   totalQuestions,
   stock,
@@ -74,19 +71,25 @@ export function DifficultyMixControl({
   // Chỉ giữ chuỗi rỗng tạm cho ô đang focus khi người dùng xóa hết chữ số để gõ lại
   const [emptyDraftField, setEmptyDraftField] = useState<DifficultyKey | null>(null)
 
-  const h1 = value.easy
-  const h2 = value.easy + value.medium
-  // Khi cả 2 mốc chồng tại 100% (100/0/0), nâng mốc 1 lên trên để vẫn kéo ngược sang trái được
-  const overlapAtMax = h1 === 100 && h2 === 100
+  const safeTotal = Math.max(1, Math.min(64, Math.floor(Number.isFinite(totalQuestions) ? totalQuestions : 1) || 1))
+  const h1 = counts.easyCount
+  const h2 = counts.easyCount + counts.mediumCount
+  // Khi cả 2 mốc chồng tại max (total/0/0), nâng mốc 1 lên trên để vẫn kéo ngược sang trái được
+  const overlapAtMax = h1 === safeTotal && h2 === safeTotal
+
+  const pctOf = (n: number) => (n / safeTotal) * 100
+  const easyPct = pctOf(counts.easyCount)
+  const medPct = pctOf(counts.mediumCount)
+  const hardPct = pctOf(counts.hardCount)
 
   function updateHandleByClientX(handle: 1 | 2, clientX: number) {
     const rect = trackRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0) return
-    const pct = Math.round(((clientX - rect.left) / rect.width) * 100)
+    const pos = Math.round(((clientX - rect.left) / rect.width) * safeTotal)
     if (handle === 1) {
-      onChange(percentFromSplitHandles(Math.min(pct, h2), h2))
+      onChange(countsFromSplitHandles(Math.min(pos, h2), h2, safeTotal))
     } else {
-      onChange(percentFromSplitHandles(h1, Math.max(pct, h1)))
+      onChange(countsFromSplitHandles(h1, Math.max(pos, h1), safeTotal))
     }
   }
 
@@ -119,24 +122,24 @@ export function DifficultyMixControl({
     } else if (e.key === 'Home') {
       nextPos = handle === 1 ? 0 : h1
     } else if (e.key === 'End') {
-      nextPos = handle === 1 ? h2 : 100
+      nextPos = handle === 1 ? h2 : safeTotal
     }
     if (nextPos === null) return
 
     e.preventDefault()
     setEmptyDraftField(null)
     if (handle === 1) {
-      onChange(percentFromSplitHandles(Math.min(Math.max(0, nextPos), h2), h2))
+      onChange(countsFromSplitHandles(Math.min(Math.max(0, nextPos), h2), h2, safeTotal))
     } else {
-      onChange(percentFromSplitHandles(h1, Math.max(h1, Math.min(100, nextPos))))
+      onChange(countsFromSplitHandles(h1, Math.max(h1, Math.min(safeTotal, nextPos)), safeTotal))
     }
   }
 
-  const easyDash = ((value.easy / 100) * DONUT_CIRCUMFERENCE).toFixed(2)
-  const medDash = ((value.medium / 100) * DONUT_CIRCUMFERENCE).toFixed(2)
-  const hardDash = ((value.hard / 100) * DONUT_CIRCUMFERENCE).toFixed(2)
-  const medOffset = (-((value.easy / 100) * DONUT_CIRCUMFERENCE)).toFixed(2)
-  const hardOffset = (-(((value.easy + value.medium) / 100) * DONUT_CIRCUMFERENCE)).toFixed(2)
+  const easyDash = ((counts.easyCount / safeTotal) * DONUT_CIRCUMFERENCE).toFixed(2)
+  const medDash = ((counts.mediumCount / safeTotal) * DONUT_CIRCUMFERENCE).toFixed(2)
+  const hardDash = ((counts.hardCount / safeTotal) * DONUT_CIRCUMFERENCE).toFixed(2)
+  const medOffset = (-((counts.easyCount / safeTotal) * DONUT_CIRCUMFERENCE)).toFixed(2)
+  const hardOffset = (-(((counts.easyCount + counts.mediumCount) / safeTotal) * DONUT_CIRCUMFERENCE)).toFixed(2)
   const circStr = DONUT_CIRCUMFERENCE.toFixed(2)
 
   return (
@@ -149,21 +152,21 @@ export function DifficultyMixControl({
       <div className="relative mx-auto flex h-[72px] w-[72px] shrink-0 items-center justify-center sm:mx-0">
         <svg width="72" height="72" viewBox="0 0 72 72" className="-rotate-90" aria-hidden="true">
           <circle cx="36" cy="36" r={DONUT_RADIUS} fill="none" stroke="currentColor" strokeWidth="8" className="text-surface-sunken" />
-          {value.easy > 0 ? (
+          {counts.easyCount > 0 ? (
             <circle
               cx="36" cy="36" r={DONUT_RADIUS} fill="none" stroke="currentColor" strokeWidth="8"
               strokeDasharray={`${easyDash} ${circStr}`} strokeDashoffset="0"
               className="text-status-success-solid"
             />
           ) : null}
-          {value.medium > 0 ? (
+          {counts.mediumCount > 0 ? (
             <circle
               cx="36" cy="36" r={DONUT_RADIUS} fill="none" stroke="currentColor" strokeWidth="8"
               strokeDasharray={`${medDash} ${circStr}`} strokeDashoffset={medOffset}
               className="text-status-warning-solid"
             />
           ) : null}
-          {value.hard > 0 ? (
+          {counts.hardCount > 0 ? (
             <circle
               cx="36" cy="36" r={DONUT_RADIUS} fill="none" stroke="currentColor" strokeWidth="8"
               strokeDasharray={`${hardDash} ${circStr}`} strokeDashoffset={hardOffset}
@@ -172,18 +175,18 @@ export function DifficultyMixControl({
           ) : null}
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none">
-          <span className="text-sm font-bold tabular-nums text-fg-primary">{totalQuestions}</span>
+          <span className="text-sm font-bold tabular-nums text-fg-primary">{safeTotal}</span>
           <span className="mt-0.5 text-[10px] text-fg-muted">câu</span>
         </div>
       </div>
 
-      {/* Thanh kéo 3 đoạn 2 mốc + 3 ô nhập % */}
+      {/* Thanh kéo 3 đoạn 2 mốc theo đúng tổng số câu [0..totalQuestions] + 3 ô nhập số câu */}
       <div className="min-w-0 flex-1 space-y-3.5">
         <div ref={trackRef} className="relative isolate flex h-5 w-full items-center select-none touch-none">
           <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-sunken">
-            <div className="h-full bg-status-success-solid" style={{ width: `${value.easy}%` }} />
-            <div className="h-full bg-status-warning-solid" style={{ width: `${value.medium}%` }} />
-            <div className="h-full bg-status-danger-solid" style={{ width: `${value.hard}%` }} />
+            <div className="h-full bg-status-success-solid" style={{ width: `${easyPct}%` }} />
+            <div className="h-full bg-status-warning-solid" style={{ width: `${medPct}%` }} />
+            <div className="h-full bg-status-danger-solid" style={{ width: `${hardPct}%` }} />
           </div>
 
           <div
@@ -193,7 +196,7 @@ export function DifficultyMixControl({
             aria-valuemin={0}
             aria-valuemax={h2}
             aria-valuenow={h1}
-            style={{ left: `${h1}%` }}
+            style={{ left: `${pctOf(h1)}%` }}
             onPointerDown={(e) => handlePointerDown(1, e)}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -210,9 +213,9 @@ export function DifficultyMixControl({
             tabIndex={0}
             aria-label="Mốc chia Trung bình và Khó"
             aria-valuemin={h1}
-            aria-valuemax={100}
+            aria-valuemax={safeTotal}
             aria-valuenow={h2}
-            style={{ left: `${h2}%` }}
+            style={{ left: `${pctOf(h2)}%` }}
             onPointerDown={(e) => handlePointerDown(2, e)}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -230,9 +233,9 @@ export function DifficultyMixControl({
             const reqCount = counts[tier.countKey]
             const avail = stock?.[tier.countKey]
             const isShort = typeof avail === 'number' && reqCount > avail
-            const inputValue = emptyDraftField === tier.key ? '' : String(value[tier.key])
+            const inputValue = emptyDraftField === tier.key ? '' : String(reqCount)
 
-            const inputId = `difficulty-pct-${tier.key}`
+            const inputId = `difficulty-count-${tier.key}`
             return (
               <div key={tier.key} className="space-y-1">
                 <label htmlFor={inputId} className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary">
@@ -244,11 +247,13 @@ export function DifficultyMixControl({
                   size="sm"
                   type="number"
                   min={0}
-                  max={100}
+                  max={safeTotal}
                   step={1}
-                  rightIcon="%"
+                  rightIcon="câu"
                   aria-label={tier.ariaLabel}
                   aria-describedby={undefined}
+                  aria-invalid={isShort || undefined}
+                  className={cn(isShort && 'border-status-danger-fg focus-visible:ring-status-danger-fg')}
                   value={inputValue}
                   onChange={(e) => {
                     const raw = e.target.value
@@ -259,25 +264,25 @@ export function DifficultyMixControl({
                     const parsed = Number(raw)
                     if (!Number.isFinite(parsed)) return
                     setEmptyDraftField(null)
-                    onChange(rebalanceDifficultyPercent(value, tier.key, parsed))
+                    onChange(rebalanceDifficultyCounts(counts, tier.key, parsed, safeTotal))
                   }}
                   onBlur={() => {
                     if (emptyDraftField === tier.key) {
                       setEmptyDraftField(null)
-                      onChange(rebalanceDifficultyPercent(value, tier.key, 0))
+                      onChange(rebalanceDifficultyCounts(counts, tier.key, 0, safeTotal))
                     }
                   }}
                 />
                 <p
-                  className={cn('text-xs tabular-nums', isShort ? 'font-medium text-status-warning-fg' : 'text-fg-dim')}
-                  title={
-                    isShort
-                      ? `Ngân hàng hiện có ${avail} câu mức ${tier.label}; khi phát đề server sẽ tự bốc bù ngẫu nhiên từ mức khác.`
-                      : undefined
-                  }
+                  className={cn('text-xs tabular-nums', isShort ? 'font-semibold text-status-danger-fg' : 'text-fg-dim')}
                 >
-                  {typeof avail === 'number' ? `${reqCount} / ${avail} câu` : `${reqCount} câu`}
+                  {typeof avail === 'number' ? `${reqCount} / ${avail} câu` : `${reqCount} / ${safeTotal} câu`}
                 </p>
+                {isShort ? (
+                  <p role="alert" className="text-[11px] font-medium text-status-danger-fg">
+                    Vượt quá {avail} câu có sẵn
+                  </p>
+                ) : null}
               </div>
             )
           })}

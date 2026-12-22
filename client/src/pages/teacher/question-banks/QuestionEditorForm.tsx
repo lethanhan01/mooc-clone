@@ -55,8 +55,8 @@ export interface QuestionEditorFormProps {
   mode: 'create' | 'edit'
   /** Thông tin ngân hàng câu hỏi (môn học) mà câu hỏi trực thuộc. */
   bank: QuestionBankDto
-  /** Toàn bộ câu hỏi hiện có để tổng hợp gợi ý danh sách chủ đề cho `QuestionTopicFieldset`. */
-  allQuestions: QuestionResponse[]
+  /** Danh sách câu hỏi thuộc ngân hàng hiện tại để tổng hợp gợi ý chủ đề cho `QuestionTopicFieldset`. */
+  bankQuestions: QuestionResponse[]
   /** Dữ liệu câu hỏi gốc khi ở chế độ `'edit'`. */
   initialQuestion?: QuestionResponse
   /** Trạng thái loading của mutation gửi từ component cha nhằm khóa nút submit. */
@@ -73,14 +73,14 @@ export interface QuestionEditorFormProps {
  *
  * Thuật toán:
  * 1. Khởi tạo các state cục bộ từ `initialQuestion` (nếu `edit`) hoặc giá trị mặc định (nếu `create`).
- * 2. Tổng hợp `availableTopics` qua `getAvailableTopics(allQuestions, topic)` và tách `idPrefix` (`edit-q`/`create-q`).
+ * 2. Tổng hợp `availableTopics` qua `getAvailableTopics(bankQuestions, topic)` và tách `idPrefix` (`edit-q`/`create-q`).
  * 3. Đảo thứ tự hiển thị 2 khối `typeField` và `contentField`: ở chế độ `edit` ưu tiên hiện nội dung trước, ở `create` hiện loại câu hỏi trước.
  * 4. Khi submit: ủy quyền validate & build payload cho `validateAndBuildQuestionPayload`; nếu hợp lệ thì gắn thêm `bankId` và chỉ số `position = idx + 1` cho từng đáp án rồi gọi `onSubmitPayload`.
  */
 export function QuestionEditorForm({
   mode,
   bank,
-  allQuestions,
+  bankQuestions,
   initialQuestion,
   isSubmitting,
   onSubmitPayload,
@@ -100,8 +100,8 @@ export function QuestionEditorForm({
   const [options, setOptions] = useState(() => createOptionDrafts(initialQuestion?.options))
   const [errors, setErrors] = useState<QuestionFormErrors>({})
 
-  // Tính tập chủ đề gợi ý (mặc định + chủ đề từ toàn bộ câu hỏi + chủ đề đang chọn).
-  const availableTopics = getAvailableTopics(allQuestions, topic)
+  // Tính tập chủ đề gợi ý từ các câu hỏi trong riêng ngân hàng hiện tại + chủ đề đang chọn.
+  const availableTopics = getAvailableTopics(bankQuestions, topic)
   // Tiền tố ID HTML để đảm bảo không trùng `id`/`name` giữa chế độ tạo và sửa.
   const idPrefix = isEdit ? 'edit-q' : 'create-q'
 

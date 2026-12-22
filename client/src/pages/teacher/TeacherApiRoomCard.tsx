@@ -32,10 +32,12 @@ import { getRoomMonitorAction } from './room-monitor.utils'
  * Thuật toán:
  * 1. Xác định nút điều hướng duy nhất qua `getRoomMonitorAction(room.status)`:
  *    ẩn khi `WAITING`/`CANCELLED`, hiện "Giám sát" khi `RUNNING`, chuyển thành "Xem kết quả" khi `ENDED`.
- * 2. Luôn hiển thị liên kết "Chỉnh sửa" (`/teacher/rooms/:id/edit`); nhật ký phòng được tích hợp trong tab Log của `/monitor`.
+ * 2. Chỉ hiển thị liên kết "Chỉnh sửa" (`/teacher/rooms/:id/edit`) khi phòng chưa bắt đầu (`WAITING`);
+ *    phòng đã bắt đầu, kết thúc hoặc bị hủy sẽ ẩn nút chỉnh sửa. Nhật ký phòng tích hợp trong tab Log của `/monitor`.
  */
 export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>) {
   const monitorAction = getRoomMonitorAction(room.status)
+  const canEdit = room.status.toUpperCase() === 'WAITING'
 
   return (
     <Card as="article" className="border border-line-subtle bg-surface-card p-4 shadow-none transition-colors hover:border-line-default">
@@ -62,7 +64,9 @@ export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>)
               {monitorAction.label}
             </ButtonLink>
           ) : null}
-          <ButtonLink to={`/teacher/rooms/${room.id}/edit`} size="sm" variant="ghost">Chỉnh sửa</ButtonLink>
+          {canEdit ? (
+            <ButtonLink to={`/teacher/rooms/${room.id}/edit`} size="sm" variant="ghost">Chỉnh sửa</ButtonLink>
+          ) : null}
         </Flex>
       </Flex>
     </Card>

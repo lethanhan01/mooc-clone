@@ -17,7 +17,7 @@ export const LOG_FILTER_OPTIONS: Array<{ value: LogFilterGroup; label: string }>
   { value: 'presence', label: 'Kết nối (Online / Offline / Timeout)' },
   { value: 'answer', label: 'Chọn / đổi đáp án' },
   { value: 'exam', label: 'Bắt đầu / Nộp / Thu bài' },
-  { value: 'room', label: 'Vào / rời phòng chờ' },
+  { value: 'room', label: 'Vào / rời phòng' },
 ]
 
 /** Token mã sự kiện chính xác sau mốc thời gian (`] [ACTION]`) để tránh khớp nhầm tên sinh viên. */

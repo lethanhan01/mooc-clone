@@ -141,7 +141,7 @@ export default function StudentLiveExamPage() {
         hydratedRef.current = res.attemptId
       })
       .catch((err) => {
-        // Mở lại ref để người dùng có thể thử lại; báo lỗi và đưa về phòng chờ
+        // Mở lại ref để người dùng có thể thử lại; báo lỗi và đưa về trang phòng thi
         startedRoomRef.current = null
         toast.error(err instanceof Error ? err.message : 'Không thể khởi tạo lượt thi từ máy chủ')
         navigate(`/student/rooms/${room.id}/waiting`, { replace: true })
@@ -257,7 +257,7 @@ export default function StudentLiveExamPage() {
       loadingMessage="Đang đồng bộ đề thi từ máy chủ…"
       errorMessage="Không thể tải đề thi từ máy chủ"
       backTo={`/student/rooms/${roomId}/waiting`}
-      backLabel="Quay lại phòng chờ"
+      backLabel="Quay lại phòng thi"
       resultUrlForAttempt={resultUrlForAttempt}
       submitLabel={isPractice ? 'Nộp bài luyện tập' : 'Nộp bài'}
       confirmTitle={isPractice ? 'Nộp bài luyện tập?' : 'Nộp bài thi?'}

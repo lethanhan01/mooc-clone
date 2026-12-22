@@ -398,7 +398,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 
 - **Danh sách phòng thi:** lọc theo trạng thái (_Tất cả_, _Chờ thi_, _Đang thi_, _Đã kết thúc_) và tìm kiếm theo tên phòng, mã phòng hoặc tên giáo viên tạo phòng.
 - **Tạo phòng thi mới** (hỗ trợ tạo 1 phòng hoặc **tạo hàng loạt 1–20 phòng cùng lúc**, tự đánh mã `MÃ-01`, `MÃ-02`, ...):
-  - Cấu hình: Tên phòng, Mã phòng (tối đa 12 ký tự), Môn thi, Ngân hàng câu hỏi, Số câu hỏi mỗi đề (`1–64`), Chế độ (**Thi chính thức** / **Luyện tập**), Quyền truy cập (**Công khai** / **Riêng tư chỉ SV được gán**), Sức chứa (`>= 1`), Thời lượng làm bài (với **Thi chính thức**: `1–120` phút ở giao diện, `60–7200` giây ở máy chủ; với **Luyện tập**: tự động là **Không giới hạn thời gian**).
+  - Cấu hình: Tên phòng, Mã phòng (tối đa 12 ký tự), Môn thi, Ngân hàng câu hỏi, Số câu hỏi mỗi đề (`1–64`), Chế độ (**Thi chính thức** / **Luyện tập**), Quyền truy cập (**Công khai** / **Riêng tư chỉ SV được gán**), Sức chứa (`1–250` ở giao diện), Thời lượng làm bài (với **Thi chính thức**: `1–120` phút ở giao diện, `60–7200` giây ở máy chủ; với **Luyện tập**: tự động là **Không giới hạn thời gian**).
   - Giáo viên bắt buộc chọn **Số câu hỏi mỗi đề** (`1–64`): hệ thống tự chia đều thành số câu Dễ / Trung bình / Khó bằng nhau (chênh tối đa 1 câu nếu tổng không chia hết cho 3) và tự động random bộ đề riêng cho từng thí sinh khi vào thi. Nếu bỏ trống hoặc nhập sai chế độ (`EXAM`/`PRACTICE`), sai quyền truy cập (`PUBLIC`/`PRIVATE`) hoặc số phòng ngoài `1–20`, máy chủ báo lỗi trực tiếp để nhập lại.
   - Tạo xong tự động chuyển sang bước phân công sinh viên.
 - **Chỉnh sửa và xóa phòng thi:** có thể sửa mọi cấu hình (trừ Mã phòng cố định); có thể xóa phòng khi phòng đang **Chờ thi** hoặc **Đã kết thúc**.

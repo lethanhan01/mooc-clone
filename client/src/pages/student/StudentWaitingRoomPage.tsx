@@ -2,8 +2,8 @@
  * @file StudentWaitingRoomPage.tsx
  * @route `/student/rooms/:roomId/waiting`
  * (nằm trong `ProtectedRoute(allowedRoles=['student'])` + `DashboardLayout`).
- * @description Trang phòng chờ trước khi vào làm bài thi chính thức (`EXAM`) hoặc luyện tập (`PRACTICE`).
- * Hiển thị thông tin phòng, quy chế làm bài, trạng thái ghi danh chờ và kiểm tra điều kiện
+ * @description Trang thông tin và bắt đầu làm bài thi chính thức (`EXAM`) hoặc luyện tập (`PRACTICE`).
+ * Hiển thị thông tin phòng, quy chế làm bài và kiểm tra điều kiện
  * vào thi (trạng thái phòng, giới hạn vào muộn 50% thời lượng dựa trên `serverNow` và `startsAt`).
  *
  * Luồng giao tiếp & trạng thái:
@@ -13,14 +13,14 @@
  *   2. `useAcademicCatalogQuery()`: tra cứu thông tin môn học theo `room.subjectId`.
  *   3. `useMyAttemptsQuery()`: kiểm tra học sinh đã có lượt làm trong phòng này chưa (`existingAttempt`).
  * - Mutation sử dụng:
- *   1. `useJoinRoomMutation()` / `useLeaveRoomMutation()`: ghi danh vào/rời khỏi phòng chờ (`ROOM_JOIN_REQ` `0x14`).
+ *   1. `useJoinRoomMutation()`: tự động ghi danh khi học sinh bấm bắt đầu làm bài (`ROOM_JOIN_REQ` `0x14`).
  *   2. `useStartAttemptMutation()`: khởi tạo hoặc tiếp tục lượt thi (`EXAM_START_REQ` `0x20`).
  * - Sự kiện realtime (`gatewayClient.onBroadcast`): lắng nghe `EXAM_STARTED` và `ROOM_OPENED`
  *   của đúng phòng để hiện thông báo ngay và làm mới query `queryKeys.rooms.detail(roomId)`.
  * - Lưu ý thực tế mã nguồn: trang hiện **không** dùng `setInterval` để hiển thị đồng hồ đếm ngược từng giây;
  *   việc cập nhật trạng thái mở/đóng phòng dựa vào broadcast mở phòng và adaptive polling của `useRoomDetailQuery`.
  */
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CalendarClock, Clock, Shield } from 'lucide-react'
@@ -36,7 +36,6 @@ import {
   roomService,
   useAcademicCatalogQuery,
   useJoinRoomMutation,
-  useLeaveRoomMutation,
   useMyAttemptsQuery,
   useRoomDetailQuery,
   useStartAttemptMutation,
@@ -48,10 +47,10 @@ import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/roo
 import { toast } from '@/utils/toast'
 
 /**
- * Component trang Phòng chờ thi của học sinh.
+ * Component trang thông tin và bắt đầu làm bài thi của học sinh.
  *
  * @returns Bố cục 2 cột trên màn hình lớn (`lg:`): cột trái hiển thị tiêu đề phòng,
- * nút hành động theo trạng thái (Vào/Rời phòng chờ, Bắt đầu/Tiếp tục làm bài, Xem lịch sử thi),
+ * nút hành động theo trạng thái (Bắt đầu/Tiếp tục làm bài, Xem lịch sử thi),
  * các banner thông báo/hướng dẫn; cột phải hiển thị thông tin cấu hình và badge trạng thái phòng.
  */
 export default function StudentWaitingRoomPage() {
@@ -59,22 +58,19 @@ export default function StudentWaitingRoomPage() {
   const { roomId = '' } = useParams()
   const numericRoomId = Number(roomId)
   const queryClient = useQueryClient()
-  // Dùng `username` hiện tại để kiểm tra thí sinh đã nằm trong `participantUsernames` của phòng chưa
+  // Dùng `username` hiện tại để gửi heartbeat nếu thí sinh đã ghi danh phòng EXAM
   const currentUsername = useAuthStore((s) => s.user?.username ?? '')
   // Query chi tiết phòng kèm adaptive polling (2s ở WAITING, 3s ở RUNNING)
   const { data: room, isLoading } = useRoomDetailQuery(roomId, { polling: true })
   const { data: catalog } = useAcademicCatalogQuery()
   const { data: myAttempts } = useMyAttemptsQuery()
   const joinRoomMutation = useJoinRoomMutation()
-  const leaveRoomMutation = useLeaveRoomMutation()
   const startAttemptMutation = useStartAttemptMutation()
   const startSession = useExamStore((s) => s.startSession)
   const navigate = useNavigate()
-  // Cờ cục bộ giúp UI đổi nhãn nút Vào/Rời phòng chờ tức thì trước khi query kịp refetch xong
-  const [joinedWaiting, setJoinedWaiting] = useState(false)
 
-  // Gửi heartbeat định kỳ 15s khi thí sinh đã ghi danh phòng chờ/phòng thi EXAM
-  const canPing = Boolean(room?.id && room.mode !== 'PRACTICE' && room.status.toUpperCase() !== 'ENDED' && (joinedWaiting || (currentUsername && room.participantUsernames?.includes(currentUsername))))
+  // Gửi heartbeat định kỳ 15s khi thí sinh đã ghi danh phòng thi EXAM
+  const canPing = Boolean(room?.id && room.mode !== 'PRACTICE' && room.status.toUpperCase() !== 'ENDED' && currentUsername && room.participantUsernames?.includes(currentUsername))
   useEffect(() => {
     const rid = room?.id ?? numericRoomId
     if (!canPing || !Number.isInteger(rid) || rid <= 0) return
@@ -102,7 +98,7 @@ export default function StudentWaitingRoomPage() {
   }, [room?.id, numericRoomId, roomId, queryClient])
 
   // Trạng thái đang tải hoặc không tìm thấy phòng thi
-  if (isLoading) return <PageStateCard message="Đang tải thông tin phòng chờ thi..." backTo="/student/dashboard" backLabel="Quay lại" />
+  if (isLoading) return <PageStateCard message="Đang tải thông tin phòng thi..." backTo="/student/dashboard" backLabel="Quay lại" />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi" backTo="/student/dashboard" backLabel="Quay lại khóa học của tôi" />
 
   // Suy dẫn các cờ trạng thái và quyền vào thi từ dữ liệu phòng + lịch sử làm bài của học sinh
@@ -111,8 +107,6 @@ export default function StudentWaitingRoomPage() {
   const isPractice = room.mode === 'PRACTICE'
   const isEnded = statusUpper === 'ENDED' || statusUpper === 'CANCELLED'
   const isWaiting = statusUpper === 'WAITING'
-  // Học sinh được xem là đã có mặt trong phòng chờ nếu cờ local bật hoặc username có trong danh sách server trả về
-  const isParticipant = joinedWaiting || Boolean(currentUsername && room.participantUsernames?.includes(currentUsername))
 
   // Kiểm tra học sinh đã từng bắt đầu/nộp bài trong phòng này chưa (dùng cho quy tắc vào muộn và nhãn nút)
   const existingAttempt = myAttempts?.items.find((a) => a.roomId === room.id)
@@ -135,31 +129,6 @@ export default function StudentWaitingRoomPage() {
     room.durationSeconds > 0 &&
     Number.isFinite(startsMs) &&
     2 * (serverNowMs - startsMs) > room.durationSeconds * 1000
-
-  /**
-   * Bật/tắt trạng thái ghi danh có mặt trong phòng chờ khi phòng đang ở trạng thái `WAITING`.
-   *
-   * @returns `Promise<void>` (gọi `leaveRoomMutation` nếu đã tham gia, ngược lại `joinRoomMutation`,
-   * cập nhật cờ local `joinedWaiting` và hiển thị toast).
-   */
-  async function toggleWaitingPresence() {
-    if (!room) return
-    try {
-      if (isParticipant) {
-        // Đã ghi danh -> gửi yêu cầu rời phòng chờ (`ROOM_JOIN_REQ` kèm `action: 'leave'`)
-        await leaveRoomMutation.mutateAsync(room.id)
-        setJoinedWaiting(false)
-        toast.info(`Đã rời phòng chờ #${room.id}`)
-      } else {
-        // Chưa ghi danh -> gửi yêu cầu vào phòng chờ (`ROOM_JOIN_REQ`)
-        await joinRoomMutation.mutateAsync(room.id)
-        setJoinedWaiting(true)
-        toast.success(`Đã ghi danh vào phòng chờ #${room.id}`)
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái phòng chờ')
-    }
-  }
 
   /**
    * Xử lý bấm nút vào làm bài thi / tiếp tục làm bài / vào luyện tập.
@@ -232,19 +201,11 @@ export default function StudentWaitingRoomPage() {
             <ButtonLink to="/student/dashboard" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
               Quay lại
             </ButtonLink>
-            {/* Chuỗi điều kiện chọn nút hành động: Đã đóng -> Xem lịch sử; Đang chờ -> Vào/Rời phòng chờ; Quá hạn -> Badge cảnh báo; Hợp lệ -> Vào làm bài */}
+            {/* Chuỗi điều kiện chọn nút hành động: Đã đóng -> Xem lịch sử; Chưa mở -> Badge; Quá hạn -> Badge cảnh báo; Hợp lệ -> Vào làm bài */}
             {isEnded ? (
               <ButtonLink to="/student/history" variant="outline" size="md">Xem lịch sử thi</ButtonLink>
             ) : isWaiting ? (
-              <Button
-                type="button"
-                variant={isParticipant ? 'outline' : 'primary'}
-                size="md"
-                disabled={joinRoomMutation.isPending || leaveRoomMutation.isPending}
-                onClick={() => void toggleWaitingPresence()}
-              >
-                {isParticipant ? 'Rời phòng chờ' : 'Vào phòng chờ'}
-              </Button>
+              <Badge tone="warning" size="md">Chưa tới giờ mở</Badge>
             ) : isLateForExam ? (
               <Badge tone="danger" size="md">Đã quá hạn vào thi</Badge>
             ) : (
@@ -265,7 +226,7 @@ export default function StudentWaitingRoomPage() {
         {isWaiting ? (
           <InfoNoticeBanner title="Phòng thi chưa mở">
             <Text size="sm" className="block">
-              Phòng thi sẽ tự động mở lúc <strong>{formatDateTime(room.startsAt)}</strong>. Bạn có thể bấm <strong>Vào phòng chờ</strong> trước và chờ đồng hồ tự kích hoạt.
+              Phòng thi sẽ tự động mở lúc <strong>{formatDateTime(room.startsAt)}</strong>.
             </Text>
           </InfoNoticeBanner>
         ) : null}

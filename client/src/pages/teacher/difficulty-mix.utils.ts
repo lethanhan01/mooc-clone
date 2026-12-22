@@ -128,3 +128,74 @@ export function percentFromSplitHandles(handle1: number, handle2: number): Diffi
   const h2 = Math.max(h1, clampInt(handle2, 0, 100))
   return { easy: h1, medium: h2 - h1, hard: 100 - h2 }
 }
+
+/**
+ * Quy đổi tỷ lệ/trọng số hiện tại sang số câu nguyên có tổng đúng bằng `total` (`[1, 64]`).
+ * Nếu tổng số câu gốc <= 0 thì dùng mặc định 50/30/20.
+ */
+export function rescaleDifficultyCounts(current: DifficultyCounts, nextTotal: number): DifficultyCounts {
+  const safeTotal = Math.max(1, Math.min(64, Math.floor(Number.isFinite(nextTotal) ? nextTotal : 1) || 1))
+  const [easyCount, mediumCount, hardCount] = distributeByLargestRemainder(safeTotal, [
+    current.easyCount,
+    current.mediumCount,
+    current.hardCount,
+  ])
+  return { easyCount, mediumCount, hardCount }
+}
+
+/**
+ * Cập nhật số câu của 1 mức độ khó trong `[0..total]` và tự cân bằng sang mức kế cận trước
+ * rồi mới tràn sang mức thứ 3 để tổng luôn bằng đúng `total`.
+ */
+export function rebalanceDifficultyCounts(
+  current: DifficultyCounts,
+  field: DifficultyKey,
+  nextValue: number,
+  total: number
+): DifficultyCounts {
+  const safeTotal = Math.max(1, Math.min(64, Math.floor(Number.isFinite(total) ? total : 1) || 1))
+  const target = clampInt(nextValue, 0, safeTotal)
+  const fieldKey: keyof DifficultyCounts =
+    field === 'easy' ? 'easyCount' : field === 'medium' ? 'mediumCount' : 'hardCount'
+  const delta = target - current[fieldKey]
+  let { easyCount, mediumCount, hardCount } = current
+
+  if (field === 'easy') {
+    easyCount = target
+    mediumCount -= delta
+    if (mediumCount < 0) {
+      hardCount += mediumCount
+      mediumCount = 0
+    }
+  } else if (field === 'medium') {
+    mediumCount = target
+    hardCount -= delta
+    if (hardCount < 0) {
+      easyCount += hardCount
+      hardCount = 0
+    }
+  } else {
+    hardCount = target
+    mediumCount -= delta
+    if (mediumCount < 0) {
+      easyCount += mediumCount
+      mediumCount = 0
+    }
+  }
+
+  return {
+    easyCount: Math.max(0, easyCount),
+    mediumCount: Math.max(0, mediumCount),
+    hardCount: Math.max(0, hardCount),
+  }
+}
+
+/**
+ * Chuyển vị trí 2 mốc kéo trên thanh cơ cấu `[0..total]` (`handle1 <= handle2`) sang số câu nguyên 3 mức.
+ */
+export function countsFromSplitHandles(handle1: number, handle2: number, total: number): DifficultyCounts {
+  const safeTotal = Math.max(1, Math.min(64, Math.floor(Number.isFinite(total) ? total : 1) || 1))
+  const h1 = clampInt(handle1, 0, safeTotal)
+  const h2 = Math.max(h1, clampInt(handle2, 0, safeTotal))
+  return { easyCount: h1, mediumCount: h2 - h1, hardCount: safeTotal - h2 }
+}

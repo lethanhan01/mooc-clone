@@ -9,7 +9,7 @@
  * API / TanStack Query / Mutation sử dụng:
  * - `useBankDetailQuery(bankId)` -> gọi `BANK_LIST_REQ` lấy thông tin môn/ngân hàng.
  * - `useQuestionDetailQuery(questionId)` -> gọi `ROOM_LIST_REQ` (`questionId`) lấy nội dung và đáp án gốc.
- * - `useQuestionsListQuery()` -> lấy toàn bộ câu hỏi nhằm tổng hợp gợi ý chủ đề.
+ * - `useQuestionsByBankQuery(bankId)` -> lấy câu hỏi thuộc riêng ngân hàng này nhằm tổng hợp gợi ý chủ đề.
  * - `useUpdateQuestionMutation()` -> gọi `BANK_MUTATE_REQ` (`action: 'update-question'`) khi người dùng lưu.
  *
  * Sự kiện realtime liên quan:
@@ -20,7 +20,7 @@ import { PageStateCard } from '@/components/shared/PageStateCard'
 import {
   useBankDetailQuery,
   useQuestionDetailQuery,
-  useQuestionsListQuery,
+  useQuestionsByBankQuery,
   useUpdateQuestionMutation,
 } from '@/api'
 import { QuestionEditorForm } from './QuestionEditorForm'
@@ -32,16 +32,16 @@ import { QuestionEditorForm } from './QuestionEditorForm'
  * @returns `PageStateCard` khi đang tải/không tìm thấy, hoặc `QuestionEditorForm` (`mode="edit"`) có `key={question.id}`.
  *
  * Thuật toán:
- * 1. Tải song song `bank`, `question`, và `allQuestions`.
+ * 1. Tải song song `bank`, `question`, và danh sách câu hỏi thuộc riêng `bankId`.
  * 2. Gắn `key={question.id}` lên `QuestionEditorForm` để React tự reset toàn bộ state form nếu người dùng chuyển route từ câu hỏi này sang câu hỏi khác.
  * 3. Truyền `updateQuestionMutation.mutateAsync({ id: question.id, payload })` làm callback lưu dữ liệu.
  */
 export default function TeacherQuestionEditPage() {
   const { bankId = '', questionId = '' } = useParams()
-  // Tải đồng thời ngân hàng cha, câu hỏi mục tiêu và toàn bộ câu hỏi (để lấy gợi ý chủ đề).
+  // Tải đồng thời ngân hàng cha, câu hỏi mục tiêu và các câu hỏi trong cùng ngân hàng (để gợi ý chủ đề).
   const { data: bank, isLoading: isBankLoading } = useBankDetailQuery(bankId)
   const { data: question, isLoading: isQuestionLoading } = useQuestionDetailQuery(questionId)
-  const { data: allQuestions = [] } = useQuestionsListQuery()
+  const { data: fetchedQuestions = [] } = useQuestionsByBankQuery(bankId)
   const updateQuestionMutation = useUpdateQuestionMutation()
 
   if (isBankLoading || isQuestionLoading) {
@@ -51,13 +51,15 @@ export default function TeacherQuestionEditPage() {
     return <PageStateCard message="Không tìm thấy câu hỏi." backTo={`/teacher/question-banks/${bankId}`} />
   }
 
+  const bankQuestions = bank.questions?.length ? bank.questions : fetchedQuestions
+
   return (
     /* key={question.id} ép mount lại form khi điều hướng sang chỉnh sửa câu hỏi khác */
     <QuestionEditorForm
       key={question.id}
       mode="edit"
       bank={bank}
-      allQuestions={allQuestions}
+      bankQuestions={bankQuestions}
       initialQuestion={question}
       isSubmitting={updateQuestionMutation.isPending}
       onSubmitPayload={(payload) => updateQuestionMutation.mutateAsync({ id: question.id, payload })}
