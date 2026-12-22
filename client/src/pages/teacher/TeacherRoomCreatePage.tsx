@@ -23,6 +23,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Form, FormField } from '@/components/ui/Form'
 import { Input } from '@/components/ui/Input'
@@ -252,7 +253,7 @@ export default function TeacherRoomCreatePage() {
     }
   }
 
-  if (isEdit && isExistingLoading) return <PageStateCard message="Đang tải cấu hình phòng thi..." />
+  if (isEdit && isExistingLoading) return <PageStateCard message="Đang tải cấu hình phòng thi..." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   if (isEdit && !existing) {
     return <PageStateCard message="Không tìm thấy phòng thi để chỉnh sửa." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
@@ -265,13 +266,18 @@ export default function TeacherRoomCreatePage() {
 
   return (
     <Card as="article" className="space-y-6 rounded-2xl border-line-subtle bg-surface-card p-6 shadow-none sm:p-8">
-      <header>
-        <Heading level={1} className="text-xl font-extrabold sm:text-2xl">
-          {isEdit ? `Chỉnh sửa phòng thi · #${existing?.id}` : 'Tạo phòng thi mới'}
-        </Heading>
-        <Text size="sm" tone="muted" className="mt-1">
-          Mã phòng tự động cấp theo ID trong CSDL. Phòng tự động mở đúng thời gian bắt đầu và đóng đúng thời gian kết thúc.
-        </Text>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <Heading level={1} className="text-xl font-extrabold sm:text-2xl">
+            {isEdit ? `Chỉnh sửa phòng thi · #${existing?.id}` : 'Tạo phòng thi mới'}
+          </Heading>
+          <Text size="sm" tone="muted" className="mt-1">
+            Mã phòng tự động cấp theo ID trong CSDL. Phòng tự động mở đúng thời gian bắt đầu và đóng đúng thời gian kết thúc.
+          </Text>
+        </div>
+        <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
+          Quay lại
+        </ButtonLink>
       </header>
 
       <Form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-5">

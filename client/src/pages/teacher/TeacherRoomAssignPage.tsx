@@ -20,6 +20,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
@@ -78,7 +79,7 @@ export default function TeacherRoomAssignPage() {
     }
   }, [room, syncedRoomId])
 
-  if (isRoomLoading) return <PageStateCard message="Đang tải thông tin phòng thi..." />
+  if (isRoomLoading) return <PageStateCard message="Đang tải thông tin phòng thi..." backTo="/teacher/rooms" backLabel="Về phòng thi" />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi." backTo="/teacher/rooms" backLabel="Về phòng thi" />
 
   // Lọc không phân biệt chữ hoa/thường theo Họ tên hoặc MSSV (username).
@@ -151,9 +152,14 @@ export default function TeacherRoomAssignPage() {
 
   return (
     <div className="space-y-4">
-      <header>
-        <Heading level={1} className="text-lg font-bold">Phân sinh viên vào phòng · #{room.id}</Heading>
-        <Text size="sm" tone="muted">{room.name} · {room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'} · chọn từ danh sách đã import hoặc nhập file Excel (.xlsx) cho phòng này</Text>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <Heading level={1} className="text-lg font-bold">Phân sinh viên vào phòng · #{room.id}</Heading>
+          <Text size="sm" tone="muted">{room.name} · {room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'} · chọn từ danh sách đã import hoặc nhập file Excel (.xlsx) cho phòng này</Text>
+        </div>
+        <ButtonLink to="/teacher/rooms" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
+          Quay lại
+        </ButtonLink>
       </header>
       {/* Khối 1: Chọn thủ công từng sinh viên từ danh sách hiện có trong CSDL SQLite */}
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">

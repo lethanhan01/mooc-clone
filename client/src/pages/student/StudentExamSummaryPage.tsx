@@ -15,7 +15,7 @@
  * - Sự kiện realtime: trang này không đăng ký broadcast/push nào.
  */
 import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
-import { Bookmark } from 'lucide-react'
+import { ArrowLeft, Bookmark } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading } from '@/components/ui/Typography'
@@ -71,8 +71,8 @@ export default function StudentExamSummaryPage() {
             Đánh dấu trang này
           </Button>
         </div>
-        <ButtonLink to="/student/dashboard" variant="primary" size="sm">
-          Báo cáo
+        <ButtonLink to="/student/dashboard" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
+          Quay lại
         </ButtonLink>
       </header>
 

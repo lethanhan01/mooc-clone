@@ -8,7 +8,7 @@
  * - Vẫn duy trì `<ErrorBoundary>` và `<Suspense fallback={<PageLoader />}>` để bắt lỗi an toàn khi render `StudentLiveExamPage`.
  */
 import { Suspense } from 'react'
-import { Outlet } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import { PageLoader } from '@/components/shared/Spinner'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 
@@ -18,10 +18,11 @@ import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
  * @returns Container toàn màn hình chứa route con (`StudentLiveExamPage`) qua `<Outlet />`.
  */
 export default function ExamLayout() {
+  const { pathname, search } = useLocation()
   return (
     <div className="min-h-screen bg-bg-base text-text-primary">
       {/* Bảo vệ màn hình làm bài khỏi lỗi runtime bất ngờ và hiển thị spinner khi đang nạp chunk lazy */}
-      <ErrorBoundary>
+      <ErrorBoundary resetKeys={[pathname, search]}>
         <Suspense fallback={<PageLoader />}>
           <Outlet />
         </Suspense>

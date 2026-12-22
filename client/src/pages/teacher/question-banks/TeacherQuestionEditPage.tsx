@@ -44,7 +44,9 @@ export default function TeacherQuestionEditPage() {
   const { data: allQuestions = [] } = useQuestionsListQuery()
   const updateQuestionMutation = useUpdateQuestionMutation()
 
-  if (isBankLoading || isQuestionLoading) return <PageStateCard message="Đang tải thông tin câu hỏi..." />
+  if (isBankLoading || isQuestionLoading) {
+    return <PageStateCard message="Đang tải thông tin câu hỏi..." backTo={`/teacher/question-banks/${bankId}`} />
+  }
   if (!bank || !question) {
     return <PageStateCard message="Không tìm thấy câu hỏi." backTo={`/teacher/question-banks/${bankId}`} />
   }

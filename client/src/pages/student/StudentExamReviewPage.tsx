@@ -16,6 +16,7 @@
  * - Sự kiện realtime: trang này không đăng ký broadcast/push nào.
  */
 import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
@@ -52,7 +53,13 @@ export default function StudentExamReviewPage() {
 
   // Trạng thái đang tải dữ liệu từ server
   if (isResultLoading) {
-    return <PageStateCard message="Đang tải chi tiết bài làm..." />
+    return (
+      <PageStateCard
+        message="Đang tải chi tiết bài làm..."
+        backTo={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`}
+        backLabel="Quay lại"
+      />
+    )
   }
 
   // Không có dữ liệu kết quả (thiếu `attemptId`, lỗi hoặc server không tìm thấy)
@@ -77,14 +84,24 @@ export default function StudentExamReviewPage() {
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 pb-2">
       {/* Tiêu đề trang kèm điểm thang 10 và tỷ lệ số câu đúng trên tổng số câu */}
-      <header className="space-y-1">
-        <Heading level={1} className="text-2xl font-extrabold">
-          Xem lại bài làm chi tiết
-        </Heading>
-        <Text size="sm" tone="muted">
-          {room?.name ?? result.roomName ?? 'Phòng thi'} · Điểm {result.score10.toFixed(1)}/10 ·{' '}
-          {result.correctCount}/{result.totalQuestions} đúng
-        </Text>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1">
+          <Heading level={1} className="text-2xl font-extrabold">
+            Xem lại bài làm chi tiết
+          </Heading>
+          <Text size="sm" tone="muted">
+            {room?.name ?? result.roomName ?? 'Phòng thi'} · Điểm {result.score10.toFixed(1)}/10 ·{' '}
+            {result.correctCount}/{result.totalQuestions} đúng
+          </Text>
+        </div>
+        <ButtonLink
+          to={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`}
+          variant="outline"
+          size="sm"
+          leftIcon={<ArrowLeft size={14} />}
+        >
+          Quay lại
+        </ButtonLink>
       </header>
 
       {/* Danh sách chi tiết từng câu hỏi đã chấm */}

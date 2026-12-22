@@ -115,7 +115,7 @@ export default function TeacherRoomMonitorPage() {
   )
 
   if (isRoomLoading || isResultsLoading) {
-    return <PageStateCard message="Đang tải dữ liệu giám sát & kết quả phòng thi..." />
+    return <PageStateCard message="Đang tải dữ liệu giám sát & kết quả phòng thi..." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
   if (isRoomError) {
     return <PageStateCard message={`Không thể tải dữ liệu phòng thi #${roomId}. Vui lòng thử lại.`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />

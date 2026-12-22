@@ -271,7 +271,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     return (
       <PageStateCard
         message={isError && errorMessage ? errorMessage : loadingMessage}
-        backTo={isError || !isLoading ? backTo : undefined}
+        backTo={backTo}
         backLabel={backLabel}
       />
     )

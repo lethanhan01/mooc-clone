@@ -51,7 +51,7 @@ export default function TeacherStudentAttemptDetailPage() {
     })
   }, [result])
 
-  if (isRoomLoading || isResultLoading) return <PageStateCard message="Đang tải chi tiết bài làm của sinh viên..." />
+  if (isRoomLoading || isResultLoading) return <PageStateCard message="Đang tải chi tiết bài làm của sinh viên..." backTo={backUrl} backLabel="Quay lại bảng điểm" />
   if (!result) return <PageStateCard message="Không tìm thấy kết quả bài làm của sinh viên." backTo={backUrl} backLabel="Quay lại bảng điểm" />
   if (result.roomId && Number(roomId) > 0 && result.roomId !== Number(roomId)) {
     return <PageStateCard message="Bài làm này không thuộc phòng thi hiện tại." backTo={backUrl} backLabel="Quay lại bảng điểm" />

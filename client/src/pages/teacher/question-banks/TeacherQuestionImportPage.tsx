@@ -18,12 +18,14 @@
  */
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { ExcelFileUpload } from '@/components/shared/ExcelFileUpload'
+import { PageStateCard } from '@/components/shared/PageStateCard'
 import { useBankDetailQuery, useImportBankQuestionsMutation } from '@/api'
 import { downloadQuestionSampleExcel, parseQuestionExcelFileDetailed } from '@/utils/excel'
 import { toast } from '@/utils/toast'
@@ -69,15 +71,11 @@ export default function TeacherQuestionImportPage() {
   const [fileError, setFileError] = useState<string | null>(null)
 
   if (isLoading) {
-    return (
-      <Card as="section" className="p-6 text-center shadow-none">
-        <Text tone="muted">Đang tải ngân hàng câu hỏi...</Text>
-      </Card>
-    )
+    return <PageStateCard message="Đang tải ngân hàng câu hỏi..." backTo="/teacher/question-banks" backLabel="Quay lại danh sách" />
   }
 
   if (!bank) {
-    return <Text tone="muted">Không tìm thấy ngân hàng câu hỏi.</Text>
+    return <PageStateCard message="Không tìm thấy ngân hàng câu hỏi." backTo="/teacher/question-banks" backLabel="Quay lại danh sách" />
   }
 
   /**
@@ -139,13 +137,18 @@ export default function TeacherQuestionImportPage() {
 
   return (
     <div className="space-y-4">
-      <header>
-        <Heading level={1} className="text-lg font-bold">
-          Nhập nhanh câu hỏi từ Excel (.xlsx)
-        </Heading>
-        <Text size="sm" tone="muted">
-          Môn: {bank.subjectCode} — {bank.subjectName} · Chỉ hỗ trợ file Excel (.xlsx), kiểm tra toàn bộ file (all-or-nothing)
-        </Text>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <Heading level={1} className="text-lg font-bold">
+            Nhập nhanh câu hỏi từ Excel (.xlsx)
+          </Heading>
+          <Text size="sm" tone="muted">
+            Môn: {bank.subjectCode} — {bank.subjectName} · Chỉ hỗ trợ file Excel (.xlsx), kiểm tra toàn bộ file (all-or-nothing)
+          </Text>
+        </div>
+        <ButtonLink to={`/teacher/question-banks/${bank.id}`} variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
+          Quay lại
+        </ButtonLink>
       </header>
 
       <Card as="section" className="space-y-3 border border-line-subtle bg-surface-card p-4 shadow-none">

@@ -20,7 +20,7 @@
  */
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Download, FileUp, Pencil, Plus } from 'lucide-react'
+import { ArrowLeft, Download, FileUp, Pencil, Plus } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table'
 import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
@@ -94,7 +94,9 @@ export default function TeacherQuestionBankDetailPage() {
   const bankQuestions = bank?.questions?.length ? bank.questions : fetchedQuestions
   const description = metaDraft?.bankId === bankId ? metaDraft.description : (bank?.description ?? '')
 
-  if (isBankLoading || isQuestionsLoading) return <PageStateCard message="Đang tải chi tiết bộ câu hỏi..." />
+  if (isBankLoading || isQuestionsLoading) {
+    return <PageStateCard message="Đang tải chi tiết bộ câu hỏi..." backTo="/teacher/question-banks" backLabel="Quay lại danh sách" />
+  }
   if (!bank) {
     return <PageStateCard message="Không tìm thấy bộ câu hỏi." backTo="/teacher/question-banks" backLabel="Quay lại danh sách" />
   }
@@ -159,6 +161,7 @@ export default function TeacherQuestionBankDetailPage() {
           </Form>
         </div>
         <div className="flex flex-wrap gap-2">
+          <ButtonLink to="/teacher/question-banks" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>Quay lại</ButtonLink>
           <Button
             type="button"
             variant="outline"

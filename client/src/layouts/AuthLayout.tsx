@@ -9,7 +9,7 @@
  *   và hiển thị loader trong khi tải chunk lazy của `LoginPage` / `RegisterPage`.
  */
 import { Suspense } from 'react'
-import { Outlet, Link } from 'react-router-dom'
+import { Outlet, Link, useLocation } from 'react-router-dom'
 import { GraduationCap } from 'lucide-react'
 import { PageLoader } from '@/components/shared/Spinner'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
@@ -20,6 +20,7 @@ import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
  * @returns Cây JSX gồm header thương hiệu và container căn giữa chứa route con qua `<Outlet />`.
  */
 export default function AuthLayout() {
+  const { pathname, search } = useLocation()
   return (
     <div className="min-h-screen bg-bg-base text-text-primary flex flex-col relative">
       {/* Thanh đầu trang công khai với logo quay về trang đăng nhập */}
@@ -36,7 +37,7 @@ export default function AuthLayout() {
       <main className="flex-1 flex flex-col justify-center py-8 sm:px-6 lg:px-8">
         <div className="sm:mx-auto sm:w-full sm:max-w-lg px-4">
           {/* ErrorBoundary ngăn lỗi ở trang con làm sập toàn bộ khung AuthLayout */}
-          <ErrorBoundary>
+          <ErrorBoundary resetKeys={[pathname, search]}>
             {/* Suspense hiển thị PageLoader khi trình duyệt đang nạp lazy chunk của trang con */}
             <Suspense fallback={<PageLoader />}>
               <Outlet />

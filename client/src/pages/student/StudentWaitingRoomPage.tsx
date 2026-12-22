@@ -23,7 +23,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarClock, Clock, ListChecks, Shield } from 'lucide-react'
+import { ArrowLeft, CalendarClock, Clock, ListChecks, Shield } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
@@ -102,7 +102,7 @@ export default function StudentWaitingRoomPage() {
   }, [room?.id, numericRoomId, roomId, queryClient])
 
   // Trạng thái đang tải hoặc không tìm thấy phòng thi
-  if (isLoading) return <PageStateCard message="Đang tải thông tin phòng chờ thi..." />
+  if (isLoading) return <PageStateCard message="Đang tải thông tin phòng chờ thi..." backTo="/student/dashboard" backLabel="Quay lại" />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi" backTo="/student/dashboard" backLabel="Quay lại khóa học của tôi" />
 
   // Suy dẫn các cờ trạng thái và quyền vào thi từ dữ liệu phòng + lịch sử làm bài của học sinh
@@ -228,11 +228,14 @@ export default function StudentWaitingRoomPage() {
               #{room.id} · {subject ? `${subject.code} · ${subject.name}` : room.topic || 'Phòng thi'}
             </Text>
           </div>
-          {/* Chuỗi điều kiện chọn nút hành động: Đã đóng -> Xem lịch sử; Đang chờ -> Vào/Rời phòng chờ; Quá hạn -> Badge cảnh báo; Hợp lệ -> Vào làm bài */}
-          {isEnded ? (
-            <ButtonLink to="/student/history" variant="outline" size="md">Xem lịch sử thi</ButtonLink>
-          ) : isWaiting ? (
-            <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ButtonLink to="/student/dashboard" variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
+              Quay lại
+            </ButtonLink>
+            {/* Chuỗi điều kiện chọn nút hành động: Đã đóng -> Xem lịch sử; Đang chờ -> Vào/Rời phòng chờ; Quá hạn -> Badge cảnh báo; Hợp lệ -> Vào làm bài */}
+            {isEnded ? (
+              <ButtonLink to="/student/history" variant="outline" size="md">Xem lịch sử thi</ButtonLink>
+            ) : isWaiting ? (
               <Button
                 type="button"
                 variant={isParticipant ? 'outline' : 'primary'}
@@ -242,20 +245,20 @@ export default function StudentWaitingRoomPage() {
               >
                 {isParticipant ? 'Rời phòng chờ' : 'Vào phòng chờ'}
               </Button>
-            </div>
-          ) : isLateForExam ? (
-            <Badge tone="danger" size="md">Đã quá hạn vào thi</Badge>
-          ) : (
-            <Button
-              type="button"
-              variant="primary"
-              size="md"
-              disabled={joinRoomMutation.isPending || startAttemptMutation.isPending}
-              onClick={() => void beginNow()}
-            >
-              {actionLabel}
-            </Button>
-          )}
+            ) : isLateForExam ? (
+              <Badge tone="danger" size="md">Đã quá hạn vào thi</Badge>
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                disabled={joinRoomMutation.isPending || startAttemptMutation.isPending}
+                onClick={() => void beginNow()}
+              >
+                {actionLabel}
+              </Button>
+            )}
+          </div>
         </header>
 
         {/* Banner báo phòng chưa tới giờ mở */}
