@@ -834,10 +834,8 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
 
     char starts_iso[32];
     char ends_iso[32];
-    char created_at[32];
     format_iso_utc(starts_t, starts_iso, sizeof(starts_iso));
     format_iso_utc(ends_t, ends_iso, sizeof(ends_iso));
-    format_iso_utc((time_t)now_t, created_at, sizeof(created_at));
 
     /* Kiểm tra sức chứa ngay từ lúc tạo nếu có danh sách SV phân công trước */
     json_t *assign_arr = json_object_get(req, "assignedStudentIds");
@@ -850,9 +848,9 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
     db_run_sql("BEGIN IMMEDIATE;");
     sqlite3_stmt *ins = db_prepare(
         "INSERT INTO exam_rooms (owner_id, bank_id, mode, name, description, topic, "
-        "easy_count, medium_count, hard_count, status, duration_seconds, "
-        "max_participants, starts_at, ends_at, starts_epoch, ends_epoch, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING', ?, ?, ?, ?, ?, ?, ?);");
+        "easy_count, medium_count, hard_count, duration_seconds, "
+        "max_participants, starts_at, ends_at, starts_epoch, ends_epoch) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     db_set_int(ins, 1, teacher_id);
     db_set_int(ins, 2, bank_id);
     db_set_text(ins, 3, mode);
@@ -868,7 +866,6 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
     db_set_text(ins, 13, ends_iso);
     db_set_int(ins, 14, (long long)starts_t);
     db_set_int(ins, 15, (long long)ends_t);
-    db_set_text(ins, 16, created_at);
     int new_rid = db_insert_and_close(ins);
     if (new_rid <= 0) {
         db_run_sql("ROLLBACK;");
