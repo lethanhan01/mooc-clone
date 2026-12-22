@@ -22,8 +22,9 @@ mooc-clone/
 |   |   |-- auth.h                   # (8 dòng)   3 hàm mật mã: auth_random_hex, auth_hash_password, auth_verify_password
 |   |   |-- handlers.h               # (61 dòng)  Khai báo toàn bộ handler nghiệp vụ 3 phân hệ & helper dùng chung
 |   |-- sql/
-|   |   |-- schema.sql               # (131 dòng) 11 bảng SQLite3 (users, semesters, subjects, question_banks, questions,
-|   |                                #            question_options, exam_rooms, room_members, exam_attempts, attempt_answers, audit_logs)
+|   |   |-- schema.sql               # 12 bảng SQLite3 (schema v4: users, semesters, subjects, question_banks, questions,
+|   |                                #   question_options, exam_rooms, room_members, exam_attempts, attempt_answers,
+|   |                                #   attempt_answer_options, room_client_presence; đã bỏ audit_logs)
 |   |-- src/                         # (16 file .c chia 6 thư mục domain, 4.077 dòng)
 |   |   |-- core/                    # [CHUNG] (5 file .c, 690 dòng)
 |   |   |   |-- main.c               # (165 dòng) Mở socket TCP, pthread per-client, ghi log OFFLINE khi SV rớt mạng, timer 1s
@@ -35,8 +36,8 @@ mooc-clone/
 |   |   |   |-- auth_crypto.c        # (45 dòng)  Sinh hex bằng rand(), băm SHA-256 trực tiếp bằng OpenSSL SHA256()
 |   |   |   |-- auth_account.c       # (306 dòng) Đăng ký, đăng nhập, hồ sơ, đổi mật khẩu, đăng xuất
 |   |   |   |-- student_admin.c      # (211 dòng) Danh sách, import/thêm SV (bắt buộc đủ 3 trường), xóa SV & phân SV vào phòng
-|   |   |-- audit/                   # [HƯNG]  (1 file .c, 210 dòng)
-|   |   |   |-- log_history.c        # (210 dòng) Ghi log SQLite + server.log, log ONLINE, xem log & danh sách lịch sử làm bài
+|   |   |-- audit/                   # [HƯNG]  (1 file .c)
+|   |   |   |-- log_history.c        # Ghi log thuần tệp (logs/room_<id>.log, logs/server.log), presence ONLINE/OFFLINE, đọc theo byte offset & lịch sử làm bài
 |   |   |-- bank/                    # [AN]    (2 file .c, 672 dòng)
 |   |   |   |-- bank_manager.c       # (369 dòng) Kỳ học, môn học, CRUD & nhân bản ngân hàng (INSERT ... SELECT)
 |   |   |   |-- question_bank.c      # (303 dòng) CRUD câu hỏi (SINGLE/MULTI/FILL) & import hàng loạt (bắt buộc hợp lệ)
@@ -70,7 +71,7 @@ Mỗi thành viên chỉ cần nắm luồng đi qua 5 file hạ tầng sau đ�
 
 1. [server/src/core/main.c](server/src/core/main.c) *(165 dòng)*
    * Khởi tạo `srand(time(NULL))`, mảng `g_clients` / `g_sessions`, mở DB bằng `db_init("data/exam_system.db", "sql/schema.sql")`, mở socket TCP lắng nghe cổng `8080` (hoặc `argv[1]`; ngoài `1..65535` thì dùng `8080`).
-   * Mỗi kết nối mới tạo 1 thread chạy `client_thread_fn()` -> gọi `server_handle_client()`. Khi socket đóng, nếu là **`STUDENT` đang có bài `EXAM` ở trạng thái `IN_PROGRESS`**, tự động ghi log **`OFFLINE`** vào `audit_logs` + `logs/server.log`.
+   * Mỗi kết nối mới tạo 1 thread chạy `client_thread_fn()` -> gọi `server_handle_client()`. Khi socket đóng, nếu là **`STUDENT` đang có bài `EXAM` ở trạng thái `IN_PROGRESS`**, tự động ghi log **`OFFLINE`** vào `logs/room_<roomId>.log` và cập nhật `room_client_presence`.
    * Luồng nền `timer_thread_fn()` chạy mỗi `1 giây` gọi `auto_finish_expired_rooms()` để tự đóng phòng thi hết giờ.
 2. [server/src/core/protocol.c](server/src/core/protocol.c) *(69 dòng)* & [server/include/protocol.h](server/include/protocol.h) *(40 dòng)*
    * Đóng khung gói tin: `[4 byte độ dài big-endian][chuỗi JSON UTF-8]` để tránh dính/cắt gói trên TCP.
@@ -105,7 +106,7 @@ Mỗi thành viên chỉ cần nắm luồng đi qua 5 file hạ tầng sau đ�
 | [server/src/auth/auth_crypto.c](server/src/auth/auth_crypto.c) | 45 dòng | Sinh hex ngẫu nhiên bằng `rand()`, băm/kiểm tra SHA-256 trực tiếp bằng OpenSSL `SHA256()` (`-lcrypto`) |
 | [server/src/auth/auth_account.c](server/src/auth/auth_account.c) | 306 dòng | Đăng ký, đăng nhập, xem/sửa hồ sơ, đổi mật khẩu, đăng xuất (không ghi log tài khoản) |
 | [server/src/auth/student_admin.c](server/src/auth/student_admin.c) | 211 dòng | Danh sách SV, import/thêm SV (bắt buộc đủ `username`, `fullName`, `email` có `@`), xóa SV & phân SV vào phòng |
-| [server/src/audit/log_history.c](server/src/audit/log_history.c) | 210 dòng | Ghi log SQLite + `logs/server.log`, log `ONLINE`, xem log phòng/hệ thống & lịch sử làm bài |
+| [server/src/audit/log_history.c](server/src/audit/log_history.c) | — | Ghi log thuần tệp (`logs/room_<id>.log` & `logs/server.log`), presence `ONLINE`/`OFFLINE`, đọc log phòng theo byte offset & lịch sử làm bài |
 
 ### Chi tiết các hàm Hưng cần nắm
 1. **[auth_crypto.c](server/src/auth/auth_crypto.c):**
@@ -119,12 +120,12 @@ Mỗi thành viên chỉ cần nắm luồng đi qua 5 file hạ tầng sau đ�
    * Helper nội bộ: `build_students_array()`, `import_one_student()`, `add_room_member()`.
    * Handler chính: `handle_student_admin()` (kiểm tra `require_teacher()`, xử lý `list`, `import`, `delete`, `assign`/`assign-room`, `import-assign`).
 4. **[log_history.c](server/src/audit/log_history.c):**
-   * `log_activity()`: ghi song song vào bảng `audit_logs` và file `logs/server.log`.
-   * `log_student_online_if_needed()`: nếu sinh viên đang thi chính thức (`EXAM`, `IN_PROGRESS`) và sự kiện `OFFLINE`/`ONLINE` gần nhất là `OFFLINE` thì ghi thêm `ONLINE`.
-   * **Quy tắc ghi log hiện tại:** CHỈ ghi cho sinh viên đang làm bài **`EXAM`** (6 sự kiện: `START_EXAM`, `ANSWER_CHANGE` kèm `answer=...`, `TAB_SWITCH`, `OFFLINE`, `ONLINE`, `SUBMIT_EXAM`). Đã bỏ toàn bộ log giáo viên, tài khoản, phòng chờ và luyện tập (`PRACTICE`).
-   * `handle_get_audit_logs()`: lọc theo phòng trả tối đa `LIMIT 2000` (để giáo viên xuất Excel `log-phong-<MãPhòng>.xlsx`), xem toàn hệ thống trả `LIMIT 200`.
-   * `handle_get_my_attempts()`: trả danh sách cơ bản `{ "items": [...] }` các bài thi/luyện tập của sinh viên (**đã bỏ hoàn toàn phần tính KPI `summary`, lọc theo môn, `availableSubjects`, `subjectAverages` và biểu đồ**).
-* **Bảng SQLite liên quan:** `users`, `room_members`, `audit_logs`, `exam_attempts`.
+   * `log_activity()` / `log_activity_idemp()`: ghi thuần tệp theo chuẩn ISO UTC `[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <actor> | <ip> | <meta>` vào `logs/room_<roomId>.log` (hoặc `logs/server.log` nếu `room_id <= 0`), kèm ring-buffer 256 `event_id` chống trùng `TAB_SWITCH` và `log_set_dir()` cô lập log khi chạy `make test`.
+   * `presence_touch()` & `log_student_online_if_needed()`: theo dõi `ONLINE`/`OFFLINE` qua `room_client_presence` để ghi đúng 1 dòng `ONLINE` khi sinh viên quay lại bài `EXAM IN_PROGRESS` sau khi mất kết nối.
+   * **Quy tắc ghi log hiện tại (Schema v4 — đã bỏ bảng `audit_logs`):** ghi hành vi quản trị phòng của giáo viên (`ROOM_CREATE`, `ROOM_UPDATE`, `ROOM_DELETE`, `ROOM_ASSIGN`, `ROOM_START`, `ROOM_END`) cho mọi phòng; ghi hành vi sinh viên (`JOIN_ROOM`, `LEAVE_ROOM`, `START_EXAM`, `ANSWER_CHANGE`, `TAB_SWITCH`, `OFFLINE`, `ONLINE`, `HEARTBEAT_TIMEOUT`, `SUBMIT_EXAM`, `FORCE_SUBMIT`, `AUTO_ZERO`) chỉ cho phòng `EXAM`. Số lần `TAB_SWITCH` được đếm trực tiếp ở `exam_attempts.tab_switch_count`.
+   * `handle_get_audit_logs()`: yêu cầu quyền giáo viên, đọc tăng dần trực tiếp từ `logs/room_<roomId>.log` theo byte offset (`afterId` -> `lastId`, giới hạn 1 MiB/batch) trả về `{ text, lastId, count, hasMore }`.
+   * `handle_get_my_attempts()`: trả danh sách cơ bản `{ "items": [...] }` các bài thi/luyện tập của sinh viên.
+* **Bảng SQLite liên quan:** `users`, `room_members`, `exam_attempts` (`tab_switch_count`), `room_client_presence`.
 
 ---
 

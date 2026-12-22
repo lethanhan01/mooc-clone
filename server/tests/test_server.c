@@ -19,12 +19,59 @@
 #include "server.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+
+#define TEST_LOG_DIR "/tmp/mooc_test_logs"
+
+/* Xóa sạch toàn bộ file log trong thư mục test tạm và đặt lại bộ đệm chống trùng */
+static void reset_test_log_dir(void) {
+    DIR *dir = opendir(TEST_LOG_DIR);
+    if (dir != NULL) {
+        struct dirent *ent = NULL;
+        while ((ent = readdir(dir)) != NULL) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+                continue;
+            }
+            char path[512];
+            int w = snprintf(path, sizeof(path), "%s/%s", TEST_LOG_DIR, ent->d_name);
+            if (w > 0 && (size_t)w < sizeof(path)) {
+                unlink(path);
+            }
+        }
+        closedir(dir);
+    }
+    log_set_dir(TEST_LOG_DIR);
+    log_reset_dedup_cache();
+}
+
+/* Đếm số dòng chứa chuỗi needle trong tệp log phòng (room_id > 0) hoặc server.log (<= 0) */
+static int count_lines_matching_in_log(int room_id, const char *needle) {
+    char path[320];
+    if (room_id > 0) {
+        snprintf(path, sizeof(path), "%s/room_%d.log", TEST_LOG_DIR, room_id);
+    } else {
+        snprintf(path, sizeof(path), "%s/server.log", TEST_LOG_DIR);
+    }
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    int count = 0;
+    char line[2048];
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        if (strstr(line, needle) != NULL) {
+            count++;
+        }
+    }
+    fclose(fp);
+    return count;
+}
 
 /* Biến toàn cục mô phỏng trạng thái server (bình thường khai báo ở main.c) */
 ClientSession g_clients[MAX_CLIENTS];
@@ -546,20 +593,16 @@ static void test_business_modules_and_timer(void) {
 
     req = json_pack("{s:s, s:i}", "action", "logs", "roomId", mf_rid);
     ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, req, &out, err, sizeof(err)) == 1, "room logs");
-    int mf_log_cnt = json_array_size(out);
-    ASSERT_TRUE(mf_log_cnt >= 4, "MF100 exam logs recorded");
-    int saw_ans_detail = 0;
-    for (int i = 0; i < mf_log_cnt; i++) {
-        json_t *lg = json_array_get(out, i);
-        const char *act = jstr(lg, "action", "");
-        ASSERT_TRUE(strcmp(act, "CREATE_ROOM") != 0 && strcmp(act, "START_ROOM") != 0 &&
-                    strcmp(act, "LOGIN") != 0 && strcmp(act, "JOIN_ROOM") != 0,
-                    "no teacher/auth/waiting logs");
-        if (strcmp(act, "ANSWER_CHANGE") == 0 && strstr(jstr(lg, "metadata", ""), "answer=") != NULL) {
-            saw_ans_detail = 1;
-        }
-    }
-    ASSERT_TRUE(saw_ans_detail == 1, "ANSWER_CHANGE includes chosen answer");
+    ASSERT_TRUE(json_is_object(out), "room logs returns text object");
+    ASSERT_TRUE(jint(out, "count", 0) >= 5, "MF100 room logs include ROOM_CREATE + exam events");
+    const char *mf_text = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(mf_text, "[ROOM_CREATE]") != NULL, "MF100 logs include ROOM_CREATE");
+    ASSERT_TRUE(strstr(mf_text, "[START_EXAM]") != NULL, "MF100 logs include START_EXAM");
+    ASSERT_TRUE(strstr(mf_text, "[ANSWER_CHANGE]") != NULL && strstr(mf_text, "answer=") != NULL,
+                "ANSWER_CHANGE includes chosen answer");
+    ASSERT_TRUE(strstr(mf_text, "[TAB_SWITCH]") != NULL, "MF100 logs include TAB_SWITCH");
+    ASSERT_TRUE(strstr(mf_text, "[SUBMIT_EXAM]") != NULL, "MF100 logs include SUBMIT_EXAM");
+    ASSERT_TRUE(strstr(mf_text, "[LOGIN]") == NULL, "no auth LOGIN logs");
     json_decref(req); json_decref(out); out = NULL;
 
     /* 6. Default PRIVATE room enforcement (both EXAM & PRACTICE), server stats, and session logout */
@@ -660,7 +703,11 @@ static void test_business_modules_and_timer(void) {
 
     req = json_pack("{s:s, s:i}", "action", "logs", "roomId", prac_rid);
     ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, req, &out, err, sizeof(err)) == 1, "PRAC1 logs query");
-    ASSERT_TRUE(json_array_size(out) == 0, "PRACTICE must NOT create any logs");
+    const char *prac_text = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(prac_text, "[ROOM_CREATE]") != NULL, "PRACTICE records Teacher ROOM_CREATE");
+    ASSERT_TRUE(strstr(prac_text, "[START_EXAM]") == NULL && strstr(prac_text, "[ANSWER_CHANGE]") == NULL &&
+                strstr(prac_text, "[SUBMIT_EXAM]") == NULL,
+                "PRACTICE must NOT create student exam logs on server");
     json_decref(req); json_decref(out); out = NULL;
 
     /* 8. Balanced equal difficulty split (totalQuestions) + per-student draw */
@@ -805,6 +852,7 @@ static void test_business_modules_and_timer(void) {
             /* Giả lập sinh viên bị OFFLINE rồi xem lại bài để kiểm tra log ONLINE */
             char off_meta[64];
             snprintf(off_meta, sizeof(off_meta), "roomId=%d", eq06_id);
+            presence_touch(eq06_id, student_cli.user_id, "OFFLINE", "127.0.0.1");
             log_activity(student_cli.user_id, "OFFLINE", eq06_id, eq_aid, "127.0.0.1", off_meta);
             json_t *greq = json_pack("{s:i}", "attemptId", eq_aid);
             json_t *gout = NULL;
@@ -813,11 +861,8 @@ static void test_business_modules_and_timer(void) {
             json_t *lreq = json_pack("{s:s, s:i}", "action", "logs", "roomId", eq06_id);
             json_t *lout = NULL;
             ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, lreq, &lout, err, sizeof(err)) == 1, "EQ06 logs");
-            int saw_online = 0;
-            for (int li = 0; li < (int)json_array_size(lout); li++) {
-                if (strcmp(jstr(json_array_get(lout, li), "action", ""), "ONLINE") == 0) saw_online = 1;
-            }
-            ASSERT_TRUE(saw_online == 1, "ONLINE recorded when student returns after OFFLINE");
+            ASSERT_TRUE(strstr(jstr(lout, "text", ""), "[ONLINE]") != NULL,
+                        "ONLINE recorded when student returns after OFFLINE");
             json_decref(lreq); json_decref(lout);
         }
         json_decref(req); json_decref(out); out = NULL;
@@ -854,6 +899,7 @@ static void cleanup_tmp_db(const char *path) {
     unlink(path);
     unlink(wal);
     unlink(shm);
+    reset_test_log_dir();
 }
 
 /* ---------------------------------------------------------------------------- */
@@ -1444,35 +1490,31 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     ASSERT_TRUE(handle_get_audit_logs(&s[0], req, &out, err, sizeof(err)) == 0, "student blocked from audit logs");
     json_decref(out); out = NULL;
     ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "logs by roomId");
-    ASSERT_TRUE(json_array_size(out) >= 7, "logs include START/TAB/HB_TIMEOUT/JOIN/LEAVE/FORCE_SUBMIT");
-    int saw_hb = 0, saw_join = 0, saw_leave = 0, saw_force = 0;
-    for (int li = 0; li < (int)json_array_size(out); li++) {
-        const char *act = jstr(json_array_get(out, li), "action", "");
-        if (strcmp(act, "HEARTBEAT_TIMEOUT") == 0) saw_hb = 1;
-        else if (strcmp(act, "JOIN_ROOM") == 0) saw_join = 1;
-        else if (strcmp(act, "LEAVE_ROOM") == 0) saw_leave = 1;
-        else if (strcmp(act, "FORCE_SUBMIT") == 0) saw_force = 1;
-    }
-    ASSERT_TRUE(saw_hb && saw_join && saw_leave && saw_force, "HEARTBEAT_TIMEOUT, JOIN_ROOM, LEAVE_ROOM, FORCE_SUBMIT recorded");
-    ASSERT_TRUE(strcmp(jstr(json_array_get(out, 0), "entityType", ""), "EXAM_ROOM") == 0, "derived entityType");
-    ASSERT_TRUE(jint(json_array_get(out, 0), "entityId", 0) == rid, "derived entityId == rid");
+    ASSERT_TRUE(json_is_object(out), "logs returns text object");
+    ASSERT_TRUE(jint(out, "count", 0) >= 8, "logs include ROOM_CREATE/START/TAB/HB_TIMEOUT/JOIN/LEAVE/FORCE_SUBMIT/ROOM_END");
+    const char *room_log_text = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(room_log_text, "[ROOM_CREATE]") != NULL, "ROOM_CREATE recorded");
+    ASSERT_TRUE(strstr(room_log_text, "[ROOM_START]") != NULL, "ROOM_START recorded");
+    ASSERT_TRUE(strstr(room_log_text, "[HEARTBEAT_TIMEOUT]") != NULL, "HEARTBEAT_TIMEOUT recorded");
+    ASSERT_TRUE(strstr(room_log_text, "[JOIN_ROOM]") != NULL, "JOIN_ROOM recorded");
+    ASSERT_TRUE(strstr(room_log_text, "[LEAVE_ROOM]") != NULL, "LEAVE_ROOM recorded");
+    ASSERT_TRUE(strstr(room_log_text, "[FORCE_SUBMIT]") != NULL, "FORCE_SUBMIT recorded");
+    ASSERT_TRUE(strstr(room_log_text, "[ROOM_END]") != NULL, "ROOM_END recorded");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_object();
     ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "logs without roomId");
-    ASSERT_TRUE(json_array_size(out) == 0, "logs without roomId returns empty array");
+    ASSERT_TRUE(jint(out, "count", -1) == 0 && strcmp(jstr(out, "text", "x"), "") == 0,
+                "logs without roomId returns empty text object");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* Check EXPLAIN QUERY PLAN uses ix_audit_logs_room_id */
-    sqlite3_stmt *eqp = db_prepare(
-        "EXPLAIN QUERY PLAN SELECT id FROM audit_logs WHERE room_id = 1 ORDER BY id DESC LIMIT 200;");
-    int used_idx = 0;
-    while (db_next_row(eqp)) {
-        const char *detail = db_read_text(eqp, 3);
-        if (strstr(detail, "ix_audit_logs_room_id") != NULL) used_idx = 1;
-    }
-    db_close_stmt(eqp);
-    ASSERT_TRUE(used_idx == 1, "audit_logs query uses ix_audit_logs_room_id");
+    /* Xác nhận bảng audit_logs đã bị xóa khỏi schema v4 và tab_switch_count lưu trong exam_attempts */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='audit_logs';")) == 0,
+        "audit_logs table removed in schema v4");
+    sqlite3_stmt *ts_st = db_prepare("SELECT tab_switch_count FROM exam_attempts WHERE id = ?;");
+    db_set_int(ts_st, 1, aids[1]);
+    ASSERT_TRUE(db_get_int_and_close(ts_st) == 1, "exam_attempts.tab_switch_count == 1");
 
     db_close();
     cleanup_tmp_db(tmp_db);
@@ -1960,9 +2002,7 @@ static void test_per_question_grading_and_submit_modes(void) {
     ASSERT_TRUE(json_number_value(json_object_get(out, "score10")) == 5.0, "s2 score10 == 5.0");
     json_decref(req); json_decref(out); out = NULL;
 
-    chk = db_prepare("SELECT COUNT(*) FROM audit_logs WHERE actor_user_id = ? AND action = 'FORCE_SUBMIT';");
-    db_set_int(chk, 1, s2.user_id);
-    ASSERT_TRUE(db_get_int_and_close(chk) == 1, "s2 autoSubmit logged FORCE_SUBMIT");
+    ASSERT_TRUE(count_lines_matching_in_log(rid, "[FORCE_SUBMIT]") == 1, "s2 autoSubmit logged FORCE_SUBMIT");
 
     /* SV3: Quá deadline_epoch rồi gọi submit không gửi cờ autoSubmit -> vẫn ghi AUTO_SUBMITTED */
     req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
@@ -2096,11 +2136,7 @@ static void test_room_end_grading_all_cases(void) {
     db_set_int(dl1, 2, aid1);
     ASSERT_TRUE(db_run_and_close(dl1) == 1, "expire s1 personal deadline");
     auto_finish_expired_rooms();
-    sqlite3_stmt *flog = db_prepare(
-        "SELECT COUNT(*) FROM audit_logs WHERE room_id = ? AND actor_user_id = ? AND action = 'FORCE_SUBMIT';");
-    db_set_int(flog, 1, rid);
-    db_set_int(flog, 2, s[1].user_id);
-    ASSERT_TRUE(db_get_int_and_close(flog) == 1, "personal timeout logs FORCE_SUBMIT");
+    ASSERT_TRUE(count_lines_matching_in_log(rid, "[FORCE_SUBMIT]") == 1, "personal timeout logs FORCE_SUBMIT");
 
     /* s2: submit 1/2 câu đúng, vẫn IN_PROGRESS cho tới lúc phòng kết thúc */
     req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
@@ -2159,9 +2195,7 @@ static void test_room_end_grading_all_cases(void) {
     db_set_int(cnt_att, 1, rid);
     ASSERT_TRUE(db_get_int_and_close(cnt_att) == 5, "exact 5 attempts in DB (no duplicates, no s6/teacher)");
 
-    sqlite3_stmt *zlog = db_prepare("SELECT COUNT(*) FROM audit_logs WHERE room_id = ? AND action = 'AUTO_ZERO';");
-    db_set_int(zlog, 1, rid);
-    ASSERT_TRUE(db_get_int_and_close(zlog) == 2, "2 AUTO_ZERO audit logs recorded");
+    ASSERT_TRUE(count_lines_matching_in_log(rid, "[AUTO_ZERO]") == 2, "2 AUTO_ZERO audit logs recorded");
 
     /* Kiểm tra monitorRows đồng bộ 5 SV và ABANDONED */
     req = json_pack("{s:i}", "roomId", rid);
@@ -2334,7 +2368,7 @@ static void test_seed_sql_integrity(void) {
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_attempts;")) == 0, "0 seeded exam_attempts");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answers;")) == 0, "0 seeded attempt_answers");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answer_options;")) == 0, "0 seeded attempt_answer_options");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM audit_logs;")) == 0, "0 seeded audit_logs");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='audit_logs';")) == 0, "audit_logs removed in v4");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_client_presence;")) == 0, "0 seeded presence");
 
     db_close();
@@ -2422,6 +2456,37 @@ static void test_audit_logs_text_incremental_and_index(void) {
     json_decref(out);
     out = NULL;
 
+    /* 2b. Xác minh Teacher tạo phòng đã ghi sẵn ROOM_CREATE và bổ sung ROOM_UPDATE + ROOM_ASSIGN */
+    req = json_pack("{s:i, s:s}", "id", rid, "name", "Log Text Room Updated");
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "update room logs ROOM_UPDATE");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:i, s:[i]}", "action", "assign", "roomId", rid, "studentIds", student_uid);
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 1, "assign logs ROOM_ASSIGN");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* Kiểm tra log ngoài phòng (room_id <= 0) đi vào server.log thay vì room_<id>.log */
+    log_activity(0, "SERVER_BOOT", 0, 0, "127.0.0.1", "port=8080");
+    ASSERT_TRUE(count_lines_matching_in_log(0, "[SERVER_BOOT]") == 1, "room_id <= 0 writes to server.log");
+
+    /* Đọc trước phần log Teacher (3 dòng: ROOM_CREATE, ROOM_UPDATE, ROOM_ASSIGN) để test phân lô 5 dòng SV */
+    req = json_pack("{s:s, s:i, s:s, s:i}", "action", "logs", "roomId", rid, "format", "text", "afterId", 0);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "read teacher room actions");
+    ASSERT_TRUE(jint(out, "count", 0) == 3, "3 teacher room action lines");
+    const char *t_text = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(t_text, "[ROOM_CREATE]") != NULL, "teacher ROOM_CREATE present");
+    ASSERT_TRUE(strstr(t_text, "[ROOM_UPDATE]") != NULL, "teacher ROOM_UPDATE present");
+    ASSERT_TRUE(strstr(t_text, "[ROOM_ASSIGN]") != NULL, "teacher ROOM_ASSIGN present");
+    int teacher_offset = jint(out, "lastId", 0);
+    ASSERT_TRUE(teacher_offset > 0, "teacher_offset > 0");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
     /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata */
     log_activity(student_uid, "JOIN_ROOM", rid, 0, "10.0.0.1:1001", "step=1");
     log_activity(student_uid, "START_EXAM", rid, 0, "10.0.0.1:1001", "step=2");
@@ -2429,9 +2494,9 @@ static void test_audit_logs_text_incremental_and_index(void) {
     log_activity(student_uid, "TAB_SWITCH", rid, 0, "10.0.0.1:1001", "count=1");
     log_activity(student_uid, "SUBMIT_EXAM", rid, 0, "10.0.0.1:1001", "line1\r\nline2");
 
-    /* 4. Batch 1: afterId=0, limit=2 -> 2 dòng, hasMore=true */
+    /* 4. Batch 1: afterId=teacher_offset, limit=2 -> 2 dòng, hasMore=true */
     req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
-                    "action", "logs", "roomId", rid, "format", "text", "afterId", 0, "limit", 2);
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", teacher_offset, "limit", 2);
     ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 1 ok");
     ASSERT_TRUE(json_is_object(out), "batch 1 is object");
     ASSERT_TRUE(jint(out, "count", 0) == 2, "batch 1 count == 2");
@@ -2525,17 +2590,14 @@ static void test_audit_logs_text_incremental_and_index(void) {
     memset(big_meta, 'x', sizeof(big_meta) - 1);
     big_meta[sizeof(big_meta) - 1] = '\0';
     const int bulk_rows = 2400;
-    db_run_sql("BEGIN IMMEDIATE;");
+    char bulk_path[320];
+    snprintf(bulk_path, sizeof(bulk_path), "%s/room_%d.log", TEST_LOG_DIR, rid);
+    FILE *bfp = fopen(bulk_path, "a");
+    ASSERT_TRUE(bfp != NULL, "open room log for bulk append");
     for (int b = 0; b < bulk_rows; b++) {
-        sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO audit_logs (actor_user_id, action, room_id, ip_address, metadata, occurred_at) "
-            "VALUES (?, 'ANSWER_CHANGE', ?, '10.0.0.1', ?, '2026-12-22T08:00:00Z');");
-        db_set_int(ins, 1, student_uid);
-        db_set_int(ins, 2, rid);
-        db_set_text(ins, 3, big_meta);
-        db_run_and_close(ins);
+        fprintf(bfp, "[2026-12-22T08:00:00Z] [ANSWER_CHANGE] sv_log1 | 10.0.0.1 | %s\n", big_meta);
     }
-    db_run_sql("COMMIT;");
+    fclose(bfp);
 
     int total_bulk_fetched = 0;
     int cursor = last_id_4;
@@ -2566,24 +2628,13 @@ static void test_audit_logs_text_incremental_and_index(void) {
     ASSERT_TRUE(saw_byte_cap_split == 1, "1 MiB byte_cap triggers hasMore split");
     ASSERT_TRUE(total_bulk_fetched == bulk_rows, "byte_cap split fetches exact row count without drop/dup");
 
-    /* 10. EXPLAIN QUERY PLAN dùng ix_audit_logs_room_id và không tạo TEMP B-TREE */
-    sqlite3_stmt *eqp = db_prepare(
-        "EXPLAIN QUERY PLAN SELECT a.id FROM audit_logs a "
-        "WHERE a.room_id = 1 AND a.id > 0 ORDER BY a.id ASC LIMIT 100;");
-    int used_idx = 0;
-    int used_temp_btree = 0;
-    while (db_next_row(eqp)) {
-        const char *detail = db_read_text(eqp, 3);
-        if (strstr(detail, "ix_audit_logs_room_id") != NULL) {
-            used_idx = 1;
-        }
-        if (strstr(detail, "TEMP B-TREE") != NULL) {
-            used_temp_btree = 1;
-        }
-    }
-    db_close_stmt(eqp);
-    ASSERT_TRUE(used_idx == 1, "incremental text logs query uses ix_audit_logs_room_id");
-    ASSERT_TRUE(used_temp_btree == 0, "incremental text logs query avoids TEMP B-TREE");
+    /* 10. Xóa phòng rỗng ghi ROOM_DELETE và vẫn đọc được log phòng đó */
+    req = json_pack("{s:i, s:s}", "id", rid, "action", "delete");
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "delete room logs ROOM_DELETE");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+    ASSERT_TRUE(count_lines_matching_in_log(rid, "[ROOM_DELETE]") == 1, "ROOM_DELETE appended to room log");
 
     db_close();
     cleanup_tmp_db(tmp_db);
@@ -2598,6 +2649,7 @@ static void test_audit_logs_text_incremental_and_index(void) {
 /* Đầu ra: 0 khi toàn bộ suite đều PASS.                                        */
 /* ---------------------------------------------------------------------------- */
 int main(void) {
+    reset_test_log_dir();
     test_protocol_framing_and_sticky_stream();
     test_format_client_addr();
     test_sha256_hashing();

@@ -111,6 +111,7 @@ async function checkAttemptStillInProgress(
  * @returns `SyncStepResult` gồm trạng thái hoàn tất bước (`ok`) và cờ `syncedAny`.
  */
 async function syncPendingAnswers(
+  roomId: number | null | undefined,
   targetAttemptId: number,
   pendingAnsList: SubmitAnswerRequest[],
   onAnswerSynced: ((questionId: number) => void) | undefined,
@@ -128,6 +129,7 @@ async function syncPendingAnswers(
       if (enableClientLog) {
         appendStudentExamLog({
           username,
+          roomId,
           attemptId: targetAttemptId,
           startedAt,
           action: 'SYNC_ANSWER_OK',
@@ -143,6 +145,7 @@ async function syncPendingAnswers(
         if (enableClientLog) {
           appendStudentExamLog({
             username,
+            roomId,
             attemptId: targetAttemptId,
             startedAt,
             action: 'SYNC_ANSWER_FAIL',
@@ -154,6 +157,7 @@ async function syncPendingAnswers(
       if (enableClientLog) {
         appendStudentExamLog({
           username,
+          roomId,
           attemptId: targetAttemptId,
           startedAt,
           action: 'SYNC_ANSWER_FAIL',
@@ -228,6 +232,7 @@ async function syncPendingEvents(
  * @returns `false` nếu `submitExam` vẫn gặp lỗi mất kết nối; ngược lại `true`.
  */
 async function syncPendingSubmit(
+  roomId: number | null | undefined,
   targetAttemptId: number,
   notifyOnSync: boolean,
   syncedAny: boolean,
@@ -243,6 +248,7 @@ async function syncPendingSubmit(
       if (enableClientLog) {
         appendStudentExamLog({
           username,
+          roomId: res.roomId ?? roomId,
           attemptId: targetAttemptId,
           startedAt: res.startedAt ?? startedAt,
           action: 'EXAM_SUBMIT_OK',
@@ -259,6 +265,7 @@ async function syncPendingSubmit(
         if (enableClientLog) {
           appendStudentExamLog({
             username,
+            roomId,
             attemptId: targetAttemptId,
             startedAt,
             action: 'EXAM_SUBMIT_QUEUED',
@@ -279,6 +286,8 @@ async function syncPendingSubmit(
  * Tham số đầu vào của custom hook `useExamOfflineSync`.
  */
 export interface UseExamOfflineSyncOptions {
+  /** ID phòng thi của lượt làm bài (dùng đặt tên tệp log theo phòng). */
+  roomId?: number | null
   /** ID lượt làm bài đang hoạt động (`null` thì hook không làm gì). */
   attemptId: number | null
   /** Mốc bắt đầu lượt thi từ server (`startedAt`) dùng để định danh khóa tệp log không trùng. */
@@ -287,42 +296,22 @@ export interface UseExamOfflineSyncOptions {
   resultUrlForAttempt: (attemptId: number) => string
   /** Callback tùy chọn được gọi mỗi khi một câu hỏi trong hàng đợi đồng bộ thành công. */
   onAnswerSynced?: (questionId: number) => void
-  /** Bật ghi log cục bộ cho bài thi chính thức (`EXAM`); mặc định `false` (bỏ qua `PRACTICE`). */
+  /** Bật ghi log cục bộ cho lượt làm bài; mặc định `true`. */
   enableClientLog?: boolean
 }
 
-/**
- * Custom hook quản lý đồng bộ hàng đợi offline cho màn hình thi và luyện tập.
- *
- * Side-effect:
- * - Gọi `flushPendingSync(attemptId, false)` ngay khi mount hoặc đổi `attemptId`.
- * - Đăng ký lắng nghe broadcast từ `gatewayClient`; hễ nhận `eventType === 'SERVER_RECONNECTED'`
- *   thì tự động chạy `flushPendingSync(attemptId, true)` để đồng bộ và báo toast cho người dùng.
- * - Tự động hủy đăng ký listener khi unmount.
- *
- * @param options Cấu hình mô tả tại `UseExamOfflineSyncOptions`.
- * @returns Object chứa hàm `flushPendingSync(targetAttemptId, notifyOnSync)` để `ExamRunner`
- *   chủ động gọi trước khi thực hiện nộp bài.
- */
 export function useExamOfflineSync({
+  roomId,
   attemptId,
   startedAt,
   resultUrlForAttempt,
   onAnswerSynced,
-  enableClientLog = false,
+  enableClientLog = true,
 }: Readonly<UseExamOfflineSyncOptions>) {
   const navigate = useNavigate()
   // Cờ mutex chống race condition khi nhiều trigger (mount, broadcast, bấm nộp bài) gọi flush đồng thời
   const syncingRef = useRef(false)
 
-  /**
-   * Xả toàn bộ hàng đợi offline của `targetAttemptId` theo thứ tự: đáp án -> cờ đánh dấu -> nộp bài.
-   *
-   * @param targetAttemptId ID lượt thi cần flush.
-   * @param notifyOnSync Có hiển thị toast xác nhận đồng bộ đáp án hay không; mặc định `false`.
-   * @returns `true` nếu hàng đợi trống hoặc toàn bộ các bước đã xong; `false` nếu bị chặn,
-   *   sai `activeAttemptId`, đang có luồng flush khác chạy, hoặc gặp lỗi mất mạng/bài đã đóng.
-   */
   const flushPendingSync = useCallback(
     async (targetAttemptId: number, notifyOnSync = false): Promise<boolean> => {
       const curState = useExamStore.getState()
@@ -340,10 +329,12 @@ export function useExamOfflineSync({
 
       syncingRef.current = true
       try {
+        const resolvedRoomId = roomId ?? curState.cachedAttempt?.roomId ?? 0
         const resolvedStartedAt = startedAt ?? curState.cachedAttempt?.startedAt
         const goFinished = (finishedId: number) => navigate(resultUrlForAttempt(finishedId), { replace: true })
         // 1. Đồng bộ toàn bộ đáp án đã Submit lúc offline trước
         const answerStep = await syncPendingAnswers(
+          resolvedRoomId,
           targetAttemptId,
           pendingAnsList,
           onAnswerSynced,
@@ -363,6 +354,7 @@ export function useExamOfflineSync({
 
         // 4. Cuối cùng mới gửi bù lệnh nộp toàn bài (nếu có) hoặc hiện toast đồng bộ thành công
         return await syncPendingSubmit(
+          resolvedRoomId,
           targetAttemptId,
           notifyOnSync,
           answerStep.syncedAny || flagStep.syncedAny,
@@ -375,7 +367,7 @@ export function useExamOfflineSync({
         syncingRef.current = false
       }
     },
-    [navigate, resultUrlForAttempt, onAnswerSynced, enableClientLog, startedAt]
+    [navigate, resultUrlForAttempt, onAnswerSynced, enableClientLog, roomId, startedAt]
   )
 
   useEffect(() => {
@@ -386,10 +378,13 @@ export function useExamOfflineSync({
     return gatewayClient.onBroadcast((raw) => {
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; message?: string }
-      const resolvedStartedAt = startedAt ?? useExamStore.getState().cachedAttempt?.startedAt
+      const curCached = useExamStore.getState().cachedAttempt
+      const resolvedRoomId = roomId ?? curCached?.roomId ?? 0
+      const resolvedStartedAt = startedAt ?? curCached?.startedAt
       if (ev.eventType === 'SERVER_DISCONNECTED' && enableClientLog) {
         appendStudentExamLog({
           username: useAuthStore.getState().user?.username,
+          roomId: resolvedRoomId,
           attemptId,
           startedAt: resolvedStartedAt,
           action: 'NETWORK_DISCONNECTED',
@@ -399,6 +394,7 @@ export function useExamOfflineSync({
         if (enableClientLog) {
           appendStudentExamLog({
             username: useAuthStore.getState().user?.username,
+            roomId: resolvedRoomId,
             attemptId,
             startedAt: resolvedStartedAt,
             action: 'NETWORK_RECONNECTED',
@@ -408,7 +404,7 @@ export function useExamOfflineSync({
         void flushPendingSync(attemptId, true)
       }
     })
-  }, [attemptId, startedAt, flushPendingSync, enableClientLog])
+  }, [attemptId, roomId, startedAt, flushPendingSync, enableClientLog])
 
   return { flushPendingSync }
 }

@@ -104,6 +104,8 @@ static void *client_thread_fn(void *arg) {
             char meta[128];
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", r_id, att_id);
             log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
+            /* Đồng bộ OFFLINE vào room_client_presence để lần quay lại ghi đúng 1 dòng ONLINE */
+            presence_touch(r_id, cli->user_id, "OFFLINE", cli->ip_address);
         }
         db_close_stmt(st);
 

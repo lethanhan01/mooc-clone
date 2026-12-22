@@ -160,6 +160,11 @@ int finish_room_by_id(int room_id, int is_timeout) {
         }
     }
     db_run_sql("COMMIT;");
+    if (is_timeout) {
+        char end_meta[128];
+        snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=TIMEOUT", room_id);
+        log_activity(0, "ROOM_END", room_id, 0, "127.0.0.1", end_meta);
+    }
     return 1;
 }
 
@@ -208,7 +213,11 @@ int sync_room_schedule_by_id(int room_id) {
         sqlite3_stmt *upd = db_prepare(
             "UPDATE exam_rooms SET status = 'RUNNING' WHERE id = ? AND status = 'WAITING';");
         db_set_int(upd, 1, room_id);
-        db_run_and_close(upd);
+        if (db_run_and_close(upd) > 0) {
+            char start_meta[128];
+            snprintf(start_meta, sizeof(start_meta), "roomId=%d by=SCHEDULE", room_id);
+            log_activity(0, "ROOM_START", room_id, 0, "127.0.0.1", start_meta);
+        }
         return 1;
     }
     return 0;
@@ -295,7 +304,11 @@ void auto_finish_expired_rooms(void) {
         sqlite3_stmt *upd = db_prepare(
             "UPDATE exam_rooms SET status = 'RUNNING' WHERE id = ? AND status = 'WAITING';");
         db_set_int(upd, 1, started_ids[i]);
-        db_run_and_close(upd);
+        if (db_run_and_close(upd) > 0) {
+            char start_meta[128];
+            snprintf(start_meta, sizeof(start_meta), "roomId=%d by=SCHEDULE", started_ids[i]);
+            log_activity(0, "ROOM_START", started_ids[i], 0, "127.0.0.1", start_meta);
+        }
     }
 
     /* Bước 2: Tự đóng cả phòng WAITING lẫn RUNNING đã quá ends_epoch */
@@ -427,13 +440,18 @@ int handle_room_finish(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi")) {
+    int teacher_id = 0;
+    if (!require_teacher(cli, req, &teacher_id, err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi")) {
         return 0;
     }
     if (!finish_room_by_id(room_id, 0)) {
         snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", room_id);
         return 0;
     }
+    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+    char end_meta[128];
+    snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=MANUAL", room_id);
+    log_activity(teacher_id, "ROOM_END", room_id, 0, ip, end_meta);
     broadcast_room_ended(cli, room_id);
     *out = json_object();
     return 1;

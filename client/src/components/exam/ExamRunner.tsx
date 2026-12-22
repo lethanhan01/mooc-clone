@@ -170,25 +170,28 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   }, [])
 
   // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
+  const resolvedRoomId = attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0
   const { flushPendingSync } = useExamOfflineSync({
+    roomId: resolvedRoomId,
     attemptId,
     startedAt: attemptData?.startedAt,
     resultUrlForAttempt,
-    enableClientLog: !unlimitedTime,
+    enableClientLog: true,
   })
 
   const logExamEvent = useCallback(
     (targetAttemptId: number | null, action: StudentExamLogAction, detail: string) => {
-      if (unlimitedTime || !targetAttemptId) return
+      if (!targetAttemptId) return
       appendStudentExamLog({
         username: user?.username,
+        roomId: attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0,
         attemptId: targetAttemptId,
         startedAt: attemptData?.startedAt ?? useExamStore.getState().cachedAttempt?.startedAt,
         action,
         detail,
       })
     },
-    [unlimitedTime, user?.username, attemptData?.startedAt]
+    [roomId, user?.username, attemptData?.roomId, attemptData?.startedAt]
   )
 
   /**
@@ -268,18 +271,17 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       cachedAttempt: attemptData,
       ...extractInitialAnswersFromAttempt(attemptData),
     })
-    if (!unlimitedTime) {
-      const sessionAction = hasStudentExamLog(user?.username, attemptData.attemptId, attemptData.startedAt)
-        ? 'SESSION_RESUME'
-        : 'SESSION_START'
-      logExamEvent(
-        attemptData.attemptId,
-        sessionAction,
-        `roomId=${attemptData.roomId ?? roomId ?? 0} attemptId=${attemptData.attemptId} | ${title}`
-      )
-    }
+    const targetRoomId = attemptData.roomId ?? roomId ?? 0
+    const sessionAction = hasStudentExamLog(user?.username, targetRoomId, attemptData.attemptId, attemptData.startedAt)
+      ? 'SESSION_RESUME'
+      : 'SESSION_START'
+    logExamEvent(
+      attemptData.attemptId,
+      sessionAction,
+      `roomId=${targetRoomId} attemptId=${attemptData.attemptId} | ${title}`
+    )
     hydratedRef.current = attemptData.attemptId
-  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef, unlimitedTime, user?.username, logExamEvent, title])
+  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef, user?.username, logExamEvent, title])
 
   // Effect 2: Nhịp đồng hồ đếm ngược 1 giây (tắt khi chế độ không giới hạn thời gian).
   // Trong store, `decrementTimer()` tính lại từ `endsAtMs - (Date.now() + clockOffsetMs)`

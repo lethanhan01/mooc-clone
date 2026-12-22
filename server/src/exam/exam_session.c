@@ -670,6 +670,11 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
         if (event_id[0] && !inserted) {
             is_dup = 1;
         } else {
+            sqlite3_stmt *inc = db_prepare(
+                "UPDATE exam_attempts SET tab_switch_count = tab_switch_count + 1 WHERE id = ?;");
+            db_set_int(inc, 1, attempt_id);
+            db_run_and_close(inc);
+
             json_t *ev = json_object();
             jset_str(ev, "eventType", "TAB_SWITCH");
             jset_int(ev, "roomId", room_id);

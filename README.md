@@ -112,19 +112,19 @@ mooc-clone/
 |   |-- Makefile                   # Biên dịch -> server/build/exam_server, unit_tests
 |   |-- README.md                  # Hướng dẫn riêng cho server
 |   |-- include/                   # 5 file header: auth.h, db.h, handlers.h, protocol.h, server.h
-|   |-- sql/schema.sql             # Khởi tạo 11 bảng SQLite3 và tài khoản quản trị mặc định
+|   |-- sql/schema.sql             # Khởi tạo 12 bảng SQLite3 (v4) và tài khoản quản trị mặc định
 |   |-- src/                       # Mã nguồn C theo 6 nhóm: core, auth, audit, bank, room, exam
-|   |-- tests/test_server.c        # Unit test phía Server (3 suites)
+|   |-- tests/test_server.c        # Unit test phía Server (15 suites, cô lập log tạm /tmp/)
 |   |-- build/                     # [ignored] Sản phẩm biên dịch
 |   |-- data/                      # [ignored *.db] exam_system.db (tự tạo khi chạy)
-|   `-- logs/                      # [ignored] server.log (tự tạo khi chạy)
+|   `-- logs/                      # [ignored] room_<roomId>.log và server.log (tự tạo khi chạy)
 `-- client/                        # Ứng dụng Desktop Electron + React + Client Native C
     |-- package.json               # Script npm: desktop, desktop:open, build, dev, type-check
     |-- README.md                  # Hướng dẫn riêng cho client
     |-- electron/                  # main.cjs và preload.cjs (IPC + spawn exam_client)
     |-- templates/                 # Bộ 3 tệp Excel mẫu (.xlsx) tải trực tiếp từ Client + README.md
     |-- src/                       # Giao diện React + TypeScript
-    |-- data/                      # [ignored] active_exam_session.json (lưu tạm bài thi trên máy SV)
+    |-- data/                      # [ignored] active_exam_session.json và logs/{student,teacher}/*.txt
     |-- dist/                      # [ignored] Bản build Vite (dist/index.html)
     `-- native/                    # Client Native thuần C (2 file .c + 1 .h, select() + Jansson)
         |-- Makefile               # Biên dịch -> client/native/build/exam_client, client_unit_tests
@@ -354,7 +354,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 - Sinh viên không tự tạo bài luyện tập riêng mà luyện tập trực tiếp trong các phòng chế độ **Luyện tập** do Giáo viên tạo và mở/phân công vào phòng.
 - **Không giới hạn thời gian:** đồng hồ hiển thị _Không giới hạn_, hệ thống không tự thu bài vì hết giờ (trừ khi Giáo viên chủ động đóng phòng).
 - **Làm lại vô số lần:** mỗi lần nộp bài xong, trên trang _Số liệu bài làm_ và _Xem lại đáp án_ đều có nút **Làm lại bài luyện tập** (hoặc quay lại phòng chờ bấm _Vào luyện tập_) để tạo lượt mới hoàn toàn.
-- **Được xem đáp án và không lưu log:** được xem đáp án ngay lúc làm qua nút **Xem đáp án**, đồng thời xem lại chi tiết sau khi nộp. Mọi lượt nộp đều lưu vào **Lịch sử làm bài**, nhưng **không ghi vào nhật ký kiểm toán (`audit_logs` / `logs/server.log`)**.
+- **Được xem đáp án và lưu log cục bộ theo từng lượt làm bài:** được xem đáp án ngay lúc làm qua nút **Xem đáp án**, đồng thời xem lại chi tiết sau khi nộp. Mọi lượt nộp đều lưu vào **Lịch sử làm bài** và ghi tệp nhật ký cục bộ riêng tại `client/data/logs/student/` (xem được ở tab **Nhật ký bài làm**); phía Server không ghi nhật ký hành vi sinh viên của phòng `PRACTICE` vào `server/logs/room_<roomId>.log`.
 
 #### 6. Lịch sử làm bài
 
@@ -425,18 +425,16 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 - Bảng điểm chi tiết từng thí sinh (tài khoản, họ tên, trạng thái nộp, số câu đúng/tổng số câu, điểm thang 10, thời điểm nộp).
 - Bấm **Xuất Excel (.xlsx)** để tải xuống trực tiếp file `ket-qua-<MãPhòng>.xlsx` chuẩn Excel (không xuất CSV).
 
-#### 7. Nhật ký phòng thi, Xuất Excel log và Hồ sơ giáo viên
+#### 7. Nhật ký phòng thi, Hệ thống Log 3 nơi và Hồ sơ giáo viên
 
-- **Phạm vi ghi nhận nhật ký (`audit_logs` và `logs/server.log`):**
-  - Hệ thống **chỉ ghi log cho sinh viên đang làm bài thi chính thức (`EXAM`)** với đúng **6 sự kiện**:
-    1. **`START_EXAM` — Bắt đầu làm bài:** khi sinh viên khởi tạo bài thi chính thức mới (`roomCode`, `attemptId`).
-    2. **`ANSWER_CHANGE` — Chọn/đổi đáp án:** ghi rõ câu hỏi nào, đáp án đã chọn/nhập là gì và thời điểm xảy ra (`roomCode`, `attemptId`, `questionId`, `answer`).
-    3. **`TAB_SWITCH` — Rời cửa sổ thi:** khi sinh viên chuyển tab/thu nhỏ cửa sổ lúc đang thi chính thức (`roomCode`, `attemptId`).
-    4. **`OFFLINE` — Mất kết nối (Offline):** khi kết nối TCP của sinh viên bị ngắt/đóng ứng dụng lúc đang có bài `EXAM` chưa nộp (`roomCode`, `attemptId`).
-    5. **`ONLINE` — Quay lại (Online):** khi sinh viên kết nối lại / tải lại bài thi / gửi đáp án / chuyển tab sau khi sự kiện gần nhất là `OFFLINE` (`roomCode`, `attemptId`).
-    6. **`SUBMIT_EXAM` — Nộp bài thi:** khi sinh viên nộp bài thi chính thức (`roomCode`, `attemptId`).
-  - **Không ghi log:** toàn bộ thao tác của **giáo viên** (tạo/sửa/xóa/mở/đóng phòng, quản lý ngân hàng đề/câu hỏi, nhập/xóa/phân công sinh viên), thao tác **tài khoản** (đăng ký, đăng nhập, đăng xuất, đổi mật khẩu, cập nhật hồ sơ), **vào/rời phòng chờ**, và toàn bộ chế độ **Luyện tập (`PRACTICE`)**.
-- **Log phòng thi (`/teacher/rooms/:roomId/logs`):** hiển thị dòng thời gian tối đa **2.000** bản ghi mới nhất của riêng phòng thi đó, tự làm mới định kỳ. Nút **Xuất Excel (`.xlsx`)** (tự khóa khi phòng chưa có log) tải xuống file `log-phong-<MãPhòng>.xlsx` gồm các cột: `STT`, `Thời gian`, `Sinh viên`, `Sự kiện`, `Mã sự kiện`, `Địa chỉ IP`, `Chi tiết`.
+- **Định dạng nhật ký thống nhất (thuần tệp `.log`/`.txt`, đã loại bỏ bảng `audit_logs` khỏi SQLite):**
+  - **Trên đĩa (ISO-8601 UTC):** `[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <actor> | <ip:port hoặc CLIENT> | <detail>`.
+  - **Trên giao diện (Teacher & Student):** tự quy đổi sang giờ Việt Nam `UTC+7` (`[YYYY-MM-DD HH:mm:ss]`) theo thứ tự mới nhất trên cùng.
+- **3 vị trí lưu log theo vai trò:**
+  1. **Server (`server/logs/`):** tách theo từng phòng tại `server/logs/room_<roomId>.log` (và `server/logs/server.log` cho sự kiện chung ngoài phòng). Ghi đầy đủ hành vi quản trị phòng của Giáo viên (`ROOM_CREATE`, `ROOM_UPDATE`, `ROOM_DELETE`, `ROOM_ASSIGN`, `ROOM_START`, `ROOM_END`) cho mọi phòng, và toàn bộ hành vi giám sát Sinh viên của phòng `EXAM` (`JOIN_ROOM`, `LEAVE_ROOM`, `START_EXAM`, `ANSWER_CHANGE`, `TAB_SWITCH`, `OFFLINE`, `ONLINE`, `HEARTBEAT_TIMEOUT`, `SUBMIT_EXAM`, `FORCE_SUBMIT`, `AUTO_ZERO`). Không ghi thao tác ngân hàng câu hỏi/đề mẫu ngoài phòng hay hành vi sinh viên của phòng `PRACTICE`.
+  2. **Client Teacher (`client/data/logs/teacher/room-<roomId>.txt`):** mỗi phòng thi 1 file riêng, tự đồng bộ nền trọn bộ log phòng (hành vi Giáo viên + hành vi Sinh viên) ngay sau mỗi thao tác quản trị phòng và khi mở tab **Nhật ký phòng thi** (không trùng dòng).
+  3. **Client Student (`client/data/logs/student/<username>_room-<roomId>_attempt-<attemptId>_<startedAt>.txt`):** mỗi lượt làm bài (cả `EXAM` lẫn `PRACTICE`) tạo 1 file mới riêng biệt lưu vết thao tác, hàng đợi offline, đồng bộ lại và nộp bài.
+- **Tab Nhật ký phòng thi (trong màn hình Giám sát):** tải tăng dần theo byte offset từ `server/logs/room_<roomId>.log`, hỗ trợ lọc theo nhóm (gồm cả `Quản trị phòng thi (Giáo viên)`) + từ khóa và tải tệp `.txt` (`log-phong-<roomId>.txt`).
 - **Hồ sơ cá nhân:** giáo viên xem và cập nhật Họ tên hiển thị, Email; thực hiện Đăng xuất.
 
 ### Các quy trình tự động của hệ thống

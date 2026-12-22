@@ -96,12 +96,12 @@ $(OBJ_DIR)/%.o: %.c
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
-# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v3 + dữ liệu nền sạch
+# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v4 + dữ liệu nền sạch
 # Cảnh báo: lệnh này làm mất dữ liệu hiện có trong server/data/exam_system.db
 #   1. Tạo thư mục data/ nếu chưa có
 #   2. Xóa tệp .db, .db-wal, .db-shm để tránh lệch dữ liệu journal cũ
 #   3. Bật chế độ WAL (cho phép đọc/ghi đồng thời) và kiểm tra khóa ngoại
-#   4. Nạp sql/schema.sql (13 bảng, index, trigger, user_version = 3)
+#   4. Nạp sql/schema.sql (12 bảng, 10 index, trigger, user_version = 4; đã bỏ audit_logs)
 #   5. Nạp sql/seed.sql (tài khoản demo, 3 học kỳ, 5 môn/bank 1-1, 25 câu hỏi sạch)
 #      (ưu tiên CLI sqlite3; tự fallback sang python3 tích hợp sẵn nếu chưa cài sqlite3 CLI)
 seed:
@@ -116,7 +116,7 @@ seed:
 	else \
 		echo "[ERR] Thiếu cả 'sqlite3' lẫn 'python3' để chạy seed." >&2; exit 1; \
 	fi
-	@echo "[DB] Đã khởi tạo schema v3 và nạp dữ liệu mẫu vào data/exam_system.db"
+	@echo "[DB] Đã khởi tạo schema v4 và nạp dữ liệu mẫu vào data/exam_system.db"
 
 # Target `make run`: biên dịch máy chủ (nếu cần) và khởi chạy lắng nghe cổng TCP 8080
 run: $(TARGET)

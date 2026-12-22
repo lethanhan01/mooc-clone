@@ -103,22 +103,26 @@ Tài liệu này phân chia công việc cho **3 thành viên (HƯNG, AN, KIÊN 
     * [server/src/core/router.c](server/src/core/router.c) — Điều phối `OP_ROOM_ADMIN_REQ` (`assign` / `import-assign`) trực tiếp vào `handle_student_admin()`.
     * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `room_members`, `exam_rooms`, `users`.
 
-### 1.6. Ghi log thi chính thức & Xuất log theo từng phòng thi (1,5 điểm)
-* **Tab liên quan:** `http://localhost:5173/teacher/logs`, `http://localhost:5173/teacher/rooms/:roomId/logs`
-* **Mô tả:** Chỉ ghi nhật ký khi **sinh viên làm bài thi chính thức (`mode = EXAM`)** với 6 sự kiện: `START_EXAM`, `ANSWER_CHANGE` (kèm `questionId` và `answer`), `TAB_SWITCH`, `OFFLINE` (mất kết nối TCP khi bài đang làm dở), `ONLINE` (quay lại bài thi sau `OFFLINE`) và `SUBMIT_EXAM`. Bỏ toàn bộ log giáo viên, tài khoản, phòng chờ và luyện tập (`PRACTICE`). Giáo viên xem, tìm kiếm nhật ký hệ thống (200 bản ghi gần nhất), xem log từng phòng (tối đa 2.000 bản ghi) và **xuất file Excel `.xlsx` log theo từng phòng thi** (`log-phong-<MãPhòng>.xlsx`).
+### 1.6. Ghi log phòng thi thuần tệp, Lưu log theo vai trò & Xuất log `.txt` (1,5 điểm)
+* **Tab liên quan:** Tab **Nhật ký phòng thi** trong màn hình Giám sát giáo viên (`/teacher/rooms/:roomId/monitor`) và tab **Nhật ký bài làm** trong trang Số liệu bài làm sinh viên (`/student/rooms/:roomId/summary`).
+* **Mô tả:** Chuẩn hóa toàn bộ nhật ký sang lưu thuần tệp văn bản theo chuẩn ISO UTC `[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <actor> | <ip/CLIENT> | <detail>` (đã loại bỏ bảng `audit_logs` khỏi SQLite, chuyển đếm `TAB_SWITCH` sang `exam_attempts.tab_switch_count` và theo dõi `OFFLINE`/`ONLINE` qua `room_client_presence`).
+  * **Server (`server/logs/room_<roomId>.log`, `server/logs/server.log`):** ghi đầy đủ hành vi quản trị phòng của giáo viên (`ROOM_CREATE`, `ROOM_UPDATE`, `ROOM_DELETE`, `ROOM_ASSIGN`, `ROOM_START`, `ROOM_END`) cho mọi phòng và hành vi sinh viên cho phòng `EXAM` (`JOIN_ROOM`, `LEAVE_ROOM`, `START_EXAM`, `ANSWER_CHANGE`, `TAB_SWITCH`, `OFFLINE`, `ONLINE`, `HEARTBEAT_TIMEOUT`, `SUBMIT_EXAM`, `FORCE_SUBMIT`, `AUTO_ZERO`).
+  * **Client Teacher (`client/data/logs/teacher/room-<roomId>.txt`):** lưu riêng từng phòng thi (trọn bộ hành vi giáo viên + sinh viên), tự đồng bộ tăng dần theo byte offset không trùng dòng, hỗ trợ lọc theo nhóm và xuất `.txt`.
+  * **Client Student (`client/data/logs/student/<username>_room-<roomId>_attempt-<attemptId>_<startedAt>.txt`):** tạo 1 file mới cho mỗi lượt làm bài (cả `EXAM` lẫn `PRACTICE`), hiển thị giờ VN `UTC+7` và xuất `.txt`.
 * **Các file xử lý:**
-  * **Frontend:**
-    * [client/src/pages/teacher/TeacherSystemLogsPage.tsx](client/src/pages/teacher/TeacherSystemLogsPage.tsx) — Bảng nhật ký thi chính thức toàn hệ thống, ô tìm kiếm, nút làm mới và 3 thẻ `StatCard` thống kê socket/phiên/log trực tiếp từ `gatewayClient.getServerStats()`.
-    * [client/src/pages/teacher/TeacherRoomLogsPage.tsx](client/src/pages/teacher/TeacherRoomLogsPage.tsx) — Nhật ký hoạt động chi tiết theo từng phòng thi (polling cập nhật) kèm nút **Xuất Excel (`.xlsx`)** dùng `downloadExcelFile` ([client/src/utils/excel.ts](client/src/utils/excel.ts)).
+  * **Frontend & Electron:**
+    * [client/electron/main.cjs](client/electron/main.cjs) & [client/electron/preload.cjs](client/electron/preload.cjs) — Bộ IPC `role-log:append`, `role-log:write`, `role-log:read` tách thư mục `client/data/logs/{student,teacher}/`.
+    * [client/src/pages/teacher/TeacherRoomLogsPanel.tsx](client/src/pages/teacher/TeacherRoomLogsPanel.tsx) & [client/src/pages/teacher/room-logs.utils.ts](client/src/pages/teacher/room-logs.utils.ts) — Panel nhật ký phòng thi tăng dần theo byte offset, lọc nhóm (gồm nhóm quản trị phòng của giáo viên), tự đồng bộ xuống `client/data/logs/teacher/room-<roomId>.txt` và xuất `.txt`.
+    * [client/src/components/exam/StudentAttemptLogPanel.tsx](client/src/components/exam/StudentAttemptLogPanel.tsx) & [client/src/utils/student-exam-log.ts](client/src/utils/student-exam-log.ts) — Ghi/đọc/lọc nhật ký bài làm cục bộ của sinh viên tại `client/data/logs/student/`.
   * **Hooks, Service & Types:**
-    * [client/src/api.ts](client/src/api.ts) — `useAuditLogsQuery`, `useRoomLogsQuery`, `auditService.getLogs`, `roomService.getRoomLogs`.
-    * [client/src/types.ts](client/src/types.ts) — `AuditLogResponse`, `ServerStatsDto`.
+    * [client/src/api.ts](client/src/api.ts) — `roomService.getRoomLogsText` và đồng bộ nền `syncTeacherRoomLogSnapshot` sau các thao tác quản trị phòng.
+    * [client/src/types.ts](client/src/types.ts) — `RoomLogsTextResponse`.
   * **Backend C & SQLite:**
-    * [server/src/audit/log_history.c](server/src/audit/log_history.c) — `log_activity()`, `log_student_online_if_needed()`, `handle_get_audit_logs()` (`LIMIT 2000` khi lọc theo phòng, `LIMIT 200` cho toàn hệ thống).
-    * [server/src/core/main.c](server/src/core/main.c) — Ghi log `OFFLINE` trong `client_thread_fn()` khi sinh viên ngắt kết nối lúc đang làm bài `EXAM` `IN_PROGRESS`.
-    * [server/src/exam/exam_session.c](server/src/exam/exam_session.c) & [server/src/exam/exam_grading.c](server/src/exam/exam_grading.c) — Ghi `START_EXAM`, `ANSWER_CHANGE` (kèm đáp án), `TAB_SWITCH`, `ONLINE`, `SUBMIT_EXAM` chỉ cho chế độ `EXAM`.
-    * [server/src/core/session.c](server/src/core/session.c) & [server/src/core/router.c](server/src/core/router.c) — Điều phối `OP_ROOM_ADMIN_REQ` (`action="logs"`) / `OP_ROOM_LIST_REQ` (`type="audit-logs"`) vào `handle_get_audit_logs()`, và `OP_PING` (`action="stats"`) vào `handle_server_stats()`.
-    * **Bảng SQLite ([server/sql/schema.sql](server/sql/schema.sql)):** `audit_logs`.
+    * [server/src/audit/log_history.c](server/src/audit/log_history.c) — `log_activity()`, `log_activity_idemp()` (ring-buffer chống trùng `event_id`), `log_set_dir()`, `presence_touch()`, `log_student_online_if_needed()`, `handle_get_audit_logs()` đọc file theo byte offset.
+    * [server/src/core/main.c](server/src/core/main.c) — Ghi log `OFFLINE` và đồng bộ `room_client_presence` trong `client_thread_fn()` khi sinh viên ngắt kết nối lúc đang làm bài `EXAM` `IN_PROGRESS`.
+    * [server/src/room/room_manager.c](server/src/room/room_manager.c), [server/src/room/room_monitor.c](server/src/room/room_monitor.c), [server/src/auth/student_admin.c](server/src/auth/student_admin.c) — Ghi hành vi quản trị phòng của giáo viên (`ROOM_CREATE`, `ROOM_UPDATE`, `ROOM_DELETE`, `ROOM_ASSIGN`, `ROOM_START`, `ROOM_END`, `FORCE_SUBMIT`, `AUTO_ZERO`).
+    * [server/src/exam/exam_session.c](server/src/exam/exam_session.c) & [server/src/exam/exam_grading.c](server/src/exam/exam_grading.c) — Ghi `START_EXAM`, `ANSWER_CHANGE`, `TAB_SWITCH` (tăng `exam_attempts.tab_switch_count`), `ONLINE`, `SUBMIT_EXAM` chỉ cho chế độ `EXAM`.
+    * **Bảng SQLite liên quan ([server/sql/schema.sql](server/sql/schema.sql)):** `exam_attempts` (`tab_switch_count`), `room_client_presence`, `users` (không còn bảng `audit_logs`).
 
 ### 1.7. Lưu trữ thông tin bài thi & Lịch sử làm bài (0,5 điểm)
 * **Tab liên quan:** `http://localhost:5173/student/history`

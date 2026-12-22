@@ -9,7 +9,7 @@ server/
 |-- Makefile                # Biên dịch tường minh -> server/build/
 |-- include/                # 5 file header (.h) giữ phẳng
 |-- sql/
-|   |-- schema.sql          # Khởi tạo 13 bảng SQLite3 (v3) và tài khoản admin
+|   |-- schema.sql          # Khởi tạo 12 bảng SQLite3 (v4, bỏ audit_logs) và tài khoản admin
 |   `-- seed.sql            # Dữ liệu nền sạch (tài khoản, học kỳ, môn/bank, 25 câu hỏi)
 |-- src/
 |   |-- core/               # main.c, protocol.c, db.c, session.c, router.c
@@ -19,10 +19,10 @@ server/
 |   |-- room/               # room_manager.c, room_monitor.c
 |   `-- exam/               # exam_waiting.c, exam_session.c, exam_grading.c
 |-- tests/
-|   `-- test_server.c       # Bộ unit test C (3 suites)
+|   `-- test_server.c       # Bộ unit test C (15 suites, cô lập log vào /tmp/mooc_test_logs)
 |-- build/                  # [ignored] exam_server, unit_tests, obj/
 |-- data/                   # [ignored *.db] exam_system.db (tự tạo khi chạy)
-`-- logs/                   # [ignored] server.log (tự tạo khi chạy)
+`-- logs/                   # [ignored] room_<roomId>.log và server.log (tự tạo khi chạy)
 ```
 
 ## Phụ thuộc (Linux / WSL Ubuntu)
@@ -33,12 +33,12 @@ sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev li
 
 ## Lệnh thao tác chuẩn
 
-Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `data/exam_system.db`, `sql/schema.sql`, `logs/server.log`):
+Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `data/exam_system.db`, `sql/schema.sql`, `logs/room_<roomId>.log`, `logs/server.log`):
 
 ```bash
 make all                    # Biên dịch -> build/exam_server
 make test                   # Biên dịch và chạy toàn bộ unit test -> build/unit_tests
-make seed                   # Tái tạo data/exam_system.db (schema v3 + dữ liệu nền sạch)
+make seed                   # Tái tạo data/exam_system.db (schema v4 + dữ liệu nền sạch)
 make run                    # Chạy server trên cổng 8080 (./build/exam_server 8080)
 ./build/exam_server 18080   # Chạy server trên cổng tùy chọn
 make clean                  # Xóa toàn bộ thư mục build/

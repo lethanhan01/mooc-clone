@@ -1,15 +1,18 @@
 /**
  * @file room-logs.utils.ts
- * @description Các hàm thuần xử lý luồng log text thuần: đổi giờ UTC->UTC+7 một lần khi nhận batch,
- * nối log mới lên đầu (mới nhất trên cùng), lọc theo token `[ACTION]` + từ khóa và tải tệp `.txt`.
+ * @description Các hàm thuần xử lý luồng log phòng thi giáo viên: đổi giờ UTC->UTC+7 khi hiển thị,
+ * nối log mới lên đầu (mới nhất trên cùng), lọc theo token `[ACTION]` + từ khóa, lưu đồng bộ xuống
+ * `client/data/logs/teacher/room-<roomId>.txt` (không trùng dòng) và tải tệp `.txt`.
  */
+import { downloadTextFile, formatLogLineToVnTime } from '@/utils/student-exam-log'
 
 /** Nhóm lọc sự kiện log trên giao diện giám sát. */
-export type LogFilterGroup = 'all' | 'tab' | 'presence' | 'answer' | 'exam' | 'room'
+export type LogFilterGroup = 'all' | 'teacher' | 'tab' | 'presence' | 'answer' | 'exam' | 'room'
 
 /** Danh sách tùy chọn cho bộ lọc nhóm sự kiện trên tab Log. */
 export const LOG_FILTER_OPTIONS: Array<{ value: LogFilterGroup; label: string }> = [
   { value: 'all', label: 'Tất cả sự kiện' },
+  { value: 'teacher', label: 'Quản trị phòng thi (Giáo viên)' },
   { value: 'tab', label: 'Rời cửa sổ thi (TAB_SWITCH)' },
   { value: 'presence', label: 'Kết nối (Online / Offline / Timeout)' },
   { value: 'answer', label: 'Chọn / đổi đáp án' },
@@ -17,11 +20,16 @@ export const LOG_FILTER_OPTIONS: Array<{ value: LogFilterGroup; label: string }>
   { value: 'room', label: 'Vào / rời phòng chờ' },
 ]
 
-/** Múi giờ Việt Nam (UTC+7) tính theo mili-giây để quy đổi bằng số nguyên, tránh chi phí Intl cho hàng nghìn dòng. */
-const VN_OFFSET_MS = 7 * 60 * 60 * 1000
-
 /** Token mã sự kiện chính xác sau mốc thời gian (`] [ACTION]`) để tránh khớp nhầm tên sinh viên. */
 const GROUP_ACTION_TOKENS: Record<Exclude<LogFilterGroup, 'all'>, readonly string[]> = {
+  teacher: [
+    '] [ROOM_CREATE] ',
+    '] [ROOM_UPDATE] ',
+    '] [ROOM_DELETE] ',
+    '] [ROOM_ASSIGN] ',
+    '] [ROOM_START] ',
+    '] [ROOM_END] ',
+  ],
   tab: ['] [TAB_SWITCH] '],
   presence: ['] [OFFLINE] ', '] [ONLINE] ', '] [HEARTBEAT_TIMEOUT] '],
   answer: ['] [ANSWER_CHANGE] '],
@@ -29,19 +37,58 @@ const GROUP_ACTION_TOKENS: Record<Exclude<LogFilterGroup, 'all'>, readonly strin
   room: ['] [JOIN_ROOM] ', '] [LEAVE_ROOM] '],
 }
 
+const TEACHER_LOG_STORAGE_PREFIX = 'mooc_teacher_room_log:'
+
 /**
- * Quy đổi tiền tố thời gian ISO UTC `[2026-12-22T08:15:30Z]` sang giờ Việt Nam `[2026-12-22 15:15:30]`.
- * Trả nguyên dòng nếu chuỗi không đúng định dạng để tránh crash UI.
+ * Tạo khóa tệp log phòng thi cho giáo viên (`room-<roomId>` -> `client/data/logs/teacher/room-<roomId>.txt`).
  */
-export function formatLogLineToVnTime(line: string): string {
-  if (!line.startsWith('[')) return line
-  const closeIdx = line.indexOf(']')
-  if (closeIdx <= 1) return line
-  const iso = line.slice(1, closeIdx)
-  const ms = Date.parse(iso)
-  if (Number.isNaN(ms)) return line
-  const vnStamp = new Date(ms + VN_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ')
-  return `[${vnStamp}${line.slice(closeIdx)}`
+export function buildTeacherRoomLogKey(roomId: number | null | undefined): string | null {
+  if (!Number.isInteger(roomId) || (roomId ?? 0) <= 0) return null
+  return `room-${roomId}`
+}
+
+/**
+ * Lưu khối log chuẩn ISO UTC nhận từ Server xuống tệp cục bộ `client/data/logs/teacher/room-<roomId>.txt`.
+ * Khi `replaceFile === true` (lần kéo đầu từ offset 0) sẽ ghi đè sạch để chống trùng dòng khi mở lại tab;
+ * ngược lại sẽ nối tiếp các dòng mới vào cuối tệp. Fallback `localStorage` khi chạy ngoài Electron.
+ */
+export function persistTeacherRoomLogChunk(
+  roomId: number | null | undefined,
+  rawUtcChunk: string,
+  replaceFile: boolean
+): boolean {
+  const key = buildTeacherRoomLogKey(roomId)
+  if (!key || !rawUtcChunk.trim()) return false
+
+  if (typeof window !== 'undefined') {
+    if (replaceFile && window.gatewayApi?.writeRoleLog) {
+      return window.gatewayApi.writeRoleLog('teacher', key, rawUtcChunk)
+    }
+    if (!replaceFile && window.gatewayApi?.appendRoleLog) {
+      return window.gatewayApi.appendRoleLog('teacher', key, rawUtcChunk)
+    }
+  }
+
+  try {
+    const storageKey = `${TEACHER_LOG_STORAGE_PREFIX}${key}`
+    const normalized = rawUtcChunk
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .join('\n')
+    if (!normalized) return false
+    if (replaceFile) {
+      localStorage.setItem(storageKey, `${normalized}\n`)
+    } else {
+      const prev = localStorage.getItem(storageKey) ?? ''
+      localStorage.setItem(storageKey, `${prev}${normalized}\n`)
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -86,4 +133,4 @@ export function filterLogLines(lines: string[], group: LogFilterGroup, query: st
   })
 }
 
-export { downloadTextFile } from '@/utils/student-exam-log'
+export { downloadTextFile, formatLogLineToVnTime }

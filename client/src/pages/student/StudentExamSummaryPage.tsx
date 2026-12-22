@@ -59,7 +59,8 @@ export default function StudentExamSummaryPage() {
   const title = room?.name ?? result?.roomName ?? 'Bài thi'
   // Ưu tiên hiển thị thời điểm nộp bài từ server; nếu chưa có thì hiển thị thời điểm hiện tại trên máy
   const reportAt = result?.submittedAt ? formatDateTime(new Date(result.submittedAt)) : formatDateTime(new Date())
-  const canViewClientLog = !isPractice && Boolean(numericAttempt)
+  const canViewClientLog = Boolean(numericAttempt)
+  const resolvedRoomId = result?.roomId ?? (Number(roomId) > 0 ? Number(roomId) : 0)
   const activeTab: 'summary' | 'logs' = canViewClientLog && searchParams.get('tab') === 'logs' ? 'logs' : 'summary'
   const logUsername = result?.username ?? user?.username ?? ''
 
@@ -113,7 +114,12 @@ export default function StudentExamSummaryPage() {
       ) : null}
 
       {activeTab === 'logs' && numericAttempt ? (
-        <StudentAttemptLogPanel username={logUsername} attemptId={numericAttempt} startedAt={result?.startedAt} />
+        <StudentAttemptLogPanel
+          username={logUsername}
+          roomId={resolvedRoomId}
+          attemptId={numericAttempt}
+          startedAt={result?.startedAt}
+        />
       ) : (
         <>
           {/* Bảng 1: Thông tin định danh thí sinh và tên bài thi */}

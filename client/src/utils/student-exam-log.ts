@@ -1,8 +1,8 @@
 /**
  * @file student-exam-log.ts
- * @description Tiện ích ghi/đọc/lọc nhật ký bài làm sinh viên tại client theo định dạng text thuần
- * đồng nhất với log giáo viên (`[YYYY-MM-DD HH:mm:ss] [ACTION] <username> | CLIENT | <detail>`).
- * Ưu tiên lưu tệp `.txt` cục bộ qua Electron IPC (`client/data/exam_logs/`), fallback sang `localStorage`.
+ * @description Tiện ích ghi/đọc/lọc nhật ký bài làm sinh viên tại client theo chuẩn ISO UTC trên đĩa
+ * (`[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <username> | CLIENT | <detail>`) và đổi sang giờ VN (`UTC+7`)
+ * khi hiển thị trên UI. Lưu cục bộ tại `client/data/logs/student/` qua Electron IPC, fallback `localStorage`.
  */
 import type { AttemptQuestionResponse, SubmitAnswerRequest } from '@/types'
 
@@ -54,20 +54,20 @@ const GROUP_ACTION_TOKENS: Record<Exclude<StudentLogFilterGroup, 'all'>, readonl
 
 const LOCAL_STORAGE_PREFIX = 'mooc_student_exam_log:'
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
-}
+/** Múi giờ Việt Nam (UTC+7) tính theo mili-giây để quy đổi bằng số nguyên, tránh chi phí Intl. */
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000
 
 function flattenSingleLine(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 /**
- * Chuẩn hóa khóa tệp log an toàn (`<safeUsername>_attempt-<attemptId>_<startedAt>`) để chặn
- * path traversal và cô lập tuyệt đối các lượt thi trùng `attemptId` sau khi reset DB hoặc đổi server.
+ * Chuẩn hóa khóa tệp log an toàn (`<safeUsername>_room-<roomId>_attempt-<attemptId>_<startedAt>`)
+ * lưu tại `client/data/logs/student/` để mỗi lượt làm bài (kể cả luyện tập lặp lại) là 1 file riêng.
  */
 export function buildStudentExamLogKey(
   username: string | null | undefined,
+  roomId: number | null | undefined,
   attemptId: number | null | undefined,
   startedAt: string | null | undefined
 ): string | null {
@@ -78,23 +78,41 @@ export function buildStudentExamLogKey(
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
     .replace(/^[._-]+|[._-]+$/g, '')
     .slice(0, 64)
+  const safeRoomId = Number.isInteger(roomId) && (roomId ?? 0) > 0 ? Number(roomId) : 0
   const safeStartedAt = startedAt
     .trim()
     .replace(/[^a-zA-Z0-9]+/g, '')
     .slice(0, 24)
   if (!safeUser || !safeStartedAt) return null
-  return `${safeUser}_attempt-${attemptId}_${safeStartedAt}`
+  return `${safeUser}_room-${safeRoomId}_attempt-${attemptId}_${safeStartedAt}`
 }
 
 /**
- * Định dạng mốc thời gian cục bộ `YYYY-MM-DD HH:mm:ss` khớp kiểu hiển thị log giáo viên.
+ * Định dạng mốc thời gian chuẩn ISO-8601 UTC `YYYY-MM-DDTHH:mm:ssZ` đồng nhất với Server C11.
  */
-export function formatLocalLogTimestamp(date: Date = new Date()): string {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+export function formatUtcLogTimestamp(date: Date = new Date()): string {
+  return `${date.toISOString().slice(0, 19)}Z`
 }
 
 /**
- * Định dạng 1 dòng log text thuần: `[YYYY-MM-DD HH:mm:ss] [ACTION] <username> | CLIENT | <detail>`.
+ * Quy đổi tiền tố thời gian ISO UTC `[2026-12-22T08:15:30Z]` sang giờ Việt Nam `[2026-12-22 15:15:30]`.
+ * Trả nguyên dòng nếu chuỗi không đúng định dạng ISO UTC để tránh crash UI.
+ */
+export function formatLogLineToVnTime(line: string): string {
+  if (!line.startsWith('[')) return line
+  const closeIdx = line.indexOf(']')
+  if (closeIdx <= 1) return line
+  const iso = line.slice(1, closeIdx)
+  if (!iso.endsWith('Z')) return line
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return line
+  const vnStamp = new Date(ms + VN_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ')
+  return `[${vnStamp}${line.slice(closeIdx)}`
+}
+
+/**
+ * Định dạng 1 dòng log text thuần chuẩn ISO UTC:
+ * `[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <username> | CLIENT | <detail>`.
  */
 export function formatStudentExamLogLine(params: {
   action: StudentExamLogAction
@@ -104,7 +122,7 @@ export function formatStudentExamLogLine(params: {
 }): string {
   const actor = flattenSingleLine(params.username) || 'student'
   const detail = flattenSingleLine(params.detail) || '-'
-  return `[${formatLocalLogTimestamp(params.now)}] [${params.action}] ${actor} | CLIENT | ${detail}`
+  return `[${formatUtcLogTimestamp(params.now)}] [${params.action}] ${actor} | CLIENT | ${detail}`
 }
 
 /**
@@ -136,17 +154,18 @@ export function formatSelectedAnswerDetail(
 }
 
 /**
- * Nối 1 dòng log vào tệp `.txt` cục bộ (Electron IPC) hoặc `localStorage` (khi chạy ngoài Electron).
+ * Nối 1 dòng log vào tệp `.txt` cục bộ (`client/data/logs/student/`) hoặc `localStorage`.
  */
 export function appendStudentExamLog(params: {
   username?: string | null
+  roomId?: number | null
   attemptId: number | null | undefined
   startedAt: string | null | undefined
   action: StudentExamLogAction
   detail: string
   now?: Date
 }): boolean {
-  const key = buildStudentExamLogKey(params.username, params.attemptId, params.startedAt)
+  const key = buildStudentExamLogKey(params.username, params.roomId, params.attemptId, params.startedAt)
   if (!key) return false
   const line = formatStudentExamLogLine({
     action: params.action,
@@ -155,8 +174,8 @@ export function appendStudentExamLog(params: {
     now: params.now,
   })
 
-  if (typeof window !== 'undefined' && window.gatewayApi?.appendExamLog) {
-    return window.gatewayApi.appendExamLog(key, line)
+  if (typeof window !== 'undefined' && window.gatewayApi?.appendRoleLog) {
+    return window.gatewayApi.appendRoleLog('student', key, line)
   }
 
   try {
@@ -171,13 +190,14 @@ export function appendStudentExamLog(params: {
 
 function readRawStudentExamLog(
   username: string | null | undefined,
+  roomId: number | null | undefined,
   attemptId: number | null | undefined,
   startedAt: string | null | undefined
 ): string {
-  const key = buildStudentExamLogKey(username, attemptId, startedAt)
+  const key = buildStudentExamLogKey(username, roomId, attemptId, startedAt)
   if (!key) return ''
-  if (typeof window !== 'undefined' && window.gatewayApi?.readExamLog) {
-    return window.gatewayApi.readExamLog(key) ?? ''
+  if (typeof window !== 'undefined' && window.gatewayApi?.readRoleLog) {
+    return window.gatewayApi.readRoleLog('student', key) ?? ''
   }
   try {
     return localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${key}`) ?? ''
@@ -187,20 +207,21 @@ function readRawStudentExamLog(
 }
 
 /**
- * Đọc toàn bộ dòng log của lượt thi và đảo ngược sang thứ tự **mới nhất trên cùng** (giống log Teacher).
+ * Đọc toàn bộ dòng log của lượt thi, đổi giờ UTC -> UTC+7 và đảo ngược sang thứ tự **mới nhất trên cùng**.
  */
 export function readStudentExamLogLines(
   username: string | null | undefined,
+  roomId: number | null | undefined,
   attemptId: number | null | undefined,
   startedAt: string | null | undefined
 ): string[] {
-  const raw = readRawStudentExamLog(username, attemptId, startedAt)
+  const raw = readRawStudentExamLog(username, roomId, attemptId, startedAt)
   if (!raw.trim()) return []
   const split = raw.split(/\r?\n/)
   const newestFirst: string[] = []
   for (let i = split.length - 1; i >= 0; i--) {
     const line = split[i]
-    if (line.length > 0) newestFirst.push(line)
+    if (line.length > 0) newestFirst.push(formatLogLineToVnTime(line))
   }
   return newestFirst
 }
@@ -210,10 +231,11 @@ export function readStudentExamLogLines(
  */
 export function hasStudentExamLog(
   username: string | null | undefined,
+  roomId: number | null | undefined,
   attemptId: number | null | undefined,
   startedAt: string | null | undefined
 ): boolean {
-  return readRawStudentExamLog(username, attemptId, startedAt).trim().length > 0
+  return readRawStudentExamLog(username, roomId, attemptId, startedAt).trim().length > 0
 }
 
 /**

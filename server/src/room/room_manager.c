@@ -151,7 +151,7 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u) {
 /*   2 CTE: participants (UNION room_members & exam_attempts) và latest_att     */
 /*   (chọn lượt thi mới nhất MAX(id) của mỗi thí sinh), kết hợp LEFT JOIN.      */
 /* Thứ tự bind dấu ?: 1=room_members, 2=exam_attempts, 3&4=latest_att,          */
-/*   5=audit_logs (đếm TAB_SWITCH nhờ ix_audit_logs_room_actor_action).         */
+/*   5=room_client_presence (đọc tab_switch_count trực tiếp từ exam_attempts).  */
 /* Ánh xạ cột SELECT: 0=u.id, 1=username, 2=display_name, 3=attemptStatus,      */
 /*   4=answeredCount, 5=totalQuestions, 6=score10, 7=tabSwitchCount.            */
 /* ---------------------------------------------------------------------------- */
@@ -165,7 +165,7 @@ static json_t *build_monitor_rows(int room_id) {
         "  UNION "
         "  SELECT user_id FROM exam_attempts WHERE room_id = ?"
         "), latest_att AS ("
-        "  SELECT ea.id, ea.user_id, ea.status, ea.score10, ea.total_questions "
+        "  SELECT ea.id, ea.user_id, ea.status, ea.score10, ea.total_questions, ea.tab_switch_count "
         "  FROM exam_attempts ea "
         "  WHERE ea.room_id = ? "
         "    AND ea.id = (SELECT MAX(id) FROM exam_attempts WHERE room_id = ? AND user_id = ea.user_id)"
@@ -175,7 +175,7 @@ static json_t *build_monitor_rows(int room_id) {
         "       COALESCE((SELECT COUNT(DISTINCT aao.question_id) FROM attempt_answer_options aao WHERE aao.attempt_id = la.id), 0), "
         "       COALESCE(la.total_questions, (SELECT COUNT(*) FROM attempt_answers aa WHERE aa.attempt_id = la.id), 0), "
         "       COALESCE(la.score10, 0.0), "
-        "       (SELECT COUNT(*) FROM audit_logs al WHERE al.room_id = ? AND al.actor_user_id = u.id AND al.action = 'TAB_SWITCH'), "
+        "       COALESCE(la.tab_switch_count, 0), "
         "       COALESCE(rcp.connection_status, ''), "
         "       rcp.last_seen_at "
         "FROM participants p "
@@ -188,7 +188,6 @@ static json_t *build_monitor_rows(int room_id) {
     db_set_int(st, 3, room_id);
     db_set_int(st, 4, room_id);
     db_set_int(st, 5, room_id);
-    db_set_int(st, 6, room_id);
 
     while (db_next_row(st)) {
         const char *astatus = db_read_text(st, 3);
@@ -498,7 +497,8 @@ static int validate_room_window(long long starts_epoch, long long ends_epoch,
 /*   8=hard, 9=dur, 10=max_part, 11=starts_at, 12=ends_at,                      */
 /*   13=starts_epoch, 14=ends_epoch.                                            */
 /* ---------------------------------------------------------------------------- */
-static int handle_room_update(int req_id, const json_t *req, json_t **out, char *err, int err_sz) {
+static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
+                              const json_t *req, json_t **out, char *err, int err_sz) {
     sync_room_schedule_by_id(req_id);
 
     char cur_name[256] = {0};
@@ -678,6 +678,18 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
         return 0;
     }
 
+    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+    char meta[384];
+    snprintf(meta, sizeof(meta),
+             "roomId=%d name=%s mode=%s status=%s bankId=%d questions=%d/%d/%d duration=%ds",
+             req_id, eff_name, eff_mode, eff_status, eff_bank_id, eff_easy, eff_med, eff_hard, eff_dur);
+    log_activity(teacher_id, "ROOM_UPDATE", req_id, 0, ip, meta);
+    if (strcmp(cur_status, "RUNNING") != 0 && strcmp(eff_status, "RUNNING") == 0) {
+        char start_meta[128];
+        snprintf(start_meta, sizeof(start_meta), "roomId=%d by=TEACHER", req_id);
+        log_activity(teacher_id, "ROOM_START", req_id, 0, ip, start_meta);
+    }
+
     *out = build_room_summary_by_id(req_id);
     if (*out == NULL) {
         snprintf(err, err_sz, "Không tìm thấy phòng thi ID: %d", req_id);
@@ -720,11 +732,26 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
             snprintf(err, err_sz, "Không thể xóa phòng thi đã có lượt làm bài");
             return 0;
         }
+        char del_name[128] = {0};
+        sqlite3_stmt *nst = db_prepare("SELECT name FROM exam_rooms WHERE id = ? LIMIT 1;");
+        db_set_int(nst, 1, req_id);
+        if (db_next_row(nst)) {
+            snprintf(del_name, sizeof(del_name), "%s", db_read_text(nst, 0));
+        }
+        db_close_stmt(nst);
+
         sqlite3_stmt *del = db_prepare("DELETE FROM exam_rooms WHERE id = ?;");
         db_set_int(del, 1, req_id);
-        if (db_run_and_close(del) < 0) {
+        int deleted_rows = db_run_and_close(del);
+        if (deleted_rows < 0) {
             snprintf(err, err_sz, "Không thể xóa phòng thi");
             return 0;
+        }
+        if (deleted_rows > 0) {
+            const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+            char meta[256];
+            snprintf(meta, sizeof(meta), "roomId=%d name=%s", req_id, del_name[0] ? del_name : "-");
+            log_activity(teacher_id, "ROOM_DELETE", req_id, 0, ip, meta);
         }
         *out = json_object();
         jset_bool(*out, "deleted", 1);
@@ -733,7 +760,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
 
     /* --- Nhánh cập nhật phòng đã tồn tại --- */
     if (has_id) {
-        return handle_room_update(req_id, req, out, err, err_sz);
+        return handle_room_update(cli, teacher_id, req_id, req, out, err, err_sz);
     }
 
     /* Nhánh tạo phòng mới: đọc thông tin và xác thực đầy đủ */
@@ -866,6 +893,13 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         }
     }
     db_run_sql("COMMIT;");
+
+    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+    char create_meta[384];
+    snprintf(create_meta, sizeof(create_meta),
+             "roomId=%d name=%s mode=%s bankId=%d questions=%d/%d/%d duration=%ds assigned=%d",
+             new_rid, name, mode, bank_id, easy_cnt, med_cnt, hard_cnt, duration_sec, an);
+    log_activity(teacher_id, "ROOM_CREATE", new_rid, 0, ip, create_meta);
 
     json_t *room = build_room_summary_by_id(new_rid);
     if (room == NULL) {

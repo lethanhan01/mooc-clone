@@ -11,6 +11,7 @@ client/
 |   |-- main.cjs            # Tiến trình Electron chính (gọi ../native/build/exam_client)
 |   `-- preload.cjs         # Bridge IPC giữa Electron và React UI
 |-- src/                    # Giao diện React + TypeScript
+|-- data/                   # [ignored] active_exam_session.json và logs/{student,teacher}/*.txt
 |-- dist/                   # [ignored] Sản phẩm build Vite (dist/index.html)
 `-- native/                 # Lớp Client Native thuần C (2 file .c + 1 .h)
     |-- Makefile            # Biên dịch -> client/native/build/

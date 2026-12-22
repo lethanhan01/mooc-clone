@@ -79,11 +79,12 @@ describe('StudentExamSummaryPage tabs', () => {
     }
     appendStudentExamLog({
       username: 'sv01',
+      roomId: 5,
       attemptId: 42,
       startedAt: '2026-12-22T08:00:00Z',
       action: 'ANSWER_SUBMIT_QUEUED',
       detail: 'Câu 4 (Q#20) | Đáp án: C (id=303) | Lỗi mạng',
-      now: new Date(2026, 11, 22, 8, 12, 0),
+      now: new Date(Date.UTC(2026, 11, 22, 8, 12, 0)),
     })
 
     renderPage('/student/rooms/5/summary?attemptId=42')
@@ -99,7 +100,7 @@ describe('StudentExamSummaryPage tabs', () => {
     expect(screen.getByTestId('student-logs-pre').textContent).toContain('[ANSWER_SUBMIT_QUEUED]')
   })
 
-  it('hides Nhật ký bài làm tab for PRACTICE mode', () => {
+  it('shows Nhật ký bài làm tab for PRACTICE mode as well with per-attempt student log', () => {
     mockRoom = {
       id: 9,
       name: 'Luyện tập chương 2',
@@ -130,10 +131,20 @@ describe('StudentExamSummaryPage tabs', () => {
       correctPercent: 100,
       answers: [],
     }
+    appendStudentExamLog({
+      username: 'sv01',
+      roomId: 9,
+      attemptId: 55,
+      startedAt: '2026-12-22T08:00:00Z',
+      action: 'SESSION_START',
+      detail: 'roomId=9 attemptId=55 | Luyện tập chương 2',
+      now: new Date(Date.UTC(2026, 11, 22, 8, 0, 0)),
+    })
 
     renderPage('/student/rooms/9/summary?attemptId=55')
 
-    expect(screen.queryByRole('tab', { name: 'Nhật ký bài làm' })).toBeNull()
-    expect(screen.getByText('Thông tin')).toBeTruthy()
+    const logTab = screen.getByRole('tab', { name: 'Nhật ký bài làm' })
+    fireEvent.click(logTab)
+    expect(screen.getByTestId('student-logs-pre').textContent).toContain('[SESSION_START]')
   })
 })

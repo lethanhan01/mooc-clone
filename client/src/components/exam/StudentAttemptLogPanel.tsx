@@ -15,12 +15,14 @@ import {
 
 export interface StudentAttemptLogPanelProps {
   username: string
+  roomId?: number | null
   attemptId: number
   startedAt?: string | null
 }
 
 export function StudentAttemptLogPanel({
   username,
+  roomId,
   attemptId,
   startedAt,
 }: Readonly<StudentAttemptLogPanelProps>) {
@@ -28,8 +30,8 @@ export function StudentAttemptLogPanel({
   const [group, setGroup] = useState<StudentLogFilterGroup>('all')
 
   const lines = useMemo(
-    () => readStudentExamLogLines(username, attemptId, startedAt),
-    [username, attemptId, startedAt]
+    () => readStudentExamLogLines(username, roomId, attemptId, startedAt),
+    [username, roomId, attemptId, startedAt]
   )
   const filteredLines = useMemo(() => filterStudentLogLines(lines, group, query), [lines, group, query])
   const filteredText = useMemo(() => filteredLines.join('\n'), [filteredLines])
@@ -37,7 +39,8 @@ export function StudentAttemptLogPanel({
   function handleDownloadTxt() {
     if (filteredLines.length === 0) return
     const safeUser = username.trim() || 'student'
-    downloadTextFile(`log-bai-lam-${safeUser}-attempt-${attemptId}.txt`, filteredText)
+    const safeRoom = Number.isInteger(roomId) && (roomId ?? 0) > 0 ? Number(roomId) : 0
+    downloadTextFile(`log-bai-lam-${safeUser}-room-${safeRoom}-attempt-${attemptId}.txt`, filteredText)
   }
 
   return (

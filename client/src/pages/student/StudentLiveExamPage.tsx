@@ -184,33 +184,31 @@ export default function StudentLiveExamPage() {
         submitExamMutation
           .mutateAsync({ attemptId: matchingAttemptId, autoSubmit: true })
           .then((res) => {
-            if (!isPractice) {
-              appendStudentExamLog({
-                username: useAuthStore.getState().user?.username,
-                attemptId: matchingAttemptId,
-                startedAt: res.startedAt ?? attemptData?.startedAt,
-                action: 'EXAM_SUBMIT_OK',
-                detail: `mode=FORCE | event=${ev.eventType}`,
-              })
-            }
+            appendStudentExamLog({
+              username: useAuthStore.getState().user?.username,
+              roomId: res.roomId ?? resolvedRoomId,
+              attemptId: matchingAttemptId,
+              startedAt: res.startedAt ?? attemptData?.startedAt,
+              action: 'EXAM_SUBMIT_OK',
+              detail: `mode=FORCE | event=${ev.eventType}`,
+            })
             navigate(resultUrlForAttempt(res.attemptId))
           })
           .catch((err) => {
-            if (!isPractice) {
-              const errMsg = err instanceof Error ? err.message : 'Server đã thu bài hoặc mất kết nối'
-              appendStudentExamLog({
-                username: useAuthStore.getState().user?.username,
-                attemptId: matchingAttemptId,
-                startedAt: attemptData?.startedAt,
-                action: 'EXAM_SUBMIT_ERROR',
-                detail: `mode=FORCE | event=${ev.eventType} | Lỗi: ${errMsg}`,
-              })
-            }
+            const errMsg = err instanceof Error ? err.message : 'Server đã thu bài hoặc mất kết nối'
+            appendStudentExamLog({
+              username: useAuthStore.getState().user?.username,
+              roomId: resolvedRoomId,
+              attemptId: matchingAttemptId,
+              startedAt: attemptData?.startedAt,
+              action: 'EXAM_SUBMIT_ERROR',
+              detail: `mode=FORCE | event=${ev.eventType} | Lỗi: ${errMsg}`,
+            })
             navigate(resultUrlForAttempt(matchingAttemptId))
           })
       }
     })
-  }, [resolvedRoomId, matchingAttemptId, attemptData?.startedAt, isPractice, submitExamMutation, navigate, resultUrlForAttempt])
+  }, [resolvedRoomId, matchingAttemptId, attemptData?.startedAt, submitExamMutation, navigate, resultUrlForAttempt])
 
   // Effect 5: Gửi heartbeat 15s + giám sát rời tab (`TAB_SWITCH`) kèm `eventId` chống trùng khi mất mạng
   useEffect(() => {

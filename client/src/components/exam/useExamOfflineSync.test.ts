@@ -292,7 +292,7 @@ describe('useExamOfflineSync', () => {
       expect(mockSubmitAnswer).toHaveBeenCalledWith(42, { questionId: 12, selectedOptionId: 101 })
     })
 
-    const lines = readStudentExamLogLines('sv01', 42, startedAt)
+    const lines = readStudentExamLogLines('sv01', 0, 42, startedAt)
     expect(lines.some((l) => l.includes('] [NETWORK_DISCONNECTED] '))).toBe(true)
     expect(lines.some((l) => l.includes('] [NETWORK_RECONNECTED] '))).toBe(true)
     expect(lines.some((l) => l.includes('] [SYNC_ANSWER_OK] ') && l.includes('Q#12'))).toBe(true)
@@ -310,6 +310,7 @@ describe('useExamOfflineSync', () => {
     const startedAt = '2026-12-22T08:05:00Z'
     renderHook(() =>
       useExamOfflineSync({
+        roomId: 5,
         attemptId: 42,
         startedAt,
         resultUrlForAttempt: (id) => `/result/${id}`,
@@ -326,12 +327,12 @@ describe('useExamOfflineSync', () => {
       expect(mockSubmitAnswer).toHaveBeenCalledTimes(1)
     })
 
-    const lines = readStudentExamLogLines('sv01', 42, startedAt)
+    const lines = readStudentExamLogLines('sv01', 5, 42, startedAt)
     expect(lines.some((l) => l.includes('] [SYNC_ANSWER_FAIL] ') && l.includes('Q#15'))).toBe(true)
     expect(useExamStore.getState().pendingSyncAnswers[15]).toEqual({ questionId: 15, selectedOptionIds: [201, 202] })
   })
 
-  it('does not write any client log when enableClientLog is false (PRACTICE mode)', async () => {
+  it('does not write any client log when enableClientLog is explicitly false', async () => {
     localStorage.clear()
     useAuthStore.setState({
       user: { userId: '10', username: 'sv01', email: 'sv01@hust.edu.vn', fullName: 'SV 01', roles: ['student'] },
@@ -343,6 +344,7 @@ describe('useExamOfflineSync', () => {
     const startedAt = '2026-12-22T08:10:00Z'
     renderHook(() =>
       useExamOfflineSync({
+        roomId: 5,
         attemptId: 42,
         startedAt,
         resultUrlForAttempt: (id) => `/result/${id}`,
@@ -360,6 +362,6 @@ describe('useExamOfflineSync', () => {
       expect(mockSubmitAnswer).toHaveBeenCalledTimes(1)
     })
 
-    expect(readStudentExamLogLines('sv01', 42, startedAt)).toEqual([])
+    expect(readStudentExamLogLines('sv01', 5, 42, startedAt)).toEqual([])
   })
 })

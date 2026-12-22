@@ -29,6 +29,8 @@ vi.mock('@/api', () => ({
 describe('TeacherRoomLogsPanel', () => {
   afterEach(() => {
     cleanup()
+    localStorage.clear()
+    delete window.gatewayApi
     vi.useRealTimers()
     mockGetRoomLogsText.mockReset()
     broadcastHandler = null
@@ -69,6 +71,56 @@ describe('TeacherRoomLogsPanel', () => {
       ].join('\n')
     )
     expect(screen.getByText('3/3 dòng')).toBeTruthy()
+  })
+
+  it('persists room logs to teacher role file without duplicating lines on initial vs incremental sync', async () => {
+    const writeRoleLog = vi.fn(() => true)
+    const appendRoleLog = vi.fn(() => true)
+    window.gatewayApi = {
+      isDesktop: true,
+      request: vi.fn(),
+      onPush: vi.fn(() => () => {}),
+      readSessionFile: vi.fn(() => null),
+      writeSessionFile: vi.fn(() => true),
+      deleteSessionFile: vi.fn(() => true),
+      writeRoleLog,
+      appendRoleLog,
+      readRoleLog: vi.fn(() => null),
+    }
+
+    mockGetRoomLogsText
+      .mockResolvedValueOnce({
+        text: '[2026-12-22T08:00:00Z] [ROOM_CREATE] Admin | 127.0.0.1 | roomId=42',
+        lastId: 65,
+        count: 1,
+        hasMore: false,
+      })
+      .mockResolvedValueOnce({
+        text: '[2026-12-22T08:01:00Z] [START_EXAM] SV1 | 10.0.0.1 | roomId=42',
+        lastId: 128,
+        count: 1,
+        hasMore: false,
+      })
+
+    const { rerender } = render(<TeacherRoomLogsPanel roomId={42} isEnded={false} refreshSignal={0} />)
+    await screen.findByTestId('room-logs-pre')
+    expect(writeRoleLog).toHaveBeenCalledTimes(1)
+    expect(writeRoleLog).toHaveBeenCalledWith(
+      'teacher',
+      'room-42',
+      '[2026-12-22T08:00:00Z] [ROOM_CREATE] Admin | 127.0.0.1 | roomId=42'
+    )
+    expect(appendRoleLog).not.toHaveBeenCalled()
+
+    rerender(<TeacherRoomLogsPanel roomId={42} isEnded={false} refreshSignal={1} />)
+    await waitFor(() => {
+      expect(appendRoleLog).toHaveBeenCalledTimes(1)
+    })
+    expect(appendRoleLog).toHaveBeenCalledWith(
+      'teacher',
+      'room-42',
+      '[2026-12-22T08:01:00Z] [START_EXAM] SV1 | 10.0.0.1 | roomId=42'
+    )
   })
 
   it('fetches incrementally using lastId on refreshSignal and matching PUSH broadcast', async () => {
