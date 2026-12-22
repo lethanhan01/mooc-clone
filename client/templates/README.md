@@ -1,6 +1,6 @@
-# Bộ Tệp Mẫu Excel (`.xlsx`) — `templates/`
+# Bộ Tệp Mẫu Excel (`.xlsx`) — `client/templates/`
 
-Thư mục này chứa đầy đủ **3 tệp Excel mẫu (`.xlsx`)** khớp 1-1 với 3 điểm tải mẫu trên giao diện Desktop của `mooc-clone`. Toàn bộ tệp được sinh tự động từ nguồn dữ liệu duy nhất `EXCEL_TEMPLATES` trong [client/src/utils/excel.ts](../client/src/utils/excel.ts).
+Thư mục này là nguồn duy nhất chứa **3 tệp Excel mẫu (`.xlsx`)** được Client đóng gói và tải xuống trực tiếp qua Vite (`?url`) tại [client/src/utils/excel.ts](../src/utils/excel.ts).
 
 > **NOTE:** Hệ thống **chỉ chấp nhận định dạng Excel `.xlsx`** và chủ động từ chối `.csv` hoặc tệp văn bản đổi đuôi.
 
@@ -8,7 +8,7 @@ Thư mục này chứa đầy đủ **3 tệp Excel mẫu (`.xlsx`)** khớp 1-1
 
 | Tệp | Trang sử dụng trên UI | Tên Sheet | Số dòng mẫu | Mục đích |
 | :--- | :--- | :--- | :---: | :--- |
-| [mau-nhap-sinh-vien.xlsx](mau-nhap-sinh-vien.xlsx) | Quản lý & nhập sinh viên (`/teacher/students`) | `SinhVien` | 5 | Tạo hàng loạt 5 tài khoản sinh viên mới (`20236001`..`20236005`), không trùng tài khoản demo trong [server/sql/seed.sql](../server/sql/seed.sql). |
+| [mau-nhap-sinh-vien.xlsx](mau-nhap-sinh-vien.xlsx) | Quản lý & nhập sinh viên (`/teacher/students`) | `SinhVien` | 5 | Tạo hàng loạt 5 tài khoản sinh viên mới (`20236001`..`20236005`), không trùng tài khoản demo trong [server/sql/seed.sql](../../server/sql/seed.sql). |
 | [mau-phan-cong-sinh-vien.xlsx](mau-phan-cong-sinh-vien.xlsx) | Phân công thí sinh vào phòng (`/teacher/rooms/:roomId/assign`) | `PhanCongSinhVien` | 5 | Minh họa đồng thời 2 nhánh nghiệp vụ: gắn 2 tài khoản có sẵn từ `seed.sql` (`20235760`, `20235761`) và tự tạo mới 3 tài khoản (`20236006`..`20236008`) rồi gắn vào phòng. |
 | [mau-nhap-cau-hoi.xlsx](mau-nhap-cau-hoi.xlsx) | Nhập câu hỏi vào ngân hàng (`/teacher/question-banks/:bankId/import`) | `CauHoi` | 5 | Bao phủ đủ câu đơn lựa chọn (`SINGLE_CHOICE`), nhiều lựa chọn (`MULTIPLE_CHOICE`), Đúng/Sai 2 phương án và nhãn độ khó tiếng Việt (`Trung bình`). |
 
@@ -32,13 +32,10 @@ Thư mục này chứa đầy đủ **3 tệp Excel mẫu (`.xlsx`)** khớp 1-1
 | G | `Độ khó` | Có | Chấp nhận `EASY` / `Dễ` / `De`, `MEDIUM` / `Trung bình` / `Trung binh` / `TB`, `HARD` / `Khó` / `Kho` (không phân biệt hoa/thường). |
 | H | `Chủ đề` | Có | Không để trống. |
 
-## Tái tạo & kiểm thử đồng bộ
+## Kiểm thử sau khi chỉnh sửa tệp mẫu
 
-Mỗi khi cập nhật `EXCEL_TEMPLATES` trong [client/src/utils/excel.ts](../client/src/utils/excel.ts), chạy lệnh sau từ thư mục gốc kho mã nguồn (yêu cầu Node >= 22.18):
+Khi chỉnh sửa trực tiếp các tệp `.xlsx` trong `client/templates/`, chạy bộ kiểm thử [client/src/utils/excel.test.ts](../src/utils/excel.test.ts) để bảo đảm cấu trúc và dữ liệu vẫn hợp lệ:
 
 ```bash
-npm --prefix client run generate:templates
-npm --prefix client exec -- vitest run src/utils/excel.test.ts
+cd client && npx vitest run src/utils/excel.test.ts
 ```
-
-Bộ kiểm thử [client/src/utils/excel.test.ts](../client/src/utils/excel.test.ts) đọc trực tiếp cả 3 tệp trong `templates/` để bảo đảm parse 0 lỗi và khớp 100% với mã nguồn UI.

@@ -108,7 +108,6 @@ mooc-clone/
 |-- TONG_HOP_FILE_C_BACKEND.md     # Tổng hợp toàn bộ mã nguồn thuần C (Server & Client Native)
 |-- docs/
 |   `-- DATABASE_DESIGN.md         # Báo cáo thiết kế cơ sở dữ liệu SQLite3
-|-- templates/                     # Bộ 3 tệp Excel mẫu (.xlsx) + README.md hướng dẫn cấu trúc cột
 |-- server/                        # Server thuần C11 + Jansson JSON + SQLite3
 |   |-- Makefile                   # Biên dịch -> server/build/exam_server, unit_tests
 |   |-- README.md                  # Hướng dẫn riêng cho server
@@ -123,6 +122,7 @@ mooc-clone/
     |-- package.json               # Script npm: desktop, desktop:open, build, dev, type-check
     |-- README.md                  # Hướng dẫn riêng cho client
     |-- electron/                  # main.cjs và preload.cjs (IPC + spawn exam_client)
+    |-- templates/                 # Bộ 3 tệp Excel mẫu (.xlsx) tải trực tiếp từ Client + README.md
     |-- src/                       # Giao diện React + TypeScript
     |-- data/                      # [ignored] active_exam_session.json (lưu tạm bài thi trên máy SV)
     |-- dist/                      # [ignored] Bản build Vite (dist/index.html)
