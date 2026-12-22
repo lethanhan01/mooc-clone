@@ -389,18 +389,6 @@ int handle_room_list(ClientSession *cli, const json_t *req, json_t **out, char *
 int handle_room_create_or_update(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
- * @brief Giáo viên kết thúc sớm một phòng thi theo yêu cầu (`OP_EXAM_SUBMIT_REQ` có `roomId`).
- *
- * @param[in]  cli    Phiên socket giáo viên.
- * @param[in]  req    Payload JSON chứa `roomId`.
- * @param[out] out    Nhận JSON kết quả kết thúc phòng.
- * @param[out] err    Buffer ghi thông báo lỗi.
- * @param[in]  err_sz Dung lượng buffer `err` (byte).
- * @return `1` nếu thành công; `0` nếu thất bại.
- */
-int handle_room_finish(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
-
-/**
  * @brief Lấy bảng điểm và kết quả của tất cả thí sinh trong một phòng thi.
  *
  * @param[in]  cli    Phiên socket giáo viên.
@@ -413,13 +401,12 @@ int handle_room_finish(ClientSession *cli, const json_t *req, json_t **out, char
 int handle_room_results(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
- * @brief Đóng một phòng thi và tự động nộp mọi lượt làm bài đang dang dở.
+ * @brief Đóng tự động một phòng thi khi hết giờ và chốt mọi lượt làm bài đang dang dở.
  *
- * @param[in] room_id    ID phòng thi cần kết thúc.
- * @param[in] is_timeout `1` nếu đóng tự động do hết giờ; `0` nếu đóng thủ công.
- * @return Giá trị trạng thái kết thúc phòng (tùy hiện thực trong module room).
+ * @param[in] room_id ID phòng thi cần kết thúc.
+ * @return `1` nếu thành công (hoặc phòng đã ENDED/CANCELLED - idempotent); `0` nếu lỗi.
  */
-int finish_room_by_id(int room_id, int is_timeout);
+int finish_room_by_id(int room_id);
 
 /**
  * @brief Đồng bộ trạng thái lịch trình (`WAITING`/`RUNNING`/`ENDED`) của một phòng theo giờ hiện tại.

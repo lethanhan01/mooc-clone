@@ -1,7 +1,7 @@
 /* ============================================================================ */
 /* Tệp: server/src/room/room_monitor.c                                          */
 /* Mục đích: Giám sát vòng đời phòng thi theo thời gian thực (luồng nền 1 giây),*/
-/*   đóng phòng thi (tự động hoặc thủ công), tự nộp bài hết giờ và xuất bảng   */
+/*   đóng phòng thi tự động khi hết giờ, tự nộp bài hết giờ và xuất bảng       */
 /*   điểm tổng hợp kết quả phòng thi (chống N+1 bằng SQL CTE).                 */
 /* Tầng kiến trúc: Tầng nghiệp vụ + tác vụ nền (Timer Thread trong main.c).     */
 /* Lưu ý đồng bộ đa luồng:                                                     */
@@ -25,17 +25,14 @@
 /* Mục đích: Kết thúc 1 phòng thi (status='ENDED') và chốt AUTO_SUBMITTED cho   */
 /*   toàn bộ các lượt thi đang ở trạng thái IN_PROGRESS trong phòng đó.        */
 /* Đầu vào:                                                                     */
-/*   - room_id: id phòng cần đóng.                                              */
-/*   - is_timeout: 1 nếu hết giờ tự động (ưu tiên ghi ended_at = ends_at phòng); */
-/*     0 nếu giáo viên bấm đóng sớm (ghi ended_at = thời điểm hiện tại).       */
+/*   - room_id: id phòng cần đóng khi hết giờ (ưu tiên ghi ended_at = ends_at). */
 /* Đầu ra: 1 nếu thành công (hoặc phòng đã ENDED/CANCELLED trước đó - idempotent)*/
 /*   0 nếu phòng không tồn tại hoặc lỗi SQL (đã ROLLBACK).                     */
 /* Transaction: BEGIN IMMEDIATE bọc UPDATE exam_rooms + snapshot tối đa 256 bài.*/
 /* Lưu ý SQLite: Gom in_prog_ids[] trước rồi đóng ast để tránh sửa bảng khi     */
 /*   đang mở con trỏ SELECT trên cùng bảng.                                     */
 /* ---------------------------------------------------------------------------- */
-/* Nội bộ: đóng phòng thi kèm thông tin actor để chỉ ghi đúng 1 dòng ROOM_END khi thực sự chuyển trạng thái */
-static int finish_room_with_actor(int room_id, int is_timeout, int actor_uid, const char *actor_ip) {
+int finish_room_by_id(int room_id) {
     if (room_id <= 0) {
         return 0;
     }
@@ -73,9 +70,9 @@ static int finish_room_with_actor(int room_id, int is_timeout, int actor_uid, co
 
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
-    /* Nếu đóng do hết lịch thì giữ đúng mốc ends_at để báo cáo nhất quán */
+    /* Giữ đúng mốc ends_at để báo cáo nhất quán khi đóng tự động do hết giờ */
     const char *ended_at = now_iso;
-    if (is_timeout && ends_at_buf[0] && ends_epoch > 0) {
+    if (ends_at_buf[0] && ends_epoch > 0) {
         ended_at = ends_at_buf;
     }
 
@@ -110,8 +107,8 @@ static int finish_room_with_actor(int room_id, int is_timeout, int actor_uid, co
             finalize_and_snapshot_attempt(in_prog_ids[i], "AUTO_SUBMITTED", now_iso);
             if (is_exam) {
                 char meta[128];
-                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=%d",
-                         room_id, in_prog_ids[i], is_timeout ? 1 : 0);
+                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=1",
+                         room_id, in_prog_ids[i]);
                 log_activity(in_prog_uids[i], "FORCE_SUBMIT", room_id, in_prog_ids[i], "127.0.0.1", meta);
             }
         }
@@ -161,15 +158,10 @@ static int finish_room_with_actor(int room_id, int is_timeout, int actor_uid, co
         }
     }
     db_run_sql("COMMIT;");
-    const char *ip = (actor_ip != NULL && actor_ip[0] != '\0') ? actor_ip : "127.0.0.1";
     char end_meta[128];
-    snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=%s", room_id, is_timeout ? "TIMEOUT" : "MANUAL");
-    log_activity(is_timeout ? 0 : actor_uid, "ROOM_END", room_id, 0, ip, end_meta);
+    snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=TIMEOUT", room_id);
+    log_activity(0, "ROOM_END", room_id, 0, "127.0.0.1", end_meta);
     return 1;
-}
-
-int finish_room_by_id(int room_id, int is_timeout) {
-    return finish_room_with_actor(room_id, is_timeout, 0, "127.0.0.1");
 }
 
 /* Đồng bộ trạng thái 1 phòng theo lịch hiện tại (WAITING -> RUNNING hoặc -> ENDED) */
@@ -180,7 +172,7 @@ int finish_room_by_id(int room_id, int is_timeout) {
 /* Đầu vào: room_id.                                                            */
 /* Đầu ra: 1 nếu có chuyển trạng thái; 0 nếu giữ nguyên hoặc không tìm thấy.    */
 /* Máy trạng thái:                                                              */
-/*   - WAITING/RUNNING và now >= ends_epoch  -> gọi finish_room_by_id(id, 1).   */
+/*   - WAITING/RUNNING và now >= ends_epoch  -> gọi finish_room_by_id(id).      */
 /*   - WAITING         và now >= starts_epoch -> UPDATE status = 'RUNNING'.     */
 /* ---------------------------------------------------------------------------- */
 int sync_room_schedule_by_id(int room_id) {
@@ -209,7 +201,7 @@ int sync_room_schedule_by_id(int room_id) {
     long now_t = (long)time(NULL);
     if ((strcmp(status, "WAITING") == 0 || strcmp(status, "RUNNING") == 0) &&
         ends_epoch > 0 && now_t >= ends_epoch) {
-        finish_room_by_id(room_id, 1);
+        finish_room_by_id(room_id);
         return 1;
     }
         /* Điều kiện AND status='WAITING' tránh ghi đè nếu luồng khác vừa đổi */
@@ -246,18 +238,18 @@ static void broadcast_room_started(ClientSession *cli, int room_id) {
 /* Hàm: broadcast_room_ended                                                    */
 /* Mục đích: Đẩy 2 sự kiện khi phòng đóng: EXAM_ENDED (cập nhật UI danh sách)   */
 /*   và FORCE_SUBMIT (yêu cầu máy thí sinh đang thi khóa bài và tải điểm).     */
-/* Đầu vào: cli (NULL khi từ timer nền), room_id.                              */
+/* Đầu vào: room_id (chỉ gọi từ timer nền sau khi đã mở khóa g_db_mutex).      */
 /* ---------------------------------------------------------------------------- */
-static void broadcast_room_ended(ClientSession *cli, int room_id) {
+static void broadcast_room_ended(int room_id) {
     json_t *ev1 = json_object();
     jset_str(ev1, "eventType", "EXAM_ENDED");
     jset_int(ev1, "roomId", room_id);
-    session_queue_broadcast(cli, ev1);
+    broadcast_all(ev1);
 
     json_t *ev2 = json_object();
     jset_str(ev2, "eventType", "FORCE_SUBMIT");
     jset_int(ev2, "roomId", room_id);
-    session_queue_broadcast(cli, ev2);
+    broadcast_all(ev2);
 }
 
 /* Luồng nền chạy mỗi 1 giây: tự mở phòng đến giờ, tự đóng phòng hết giờ, tự nộp bài hết hạn */
@@ -325,7 +317,7 @@ void auto_finish_expired_rooms(void) {
     }
     db_close_stmt(st_exp);
     for (int i = 0; i < expired_cnt; i++) {
-        finish_room_by_id(expired_ids[i], 1);
+        finish_room_by_id(expired_ids[i]);
     }
 
     /* Bước 3: Tự nộp các lượt thi cá nhân đã quá hạn deadline_epoch (cộng 2s bù trễ mạng) */
@@ -376,7 +368,7 @@ void auto_finish_expired_rooms(void) {
         broadcast_room_started(NULL, started_ids[i]);
     }
     for (int i = 0; i < expired_cnt; i++) {
-        broadcast_room_ended(NULL, expired_ids[i]);
+        broadcast_room_ended(expired_ids[i]);
     }
     for (int i = 0; i < expired_att_cnt; i++) {
         json_t *ev = json_object();
@@ -394,35 +386,6 @@ void auto_finish_expired_rooms(void) {
         jset_str(ev, "connectionStatus", "OFFLINE");
         broadcast_all(ev);
     }
-}
-
-/* Giáo viên bấm kết thúc phòng thi sớm */
-/* ---------------------------------------------------------------------------- */
-/* Hàm: handle_room_finish                                                      */
-/* Mục đích: Giáo viên bấm kết thúc phòng thi sớm trước giờ ends_at.            */
-/* Đầu vào: cli (yêu cầu quyền TEACHER), req chứa 'roomId'.                     */
-/* Đầu ra: 1 và *out = {} kèm broadcast EXAM_ENDED + FORCE_SUBMIT; 0 nếu lỗi.   */
-/* ---------------------------------------------------------------------------- */
-int handle_room_finish(ClientSession *cli, const json_t *req,
-                       json_t **out, char *err, int err_sz) {
-    int room_id = jint(req, "roomId", 0);
-    if (room_id <= 0) {
-        snprintf(err, err_sz, "Mã phòng thi không hợp lệ");
-        return 0;
-    }
-
-    int teacher_id = 0;
-    if (!require_teacher(cli, req, &teacher_id, err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi")) {
-        return 0;
-    }
-    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
-    if (!finish_room_with_actor(room_id, 0, teacher_id, ip)) {
-        snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", room_id);
-        return 0;
-    }
-    broadcast_room_ended(cli, room_id);
-    *out = json_object();
-    return 1;
 }
 
 /* Lấy bảng điểm kết quả của toàn bộ thí sinh trong phòng bằng 1 truy vấn SQL */

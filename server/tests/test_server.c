@@ -1342,7 +1342,7 @@ static void test_attempt_options_snapshot_and_auto_submit(void) {
     ASSERT_TRUE(handle_attempt_submit_answer(&scli, req, &out, err, sizeof(err)) == 1, "valid answer");
     json_decref(req); json_decref(out); out = NULL;
 
-    ASSERT_TRUE(finish_room_by_id(snp_rid, 1) == 1, "finish_room_by_id");
+    ASSERT_TRUE(finish_room_by_id(snp_rid) == 1, "finish_room_by_id");
     req = json_pack("{s:i}", "attemptId", aid);
     ASSERT_TRUE(handle_attempt_get_result(&scli, req, &out, err, sizeof(err)) == 1, "get auto result");
     ASSERT_TRUE(strcmp(jstr(out, "status", ""), "AUTO_SUBMITTED") == 0, "status AUTO_SUBMITTED");
@@ -1479,12 +1479,45 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
                 "s1 connectionStatus OFFLINE after timeout");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i}", "roomId", rid);
-    ASSERT_TRUE(handle_room_finish(&tcli, req, &out, err, sizeof(err)) == 1, "teacher finish triggers FORCE_SUBMIT");
-    json_decref(out); out = NULL;
-    /* Gọi đóng phòng lần 2 phải idempotent và KHÔNG ghi trùng dòng ROOM_END */
-    ASSERT_TRUE(handle_room_finish(&tcli, req, &out, err, sizeof(err)) == 1, "second teacher finish idempotent");
+    /* Chặn tuyệt đối đóng phòng sớm qua OP_EXAM_SUBMIT_REQ {roomId} */
+    {
+        int sv[2];
+        ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair reject early finish");
+        ClientSession rcli = tcli;
+        rcli.fd = sv[1];
+        pthread_mutex_init(&rcli.send_lock, NULL);
+
+        json_t *frame = json_pack("{s:i,s:i,s:{s:i}}", "msg", OP_EXAM_SUBMIT_REQ, "seq", 1, "data", "roomId", rid);
+        char *payload = json_dumps(frame, JSON_COMPACT);
+        ASSERT_TRUE(send_frame(sv[0], NULL, payload, (int)strlen(payload)) == 1, "send OP_EXAM_SUBMIT_REQ {roomId}");
+        free(payload);
+        json_decref(frame);
+        shutdown(sv[0], SHUT_WR);
+
+        server_handle_client(&rcli);
+        int rep_len = 0;
+        char *rep_raw = recv_frame(sv[0], &rep_len);
+        ASSERT_TRUE(rep_raw != NULL, "received rejection frame for OP_EXAM_SUBMIT_REQ {roomId}");
+        json_t *rep = json_loadb(rep_raw, (size_t)rep_len, 0, NULL);
+        free(rep_raw);
+        json_t *rep_data = rep ? json_object_get(rep, "data") : NULL;
+        ASSERT_TRUE(rep_data != NULL && json_is_true(json_object_get(rep_data, "error")),
+                    "OP_EXAM_SUBMIT_REQ {roomId} rejected");
+        json_decref(rep);
+        close(sv[0]);
+        close(sv[1]);
+        pthread_mutex_destroy(&rcli.send_lock);
+    }
+
+    /* Chặn đường vòng ép status='ENDED' qua OP_ROOM_CREATE_REQ (handle_room_update) */
+    req = json_pack("{s:i,s:s}", "id", rid, "status", "ENDED");
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 0,
+                "reject manual status=ENDED via updateRoom");
     json_decref(req); json_decref(out); out = NULL;
+
+    /* Đóng phòng tự động do hết giờ (finish_room_by_id) chốt FORCE_SUBMIT và idempotent */
+    ASSERT_TRUE(finish_room_by_id(rid) == 1, "timeout finish triggers FORCE_SUBMIT");
+    ASSERT_TRUE(finish_room_by_id(rid) == 1, "second timeout finish idempotent");
     ASSERT_TRUE(count_lines_matching_in_log(rid, "[ROOM_END]") == 1, "ROOM_END logged exactly once on double finish");
 
     req = json_pack("{s:s,s:i}", "action", "logs", "roomId", rid);
@@ -2191,7 +2224,7 @@ static void test_room_end_grading_all_cases(void) {
     json_decref(req); json_decref(out); out = NULL;
 
     /* Kiểm tra idempotent: gọi lại finish_room_by_id không lỗi trigger & không tạo trùng */
-    ASSERT_TRUE(finish_room_by_id(rid, 1) == 1, "finish_room_by_id idempotent");
+    ASSERT_TRUE(finish_room_by_id(rid) == 1, "finish_room_by_id idempotent");
     sqlite3_stmt *cnt_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE room_id = ?;");
     db_set_int(cnt_att, 1, rid);
     ASSERT_TRUE(db_get_int_and_close(cnt_att) == 5, "exact 5 attempts in DB (no duplicates, no s6/teacher)");
@@ -2244,7 +2277,7 @@ static void test_room_end_grading_all_cases(void) {
     int prid = jint(out, "id", 0);
     json_decref(req); json_decref(out); out = NULL;
     open_room_now_for_test(prid, 5);
-    ASSERT_TRUE(finish_room_by_id(prid, 1) == 1, "finish practice room");
+    ASSERT_TRUE(finish_room_by_id(prid) == 1, "finish practice room");
 
     cnt_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE room_id = ?;");
     db_set_int(cnt_att, 1, prid);

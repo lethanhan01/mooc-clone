@@ -124,10 +124,10 @@ Ghi chú: các file cấu hình biên dịch ([server/Makefile](server/Makefile)
   - Khi phòng `WAITING`/`RUNNING`: hiển thị tiêu đề Giám sát, 3 KPI live (thí sinh, tổng câu hỏi, thời gian còn lại theo `serverNow`).
   - Khi phòng `ENDED`: chuyển sang tiêu đề Kết quả phòng thi, 4 KPI tổng kết (đã nộp, điểm TB, cao nhất, tỷ lệ đạt).
   - Bảng 9 cột cố định (trạng thái kết nối `ONLINE`/`OFFLINE`, tiến độ/đúng-sai, số lần rời tab, điểm, thời điểm nộp, nút xem bài làm), tìm kiếm/lọc, xuất Excel `ket-qua-phong-<id>.xlsx`, và trang xem chi tiết từng câu hỏi của bài làm thí sinh.
-  - Tự động mở/đóng phòng, thu bài cá nhân hết giờ và quét mất heartbeat (`HEARTBEAT_TIMEOUT_SEC = 35`) mỗi 1 giây; hỗ trợ giáo viên đóng phòng sớm (`handle_room_finish()`).
+  - Tự động mở/đóng phòng, thu bài cá nhân hết giờ và quét mất heartbeat (`HEARTBEAT_TIMEOUT_SEC = 35`) mỗi 1 giây.
 - **Các file xử lý:**
   - Frontend: [TeacherRoomMonitorPage.tsx](client/src/pages/teacher/TeacherRoomMonitorPage.tsx), [TeacherRoomMonitorTable.tsx](client/src/pages/teacher/TeacherRoomMonitorTable.tsx), [room-monitor.utils.ts](client/src/pages/teacher/room-monitor.utils.ts), [TeacherStudentAttemptDetailPage.tsx](client/src/pages/teacher/TeacherStudentAttemptDetailPage.tsx), [excel.ts](client/src/utils/excel.ts).
-  - Backend C: [room_monitor.c](server/src/room/room_monitor.c) (`finish_room_with_actor`, `finish_room_by_id`, `sync_room_schedule_by_id`, `auto_finish_expired_rooms`, `handle_room_finish`, `auto_submit_expired_attempts_for_room`, `handle_room_results`), [room_manager.c](server/src/room/room_manager.c) (trả `monitorRows` chống N+1).
+  - Backend C: [room_monitor.c](server/src/room/room_monitor.c) (`finish_room_by_id`, `sync_room_schedule_by_id`, `auto_finish_expired_rooms`, `auto_submit_expired_attempts_for_room`, `handle_room_results`), [room_manager.c](server/src/room/room_manager.c) (trả `monitorRows` chống N+1).
 
 ### 2.5. Giao diện đồ họa — Học vụ, Ngân hàng đề & Phòng thi giáo viên (1,0 điểm)
 

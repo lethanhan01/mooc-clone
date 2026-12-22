@@ -59,7 +59,6 @@ typedef struct {
 
 static const ActionRoute ROOM_ADMIN_ROUTES[] = {
     { .action = "start",   .handler = handle_room_start },
-    { .action = "finish",  .handler = handle_room_finish },
     { .action = "results", .handler = handle_room_results },
     { .action = "assign",  .handler = handle_student_admin }
 };

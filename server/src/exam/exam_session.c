@@ -320,7 +320,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
 /*   - Chỉ chủ nhân lượt thi mới được thao tác (khi cli->user_id > 0).          */
 /*   - Lượt thi phải đang IN_PROGRESS và phòng chưa ENDED/CANCELLED.            */
 /*   - Áp dụng ân hạn 2 giây (SUBMIT_GRACE_PERIOD_SEC) cho cả ends_epoch và     */
-/*     deadline_epoch; quá hạn phòng sẽ gọi finish_room_by_id(room_id, 1).      */
+/*     deadline_epoch; quá hạn phòng sẽ gọi finish_room_by_id(room_id).         */
 /* ---------------------------------------------------------------------------- */
 static int check_active_attempt(ClientSession *cli, const json_t *req, int attempt_id,
                                 int *out_owner_uid, int *out_room_id,
@@ -378,7 +378,7 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
         db_close_stmt(stmt);
         /* Nếu phòng RUNNING quá ends_epoch + 2s thì tự đóng phòng luôn tại đây */
         if (strcmp(rstatus, "RUNNING") == 0 && rends > 0 && now_epoch > rends + SUBMIT_GRACE_PERIOD_SEC) {
-            finish_room_by_id(room_id, 1);
+            finish_room_by_id(room_id);
             snprintf(err, err_sz, "Phòng thi đã kết thúc, không thể nộp thêm đáp án");
             return 0;
         }

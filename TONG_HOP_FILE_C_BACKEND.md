@@ -83,7 +83,7 @@ mooc-clone/
    - **Thứ tự khóa mutex bắt buộc:** `g_db_mutex` -> `g_clients_mutex` -> `cli->send_lock`.
 5. **[KIÊN] [server/src/core/router.c](server/src/core/router.c) (220 dòng) & [server/include/handlers.h](server/include/handlers.h) (537 dòng):**
    - `server_handle_client()`: (1) `recv_frame()` -> (2) `json_loadb()` + `free(raw)` -> (3) đọc `msg/seq/data` -> (4) khóa `g_db_mutex` gọi `dispatch_opcode()` -> (4.5) mở khóa rồi `session_flush_broadcasts()` -> (5) `send_json_reply()` (`msg + 1`) hoặc `send_error_reply()` -> (6) `json_decref(out)` và `json_decref(frame)`.
-   - Chú ý thứ tự `if` trong `OP_EXAM_SUBMIT_REQ`: `toggle-flag` -> `tab-switch` -> `attemptId + questionId` (lưu đáp án) -> `attemptId + action="result"` -> `attemptId` (nộp bài) -> `roomId` (`handle_room_finish`).
+   - Chú ý thứ tự `if` trong `OP_EXAM_SUBMIT_REQ`: `toggle-flag` -> `tab-switch` -> `attemptId + questionId` (lưu đáp án) -> `attemptId + action="result"` -> `attemptId` (nộp bài).
 
 ---
 
@@ -116,7 +116,7 @@ mooc-clone/
 | [server/src/bank/bank_manager.c](server/src/bank/bank_manager.c) | 709 | `handle_bank_list()`, `handle_bank_mutate()` (`create/update/delete-semester`, `create/update/delete-subject`, `create/update/delete-bank`, từ chối `clone-bank` để giữ bất biến 1 môn = 1 ngân hàng) |
 | [server/src/bank/question_bank.c](server/src/bank/question_bank.c) | 549 | `is_valid_question()`, `bank_exists()`, `save_question_to_db()`, `list_bank_questions_json()`, `handle_question_query()`, `handle_question_create()` (Clone-on-Edit nếu câu đã thi), `handle_question_delete()`, `handle_question_import()` (all-or-nothing; đã bỏ `FILL`) |
 | [server/src/room/room_manager.c](server/src/room/room_manager.c) | 917 | `split_equal_counts()`, `collect_room_participant_ids()`, `student_can_access_room()`, `build_room_summary_by_id()`, `handle_room_list()` (`monitorRows` chống N+1), `validate_room_window()` (`ends > starts`, `2*(ends-starts) > 3*duration`), `handle_room_update()`, `handle_room_create_or_update()` (mọi phòng riêng tư, định danh bằng `id`, ghi `ROOM_CREATE`/`ROOM_UPDATE`/`ROOM_START`/`ROOM_DELETE`, broadcast `ROOM_CREATED`) |
-| [server/src/room/room_monitor.c](server/src/room/room_monitor.c) | 662 | `finish_room_with_actor()`, `finish_room_by_id()`, `sync_room_schedule_by_id()`, `auto_finish_expired_rooms()` (tự mở phòng, đóng phòng hết giờ, `AUTO_ZERO` cho SV vắng mặt, nộp bài cá nhân hết hạn, quét mất heartbeat quá `HEARTBEAT_TIMEOUT_SEC = 35`), `handle_room_finish()`, `auto_submit_expired_attempts_for_room()`, `handle_room_results()` |
+| [server/src/room/room_monitor.c](server/src/room/room_monitor.c) | 662 | `finish_room_by_id()`, `sync_room_schedule_by_id()`, `auto_finish_expired_rooms()` (tự mở phòng, đóng phòng hết giờ, `AUTO_ZERO` cho SV vắng mặt, nộp bài cá nhân hết hạn, quét mất heartbeat quá `HEARTBEAT_TIMEOUT_SEC = 35`), `auto_submit_expired_attempts_for_room()`, `handle_room_results()` |
 
 ---
 

@@ -550,11 +550,19 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
         return 0;
     }
 
+    /* Không cho phép thay đổi trạng thái phòng thi thủ công qua API cập nhật */
+    if (jhas(req, "status")) {
+        const char *req_status = jstr(req, "status", "");
+        if (req_status[0] != '\0' && strcmp(req_status, cur_status) != 0) {
+            snprintf(err, err_sz, "Không được phép thay đổi trạng thái phòng thi thủ công");
+            return 0;
+        }
+    }
+
     /* Trộn giá trị mới từ req lên giá trị hiện có trong DB (patch merge) */
     const char *eff_name = jstr(req, "name", cur_name);
     const char *eff_desc = jstr(req, "description", cur_desc);
     const char *eff_topic = jstr(req, "topic", cur_topic);
-    const char *eff_status = jstr(req, "status", cur_status);
     const char *eff_mode = jstr(req, "mode", cur_mode);
     int eff_bank_id = jhas(req, "bankId") ? jint(req, "bankId", 0) : cur_bank_id;
     int eff_max_part = jhas(req, "maxParticipants") ? jint(req, "maxParticipants", 0) : cur_max_part;
@@ -652,7 +660,7 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
     /* Ghi đồng thời cả 15 trường trong 1 câu UPDATE duy nhất (atomic CHECK) */
     sqlite3_stmt *upd = db_prepare(
         "UPDATE exam_rooms "
-        "SET name = ?, description = ?, topic = ?, status = ?, mode = ?, "
+        "SET name = ?, description = ?, topic = ?, mode = ?, "
         "    bank_id = ?, easy_count = ?, medium_count = ?, hard_count = ?, "
         "    duration_seconds = ?, max_participants = ?, "
         "    starts_at = ?, ends_at = ?, starts_epoch = ?, ends_epoch = ? "
@@ -660,19 +668,18 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
     db_set_text(upd, 1, eff_name);
     db_set_text(upd, 2, eff_desc);
     db_set_text(upd, 3, eff_topic);
-    db_set_text(upd, 4, eff_status);
-    db_set_text(upd, 5, eff_mode);
-    db_set_int(upd, 6, eff_bank_id);
-    db_set_int(upd, 7, eff_easy);
-    db_set_int(upd, 8, eff_med);
-    db_set_int(upd, 9, eff_hard);
-    db_set_int(upd, 10, eff_dur);
-    db_set_int_or_null(upd, 11, eff_max_part);
-    db_set_text(upd, 12, eff_starts_at);
-    db_set_text(upd, 13, eff_ends_at);
-    db_set_int(upd, 14, eff_starts_epoch);
-    db_set_int(upd, 15, eff_ends_epoch);
-    db_set_int(upd, 16, req_id);
+    db_set_text(upd, 4, eff_mode);
+    db_set_int(upd, 5, eff_bank_id);
+    db_set_int(upd, 6, eff_easy);
+    db_set_int(upd, 7, eff_med);
+    db_set_int(upd, 8, eff_hard);
+    db_set_int(upd, 9, eff_dur);
+    db_set_int_or_null(upd, 10, eff_max_part);
+    db_set_text(upd, 11, eff_starts_at);
+    db_set_text(upd, 12, eff_ends_at);
+    db_set_int(upd, 13, eff_starts_epoch);
+    db_set_int(upd, 14, eff_ends_epoch);
+    db_set_int(upd, 15, req_id);
     if (db_run_and_close(upd) < 0) {
         snprintf(err, err_sz, "Không thể cập nhật thông tin phòng thi");
         return 0;
@@ -682,13 +689,8 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
     char meta[384];
     snprintf(meta, sizeof(meta),
              "roomId=%d name=%s mode=%s status=%s bankId=%d questions=%d/%d/%d duration=%ds",
-             req_id, eff_name, eff_mode, eff_status, eff_bank_id, eff_easy, eff_med, eff_hard, eff_dur);
+             req_id, eff_name, eff_mode, cur_status, eff_bank_id, eff_easy, eff_med, eff_hard, eff_dur);
     log_activity(teacher_id, "ROOM_UPDATE", req_id, 0, ip, meta);
-    if (strcmp(cur_status, "RUNNING") != 0 && strcmp(eff_status, "RUNNING") == 0) {
-        char start_meta[128];
-        snprintf(start_meta, sizeof(start_meta), "roomId=%d by=TEACHER", req_id);
-        log_activity(teacher_id, "ROOM_START", req_id, 0, ip, start_meta);
-    }
 
     *out = build_room_summary_by_id(req_id);
     if (*out == NULL) {

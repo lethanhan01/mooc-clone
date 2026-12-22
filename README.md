@@ -164,12 +164,10 @@ Toàn bộ nghiệp vụ hệ thống được chia đều cho **3 thành viên*
   - Xem danh sách câu hỏi phù hợp với chủ đề của phòng, bấm thêm nhanh câu hỏi mới hoặc xóa câu hỏi khỏi kho đề.
   - Bấm **Mở phòng thi**: phòng chuyển ngay từ **Chờ thi** sang **Đang thi**, bắt đầu tính mốc thời gian kết thúc, gửi thông báo tức thì tới toàn bộ màn hình thí sinh và chuyển giáo viên sang giao diện **Giám sát phòng thi**.
 
-#### 5. Giám sát phòng thi theo thời gian thực & Kết thúc phòng
+#### 5. Giám sát phòng thi theo thời gian thực
 - **Theo dõi trực tiếp**:
   - Hiển thị 3 thẻ tổng hợp: Số thí sinh tham gia, Tổng số câu hỏi đề thi, Thời gian làm bài còn lại.
   - Bảng danh sách từng thí sinh cập nhật trực tiếp mỗi khi có thí sinh **Vào/Rời phòng**, **Thay đổi đáp án** (`số câu đã làm / tổng câu`), **Nộp bài** (hiện điểm ngay), hoặc **Chuyển tab / Rời cửa sổ thi** (hiển thị số lần vi phạm màu đỏ và bật thông báo cảnh báo tức thì cho giáo viên).
-- **Đóng phòng sớm (`Đóng phòng`)**:
-  - Giáo viên có thể kết thúc phòng thi bất kỳ lúc nào (có hộp thoại xác nhận). Khi đóng, toàn bộ bài đang làm dở của mọi thí sinh đều bị **thu bài và chấm điểm tức thì**.
 - **Không cho ngắt/đóng phòng thi sớm**:
   - Hệ thống đã **xóa hoàn toàn luồng giáo viên đóng phòng thi thủ công** (cả API Server C lẫn nút bấm ở giao diện). Phòng `EXAM` chỉ kết thúc khi hết giờ làm bài theo đồng hồ máy chủ.
 

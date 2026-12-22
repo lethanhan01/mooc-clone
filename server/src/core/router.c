@@ -113,15 +113,14 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
     if (msg_type == OP_EXAM_START_REQ) {
         return handle_attempt_start(cli, req, out, err_buf, err_sz);
     }
-    /* OP_EXAM_SUBMIT_REQ: đa hợp toàn bộ thao tác trong lúc thi và kết thúc phòng. */
+    /* OP_EXAM_SUBMIT_REQ: đa hợp toàn bộ thao tác trong lúc thi và nộp bài. */
     if (msg_type == OP_EXAM_SUBMIT_REQ) {
         if (strcmp(action, "toggle-flag") == 0) return handle_attempt_toggle_flag(cli, req, out, err_buf, err_sz);
         if (strcmp(action, "tab-switch") == 0)  return handle_attempt_tab_switch(cli, req, out, err_buf, err_sz);
         if (jhas(req, "attemptId") && jhas(req, "questionId")) return handle_attempt_submit_answer(cli, req, out, err_buf, err_sz);
         if (jhas(req, "attemptId") && strcmp(action, "result") == 0) return handle_attempt_get_result(cli, req, out, err_buf, err_sz);
         if (jhas(req, "attemptId")) return handle_attempt_submit_exam(cli, req, out, err_buf, err_sz);
-        if (jhas(req, "roomId"))    return handle_room_finish(cli, req, out, err_buf, err_sz);
-        snprintf(err_buf, err_sz, "Thiếu attemptId hoặc roomId khi nộp bài");
+        snprintf(err_buf, err_sz, "Thiếu attemptId khi nộp bài");
         return 0;
     }
     /* OP_BANK_MUTATE_REQ: import nhiều câu hỏi, tạo/sửa 1 câu, hoặc sửa ngân hàng. */

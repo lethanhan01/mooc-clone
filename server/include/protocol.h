@@ -45,7 +45,7 @@
 #define OP_EXAM_START_REQ     0x20
 /** Phản hồi cho `OP_EXAM_START_REQ`. */
 #define OP_EXAM_START_RESP    0x21
-/** Yêu cầu lưu đáp án, gắn cờ, báo chuyển tab, xem kết quả, nộp bài hoặc kết thúc phòng. */
+/** Yêu cầu lưu đáp án, gắn cờ, báo chuyển tab, xem kết quả hoặc nộp bài thi. */
 #define OP_EXAM_SUBMIT_REQ    0x22
 /** Phản hồi cho `OP_EXAM_SUBMIT_REQ`. */
 #define OP_EXAM_SUBMIT_RESP   0x23

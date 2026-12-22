@@ -322,12 +322,6 @@ export const roomService = {
   joinRoom: (roomId: number) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId }),
   /** Sinh viên rời phòng thi. */
   leaveRoom: (roomId: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId, action: 'leave' }),
-  /** Giảng viên kết thúc phòng thi sớm và chốt chấm điểm các bài chưa nộp. */
-  finishRoom: async (roomId: number) => {
-    const res = await gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId })
-    void syncTeacherRoomLogSnapshot(roomId)
-    return res
-  },
   /** Lấy bảng điểm và thống kê tổng hợp của một phòng thi. */
   getRoomResults: (roomId: number | string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomId: Number(roomId) }),
   /** Lấy nhật ký phòng thi dạng text thuần tăng dần theo `afterId` (tối ưu tốc độ tải & hiển thị). */
@@ -509,7 +503,6 @@ export const useUpdateRoomMutation = () => useMut(({ id, payload }: { id: number
 export const useDeleteRoomMutation = () => useMut(roomService.deleteRoom, [queryKeys.rooms.all])
 export const useJoinRoomMutation = () => useMut(roomService.joinRoom, [queryKeys.rooms.all])
 export const useLeaveRoomMutation = () => useMut(roomService.leaveRoom, [queryKeys.rooms.all])
-export const useFinishRoomMutation = () => useMut(roomService.finishRoom, [queryKeys.rooms.all])
 export const useAssignRoomStudentsMutation = () => useMut(({ roomId, studentIds }: { roomId: number; studentIds: number[] }) => roomService.assignStudentsToRoom(roomId, studentIds), [queryKeys.rooms.all])
 // Import & gán có thể tạo thêm tài khoản sinh viên mới nên invalidate cả `rooms.all` lẫn `students.all`
 export const useImportAssignRoomMutation = () => useMut(({ roomId, students }: { roomId: number; students: StudentExcelRow[] }) => roomService.importAssignStudentsToRoom(roomId, students), [queryKeys.rooms.all, queryKeys.students.all])
