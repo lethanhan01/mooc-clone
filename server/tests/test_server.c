@@ -691,6 +691,56 @@ static void test_business_modules_and_timer(void) {
         }
     }
 
+    /* Kiểm tra handle_bank_list trả đúng số câu ACTIVE từng độ khó (bỏ qua DRAFT/ARCHIVED) */
+    {
+        sqlite3_stmt *ins_non_active = db_prepare(
+            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status) "
+            "VALUES (?, 'Balanced', 'EASY', 'SINGLE_CHOICE', 'Nháp không tính', 'DRAFT'), "
+            "       (?, 'Balanced', 'HARD', 'SINGLE_CHOICE', 'Lưu trữ không tính', 'ARCHIVED');");
+        db_set_int(ins_non_active, 1, eq_bid);
+        db_set_int(ins_non_active, 2, eq_bid);
+        ASSERT_TRUE(db_run_and_close(ins_non_active) >= 0, "insert DRAFT/ARCHIVED questions");
+
+        req = json_pack("{s:i}", "bankId", eq_bid);
+        ASSERT_TRUE(handle_bank_list(&teacher_cli, req, &out, err, sizeof(err)) == 1, "bank detail returns counts");
+        ASSERT_TRUE(jint(out, "questionCount", -1) == 12, "bank questionCount excludes DRAFT/ARCHIVED");
+        ASSERT_TRUE(jint(out, "easyCount", -1) == 4 &&
+                    jint(out, "mediumCount", -1) == 4 &&
+                    jint(out, "hardCount", -1) == 4,
+                    "bank detail exposes ACTIVE easy/medium/hard counts");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    /* Kiểm tra tạo và cập nhật cơ cấu độ khó tùy chỉnh khi gửi kèm totalQuestions */
+    {
+        make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+        req = json_pack("{s:s, s:i, s:i, s:i, s:i, s:i, s:i, s:s, s:s}",
+                        "name", "Phòng Tỷ Lệ Tùy Chỉnh",
+                        "bankId", eq_bid, "totalQuestions", 10,
+                        "easyCount", 5, "mediumCount", 3, "hardCount", 2,
+                        "durationSeconds", 600, "startsAt", s_iso, "endsAt", e_iso);
+        ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1,
+                    "create room with custom 5/3/2 difficulty mix");
+        int custom_rid = jint(out, "id", 0);
+        ASSERT_TRUE(custom_rid > 0, "custom mix room id");
+        json_decref(req); json_decref(out); out = NULL;
+
+        req = json_pack("{s:i, s:i, s:i, s:i, s:i}",
+                        "id", custom_rid, "totalQuestions", 10,
+                        "easyCount", 6, "mediumCount", 2, "hardCount", 2);
+        ASSERT_TRUE(handle_room_create_or_update(&teacher_cli, req, &out, err, sizeof(err)) == 1,
+                    "update room with custom 6/2/2 mix and totalQuestions");
+        json_decref(req); json_decref(out); out = NULL;
+
+        req = json_pack("{s:i}", "roomId", custom_rid);
+        ASSERT_TRUE(handle_room_list(&teacher_cli, req, &out, err, sizeof(err)) == 1, "custom room detail");
+        ASSERT_TRUE(jint(out, "easyCount", 0) == 6 &&
+                    jint(out, "mediumCount", 0) == 2 &&
+                    jint(out, "hardCount", 0) == 2,
+                    "update preserves custom 6/2/2 mix instead of splitting totalQuestions equally");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
     make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
     req = json_pack("{s:s, s:i, s:i, s:i, s:s, s:s}",
                     "name", "Phòng Đề Đều",

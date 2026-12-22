@@ -588,15 +588,8 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
     int eff_easy = cur_easy;
     int eff_med = cur_med;
     int eff_hard = cur_hard;
-    /* Ưu tiên totalQuestions (chia đều 3 mức) nếu gửi kèm; nếu không dùng 3 ô */
-    if (jhas(req, "totalQuestions")) {
-        int upd_tot = jint(req, "totalQuestions", 0);
-        if (upd_tot <= 0 || upd_tot > 64) {
-            snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
-            return 0;
-        }
-        split_equal_counts(upd_tot, &eff_easy, &eff_med, &eff_hard);
-    } else if (jhas(req, "easyCount") || jhas(req, "mediumCount") || jhas(req, "hardCount")) {
+    /* Ưu tiên 3 số lượng chi tiết nếu client gửi kèm; chỉ chia đều khi chỉ gửi totalQuestions */
+    if (jhas(req, "easyCount") || jhas(req, "mediumCount") || jhas(req, "hardCount")) {
         eff_easy = jint(req, "easyCount", 0);
         eff_med = jint(req, "mediumCount", 0);
         eff_hard = jint(req, "hardCount", 0);
@@ -605,6 +598,13 @@ static int handle_room_update(int req_id, const json_t *req, json_t **out, char 
             snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
             return 0;
         }
+    } else if (jhas(req, "totalQuestions")) {
+        int upd_tot = jint(req, "totalQuestions", 0);
+        if (upd_tot <= 0 || upd_tot > 64) {
+            snprintf(err, err_sz, "Tổng số câu hỏi của phòng phải từ 1 đến 64");
+            return 0;
+        }
+        split_equal_counts(upd_tot, &eff_easy, &eff_med, &eff_hard);
     }
 
     long now_t = (long)time(NULL);

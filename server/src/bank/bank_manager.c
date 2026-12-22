@@ -120,14 +120,30 @@ static json_t *build_bank_json(int bank_id) {
     }
     db_close_stmt(st);
 
-    /* Đếm số câu hỏi ACTIVE nằm trong bộ đề này */
-    /* Truy vấn riêng số câu ACTIVE (dùng index ix_questions_bank_status) */
-    if (bank) {
+    /* Đếm tổng và số câu ACTIVE theo 3 mức độ khó trong cùng 1 truy vấn (dùng ix_questions_bank_status) */
+    if (bank != NULL) {
         sqlite3_stmt *cnt = db_prepare(
-            "SELECT COUNT(*) FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
+            "SELECT COUNT(*), "
+            "       COALESCE(SUM(CASE WHEN difficulty = 'EASY' THEN 1 ELSE 0 END), 0), "
+            "       COALESCE(SUM(CASE WHEN difficulty = 'MEDIUM' THEN 1 ELSE 0 END), 0), "
+            "       COALESCE(SUM(CASE WHEN difficulty = 'HARD' THEN 1 ELSE 0 END), 0) "
+            "FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
         db_set_int(cnt, 1, bank_id);
-        /* db_get_int_and_close tự step lấy cột 0 và đóng stmt luôn */
-        jset_int(bank, "questionCount", db_get_int_and_close(cnt));
+        int total_q = 0;
+        int easy_q = 0;
+        int med_q = 0;
+        int hard_q = 0;
+        if (db_next_row(cnt)) {
+            total_q = db_read_int(cnt, 0);
+            easy_q = db_read_int(cnt, 1);
+            med_q = db_read_int(cnt, 2);
+            hard_q = db_read_int(cnt, 3);
+        }
+        db_close_stmt(cnt);
+        jset_int(bank, "questionCount", total_q);
+        jset_int(bank, "easyCount", easy_q);
+        jset_int(bank, "mediumCount", med_q);
+        jset_int(bank, "hardCount", hard_q);
     }
     return bank;
 }

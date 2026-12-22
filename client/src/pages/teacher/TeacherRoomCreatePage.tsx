@@ -41,30 +41,13 @@ import {
 import { fromDateTimeLocalInput, toDateTimeLocalInput } from '@/utils/date'
 import { toast } from '@/utils/toast'
 import type { RoomMode } from '@/types'
-
-/**
- * Chia đều tổng số câu hỏi của mỗi đề thi cho 3 mức độ khó: Dễ (`easyCount`), Trung bình (`mediumCount`), Khó (`hardCount`).
- *
- * @param total Tổng số câu hỏi mong muốn (sẽ được kẹp trong đoạn `[1, 64]`).
- * @returns Đối tượng `{ easyCount, mediumCount, hardCount }` có tổng đúng bằng `safe`.
- *
- * Thuật toán:
- * 1. Làm tròn xuống và ép giá trị về khoảng an toàn `[1, 64]` (phòng trường hợp input rỗng hoặc NaN thì fallback `1`).
- * 2. Tính phần nguyên `base = floor(safe / 3)` và phần dư `rem = safe % 3`.
- * 3. Phân bổ phần dư theo thứ tự ưu tiên: nếu `rem >= 1` cộng thêm 1 câu Dễ; nếu `rem >= 2` cộng thêm 1 câu Trung bình.
- *    Ví dụ: `total = 8` -> `base = 2, rem = 2` -> `3 Dễ, 3 Trung bình, 2 Khó`.
- */
-function splitEqualDifficulty(total: number) {
-  // Ép số nguyên và kẹp biên [1, 64] khớp với giới hạn số câu tối đa của backend C11.
-  const safe = Math.max(1, Math.min(64, Math.floor(total) || 1))
-  const base = Math.floor(safe / 3)
-  const rem = safe % 3
-  return {
-    easyCount: base + (rem >= 1 ? 1 : 0),
-    mediumCount: base + (rem >= 2 ? 1 : 0),
-    hardCount: base,
-  }
-}
+import { DifficultyMixControl } from './DifficultyMixControl'
+import {
+  DEFAULT_DIFFICULTY_PCT,
+  countsToDifficultyPercent,
+  splitByDifficultyPercent,
+  type DifficultyPercent,
+} from './difficulty-mix.utils'
 
 /**
  * Sinh khung thời gian mở/đóng phòng mặc định hợp lệ cho ô input `datetime-local`.
@@ -129,6 +112,7 @@ export default function TeacherRoomCreatePage() {
   const [capacity, setCapacity] = useState(100)
   const [durationMinutes, setDurationMinutes] = useState(45)
   const [totalQuestions, setTotalQuestions] = useState(6)
+  const [difficultyPct, setDifficultyPct] = useState<DifficultyPercent>(DEFAULT_DIFFICULTY_PCT)
   // Ghi nhận việc giáo viên đã tự sửa số câu hỏi chưa để không tự ghi đè khi đổi ngân hàng.
   const [questionsTouched, setQuestionsTouched] = useState(false)
   const [startsAtLocal, setStartsAtLocal] = useState(initialDates.startsAtLocal)
@@ -155,9 +139,10 @@ export default function TeacherRoomCreatePage() {
     setCapacity(existing.maxParticipants ?? 100)
     // Đổi từ giây (backend) sang phút (UI), tối thiểu 1 phút nếu là phòng thi có giới hạn thời gian.
     setDurationMinutes(existing.durationSeconds > 0 ? Math.max(1, Math.round(existing.durationSeconds / 60)) : 45)
-    // Tổng hợp lại tổng số câu hỏi mỗi đề từ 3 bộ đếm easy/medium/hard lưu trong DB.
+    // Tổng hợp lại tổng số câu hỏi mỗi đề và suy ngược % từ 3 bộ đếm easy/medium/hard lưu trong DB.
     const existingTotal = (existing.easyCount || 0) + (existing.mediumCount || 0) + (existing.hardCount || 0)
     if (existingTotal > 0) setTotalQuestions(existingTotal)
+    setDifficultyPct(countsToDifficultyPercent(existing.easyCount, existing.mediumCount, existing.hardCount))
     setStartsAtLocal(toDateTimeLocalInput(existing.startsAt))
     setEndsAtLocal(toDateTimeLocalInput(existing.endsAt))
     setInitialized(true)
@@ -221,7 +206,7 @@ export default function TeacherRoomCreatePage() {
 
     // Bước 4: Đóng gói payload tạo/cập nhật phòng khớp DTO schema v2 gửi xuống Server C11.
     const selectedBank = banks.find((b) => String(b.id) === questionBankId)
-    const diffSplit = splitEqualDifficulty(totalQuestions)
+    const diffSplit = splitByDifficultyPercent(totalQuestions, difficultyPct)
     const payload = {
       name: name.trim(),
       bankId: Number(questionBankId),
@@ -258,8 +243,10 @@ export default function TeacherRoomCreatePage() {
     return <PageStateCard message="Không tìm thấy phòng thi để chỉnh sửa." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
-  // Tính sẵn tỉ lệ chia độ khó và dòng gợi ý khung giờ để hiển thị trực tiếp bên dưới input.
-  const difficultySplit = splitEqualDifficulty(totalQuestions)
+  // Tính sẵn tỉ lệ chia độ khó và dòng gợi ý khung giờ để hiển thị trực tiếp trong form.
+  const selectedBank = banks.find((b) => String(b.id) === questionBankId)
+  const safeTotalQuestions = Math.max(1, Math.min(64, Math.floor(totalQuestions) || 1))
+  const difficultySplit = splitByDifficultyPercent(safeTotalQuestions, difficultyPct)
   const minWindowHint = mode === 'EXAM'
     ? `Phải cách giờ bắt đầu hơn 1,5× thời lượng (> ${Math.ceil(durationMinutes * 1.5)} phút). SV vào muộn quá 50% thời lượng sẽ không được vào thi.`
     : 'Phòng luyện tập tự động mở tại thời gian bắt đầu và đóng tại thời gian kết thúc.'
@@ -281,17 +268,39 @@ export default function TeacherRoomCreatePage() {
       </header>
 
       <Form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-5">
-        <FormField id="room-name" label="Tên phòng thi" error={errors.name} required>
-          <Input
-            id="room-name"
-            value={name}
-            placeholder="Nhập tên phòng thi"
-            onChange={(e) => {
-              setName(e.target.value)
-              setErrors((prev) => ({ ...prev, name: undefined }))
-            }}
-          />
-        </FormField>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto]">
+          <FormField id="room-name" label="Tên phòng thi" error={errors.name} required>
+            <Input
+              id="room-name"
+              value={name}
+              placeholder="Nhập tên phòng thi"
+              onChange={(e) => {
+                setName(e.target.value)
+                setErrors((prev) => ({ ...prev, name: undefined }))
+              }}
+            />
+          </FormField>
+
+          <FormField id="room-mode" label="Chế độ phòng" fullWidth={false} required>
+            <div className="flex flex-wrap gap-2">
+              {(['EXAM', 'PRACTICE'] as const).map((m) => (
+                <Button
+                  key={m}
+                  type="button"
+                  size="md"
+                  variant={mode === m ? 'primary' : 'outline'}
+                  className="h-11"
+                  onClick={() => {
+                    setMode(m)
+                    setErrors((prev) => ({ ...prev, duration: undefined, endsAt: undefined }))
+                  }}
+                >
+                  {m === 'EXAM' ? 'Thi chính thức' : 'Luyện tập'}
+                </Button>
+              ))}
+            </div>
+          </FormField>
+        </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <FormField
@@ -326,25 +335,6 @@ export default function TeacherRoomCreatePage() {
             </select>
           </FormField>
 
-          <FormField id="room-mode" label="Chế độ phòng" required>
-            <div className="flex flex-wrap gap-2">
-              {(['EXAM', 'PRACTICE'] as const).map((m) => (
-                <Button
-                  key={m}
-                  type="button"
-                  size="sm"
-                  variant={mode === m ? 'primary' : 'outline'}
-                  onClick={() => {
-                    setMode(m)
-                    setErrors((prev) => ({ ...prev, duration: undefined, endsAt: undefined }))
-                  }}
-                >
-                  {m === 'EXAM' ? 'Thi chính thức' : 'Luyện tập'}
-                </Button>
-              ))}
-            </div>
-          </FormField>
-
           <FormField id="room-capacity" label="Sức chứa (số thí sinh)" error={errors.capacity} required>
             <Input
               id="room-capacity"
@@ -362,7 +352,6 @@ export default function TeacherRoomCreatePage() {
             id="room-questions"
             label="Số câu hỏi mỗi đề"
             error={errors.totalQuestions}
-            hint={`Chia đều: ${difficultySplit.easyCount} Dễ · ${difficultySplit.mediumCount} Trung bình · ${difficultySplit.hardCount} Khó`}
             required
           >
             <Input
@@ -400,6 +389,20 @@ export default function TeacherRoomCreatePage() {
               />
             </FormField>
           )}
+
+          <fieldset className="flex flex-col gap-1.5 border-0 p-0 md:col-span-2">
+            <legend className="mb-1.5 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-fg-secondary select-none">
+              <span>Cơ cấu độ khó đề thi</span>
+              <span className="font-bold text-status-danger-fg" aria-hidden="true">*</span>
+            </legend>
+            <DifficultyMixControl
+              value={difficultyPct}
+              counts={difficultySplit}
+              totalQuestions={safeTotalQuestions}
+              stock={selectedBank}
+              onChange={setDifficultyPct}
+            />
+          </fieldset>
 
           <FormField id="room-starts-at" label="Thời gian bắt đầu" error={errors.startsAt} required>
             <Input
