@@ -15,21 +15,21 @@ mooc-clone/
 |-- server/                          # === SERVER C11 (16 file .c, 7.269 dòng; 5 file .h, 1.273 dòng) ===
 |   |-- Makefile                     # (128 dòng)   GCC (-Wall -Wextra -Werror -std=c11 -lsqlite3 -ljansson -lcrypto -pthread)
 |   |-- include/                     # 5 header (.h, 1.273 dòng)
-|   |   |-- protocol.h               # (148 dòng)   Opcode (0x01..0xFF), MAX_FRAME_SIZE & hàm framing/format IP
-|   |   |-- server.h                 # (272 dòng)   ClientSession, AuthSession, mutex, broadcast & 8 hàm JSON inline
-|   |   |-- db.h                     # (255 dòng)   DB_SCHEMA_VERSION=4, g_db, helper SQLite, UTC & round2()
-|   |   |-- auth.h                   # (61 dòng)    auth_random_hex, auth_hash_password, auth_verify_password
-|   |   |-- handlers.h               # (537 dòng)   Khai báo toàn bộ handler & helper dùng chung
-|   |-- sql/
+|   |   |-- protocol.h               # [KIÊN] (148 dòng)  Opcode (0x01..0xFF), MAX_FRAME_SIZE & hàm framing/format IP
+|   |   |-- server.h                 # [HƯNG] (272 dòng)  ClientSession, AuthSession, mutex, broadcast & 8 hàm JSON inline
+|   |   |-- db.h                     # [AN]   (255 dòng)  DB_SCHEMA_VERSION=4, g_db, helper SQLite, UTC & round2()
+|   |   |-- auth.h                   # [HƯNG] (61 dòng)   auth_random_hex, auth_hash_password, auth_verify_password
+|   |   |-- handlers.h               # [KIÊN] (537 dòng)  Khai báo toàn bộ handler & helper điều phối
+|   |-- sql/                         # [AN]
 |   |   |-- schema.sql               # (331 dòng)   12 bảng SQLite3 (v4), 10 index, 1 trigger, user admin
 |   |   |-- seed.sql                 # (843 dòng)   6 user demo, 4 học kỳ, 6 môn/bank 1-1, 144 câu hỏi ACTIVE
 |   |-- src/                         # 16 file .c chia 6 nhóm domain (7.269 dòng)
-|   |   |-- core/                    # [CHUNG] (5 file .c, 1.406 dòng)
-|   |   |   |-- main.c               # (283 dòng)   Socket TCP, detached pthread, OFFLINE/presence, timer 1s
-|   |   |   |-- protocol.c           # (168 dòng)   send_all/recv_all/send_frame/recv_frame, format_client_addr
-|   |   |   |-- db.c                 # (448 dòng)   SQLite WAL v4, helper prepared-statement, parse_iso_utc, round2
-|   |   |   |-- session.c            # (287 dòng)   Token RAM, phân quyền, queue/flush broadcast, broadcast_all
-|   |   |   |-- router.c             # (220 dòng)   Vòng lặp đọc JSON, khóa g_db_mutex 1 chỗ & dispatch_opcode
+|   |   |-- core/                    # (5 file .c, 1.406 dòng — đã phân riêng từng người, không còn file chung)
+|   |   |   |-- main.c               # [HƯNG] (283 dòng)   Socket TCP, detached pthread, OFFLINE/presence, timer 1s
+|   |   |   |-- protocol.c           # [KIÊN] (168 dòng)   send_all/recv_all/send_frame/recv_frame, format_client_addr
+|   |   |   |-- db.c                 # [AN]   (448 dòng)   SQLite WAL v4, helper prepared-statement, parse_iso_utc, round2
+|   |   |   |-- session.c            # [HƯNG] (287 dòng)   Token RAM, phân quyền, queue/flush broadcast, broadcast_all
+|   |   |   |-- router.c             # [KIÊN] (220 dòng)   Vòng lặp đọc JSON, khóa g_db_mutex 1 chỗ & dispatch_opcode
 |   |   |-- auth/                    # [HƯNG]  (3 file .c, 836 dòng)
 |   |   |   |-- auth_crypto.c        # (93 dòng)    Sinh hex bằng rand(), SHA-256 trực tiếp bằng OpenSSL SHA256()
 |   |   |   |-- auth_account.c       # (410 dòng)   Đăng ký, đăng nhập, me, sửa hồ sơ, đổi mật khẩu, đăng xuất
@@ -51,43 +51,43 @@ mooc-clone/
 |
 |-- client/native/                   # === CLIENT NATIVE C11 (2 file .c, 591 dòng; 1 file .h, 159 dòng) ===
     |-- Makefile                     # (56 dòng)    GCC (-Wall -Wextra -Werror -std=c11 -ljansson)
-    |-- include/
-    |   |-- client.h                 # (159 dòng)   SERVER_HOST/PORT, OP_SERVER_BROADCAST, prototype
-    |-- src/
-    |   |-- main.c                   # (387 dòng)   select() giữa stdin & TCP server, tự reconnect mỗi 2s
-    |   |-- protocol.c               # (204 dòng)   tcp_connect, send_all, recv_all, send_frame, recv_frame
-    |-- tests/
-        |-- test_client_backend.c    # (230 dòng)   2 hàm test dùng socketpair (framing & RPC/PUSH)
+|   |-- include/
+|   |   |-- client.h                 # [KIÊN] (159 dòng)  SERVER_HOST/PORT, OP_SERVER_BROADCAST, prototype
+|   |-- src/
+|   |   |-- main.c                   # [HƯNG] (387 dòng)  select() giữa stdin & TCP server, tự reconnect mỗi 2s
+|   |   |-- protocol.c               # [KIÊN] (204 dòng)  tcp_connect, send_all, recv_all, send_frame, recv_frame
+|   |-- tests/
+|       |-- test_client_backend.c    # [KIÊN] (230 dòng)  2 hàm test dùng socketpair (framing & RPC/PUSH)
 ```
 
 ---
 
-## Phần 0 — Khung lõi dùng chung (5 file `.c`, 1.406 dòng)
+## Phần 0 — Phân công khung lõi `server/src/core/` (5 file `.c`, 1.406 dòng — không còn file chung)
 
-1. **[server/src/core/main.c](server/src/core/main.c) (283 dòng):**
+1. **[HƯNG] [server/src/core/main.c](server/src/core/main.c) (283 dòng):**
    - `srand(time(NULL))`, bỏ qua `SIGPIPE`, khởi tạo `g_clients[256]` (mỗi ô có `send_lock`), mở `data/exam_system.db` với `sql/schema.sql`, bind `0.0.0.0:8080` (`SO_REUSEADDR`, backlog `64`, đổi port qua `argv[1]`).
    - `timer_thread_fn()` (detached): mỗi `1 giây` gọi `auto_finish_expired_rooms()`.
    - `client_thread_fn()` (detached): gọi `server_handle_client()`. Khi `STUDENT` ngắt kết nối: khóa `g_db_mutex`, ghi log `OFFLINE` nếu đang có bài `EXAM` `IN_PROGRESS`, chuyển các phòng `ONLINE` sang `OFFLINE` trong `room_client_presence`, mở khóa rồi mới broadcast `PRESENCE_UPDATED`; cuối cùng đóng `fd` và gọi `reset_client_slot()`.
-2. **[server/src/core/protocol.c](server/src/core/protocol.c) (168 dòng) & [server/include/protocol.h](server/include/protocol.h) (148 dòng):**
+2. **[KIÊN] [server/src/core/protocol.c](server/src/core/protocol.c) (168 dòng) & [server/include/protocol.h](server/include/protocol.h) (148 dòng):**
    - Đóng khung `[4 byte độ dài Big-Endian][JSON UTF-8]`, `MAX_FRAME_SIZE = 4 MiB`.
    - `send_all()` (`MSG_NOSIGNAL`, retry `EINTR`), `recv_all()` (phân biệt `0` EOF sạch và `-1` lỗi/cụt gói), `send_frame()` (giữ `send_lock` trọn header + payload), `recv_frame()` (cấp phát heap `len + 1` có `'\0'`, caller phải `free()`), `format_client_addr()` (`"a.b.c.d:port"`).
-3. **[server/src/core/db.c](server/src/core/db.c) (448 dòng) & [server/include/db.h](server/include/db.h) (255 dòng):**
+3. **[AN] [server/src/core/db.c](server/src/core/db.c) (448 dòng) & [server/include/db.h](server/include/db.h) (255 dòng) & `server/sql/{schema,seed}.sql`:**
    - `DB_SCHEMA_VERSION = 4`. `db_init()` tạo `data/` và `logs/`, đặt `busy_timeout = 5000`, `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`; chưa có bảng `users` thì chạy `sql/schema.sql`, nếu đã có thì đối chiếu `db_get_user_version() == 4` (không tự `ALTER TABLE`).
    - Helper prepared-statement: `db_prepare`, `db_next_row`, `db_close_stmt`, `db_run_sql`, `db_run_and_close`, `db_insert_and_close`, `db_get_int_and_close`, `db_set_int`, `db_set_int_or_null` (`<= 0` -> `NULL`), `db_set_double`, `db_set_text` (`SQLITE_TRANSIENT`), `db_read_int`, `db_read_double`, `db_read_text`, `db_is_null`, `db_get_user_version`.
    - Tiện ích thời gian/điểm: `format_iso_utc()` (`gmtime_r`), `now_iso_utc()`, `parse_iso_utc()` (thuật toán Howard Hinnant `days_from_civil()`, bắt buộc `'Z'`, kiểm tra round-trip chống ngày ảo), `round2()` (ép `int` trung gian — chỉ dùng cho điểm/phần trăm nhỏ).
-4. **[server/src/core/session.c](server/src/core/session.c) (287 dòng) & [server/include/server.h](server/include/server.h) (272 dòng):**
+4. **[HƯNG] [server/src/core/session.c](server/src/core/session.c) (287 dòng) & [server/include/server.h](server/include/server.h) (272 dòng):**
    - **8 hàm JSON inline trong `server.h`:** `jstr`, `jint`, `jhas`, `jset_int`, `jset_real`, `jset_bool`, `jset_str`, `jset_obj`.
    - Quản lý phiên: `session_save()`, `session_lookup()`, `session_remove()`.
    - Xác thực: `resolve_actor_user()` (ưu tiên socket `cli` -> fallback `req["token"]` và gắn ngược vào `cli`), `require_uid()`, `require_teacher()` (*lưu ý hiện trạng:* chỉ chặn khi `cli->user_id > 0 && role != "TEACHER"`).
    - Broadcast ngoài khóa DB: `session_queue_broadcast()` (tối đa `MAX_PENDING_BROADCASTS = 32`/client) -> `session_flush_broadcasts()` -> `broadcast_all()` (nhận quyền sở hữu JSON, tự `json_decref()`).
    - **Thứ tự khóa mutex bắt buộc:** `g_db_mutex` -> `g_clients_mutex` -> `cli->send_lock`.
-5. **[server/src/core/router.c](server/src/core/router.c) (220 dòng) & [server/include/handlers.h](server/include/handlers.h) (537 dòng):**
+5. **[KIÊN] [server/src/core/router.c](server/src/core/router.c) (220 dòng) & [server/include/handlers.h](server/include/handlers.h) (537 dòng):**
    - `server_handle_client()`: (1) `recv_frame()` -> (2) `json_loadb()` + `free(raw)` -> (3) đọc `msg/seq/data` -> (4) khóa `g_db_mutex` gọi `dispatch_opcode()` -> (4.5) mở khóa rồi `session_flush_broadcasts()` -> (5) `send_json_reply()` (`msg + 1`) hoặc `send_error_reply()` -> (6) `json_decref(out)` và `json_decref(frame)`.
    - Chú ý thứ tự `if` trong `OP_EXAM_SUBMIT_REQ`: `toggle-flag` -> `tab-switch` -> `attemptId + questionId` (lưu đáp án) -> `attemptId + action="result"` -> `attemptId` (nộp bài) -> `roomId` (`handle_room_finish`).
 
 ---
 
-## Phần 1 — NGƯỜI 1: HƯNG (4 file `.c` + 1 header `.h`, 1.513 dòng `.c`)
+## Phần 1 — NGƯỜI 1: HƯNG (Server: 6 file `.c` + 2 `.h`, 2.083 dòng; Client Native: 1 file `.c`, 387 dòng)
 
 | File | Độ dài | Nội dung cốt lõi |
 | :--- | :---: | :--- |
@@ -109,7 +109,7 @@ mooc-clone/
 
 ---
 
-## Phần 2 — NGƯỜI 2: AN (4 file `.c`, 2.837 dòng)
+## Phần 2 — NGƯỜI 2: AN (Server: 5 file `.c` + 1 `.h` + 2 `.sql`, 3.285 dòng `.c`)
 
 | File | Độ dài | Nội dung cốt lõi |
 | :--- | :---: | :--- |
@@ -120,7 +120,7 @@ mooc-clone/
 
 ---
 
-## Phần 3 — NGƯỜI 3: KIÊN (3 file `.c`, 1.513 dòng)
+## Phần 3 — NGƯỜI 3: KIÊN (Server: 5 file `.c` + 2 `.h`, 1.901 dòng; Client Native: 1 file `.c` + 1 `.h` + test, 204 dòng)
 
 | File | Độ dài | Nội dung cốt lõi |
 | :--- | :---: | :--- |
@@ -169,9 +169,8 @@ Chạy toàn bộ trên Linux/WSL: `make all && make test`.
 
 ## Bảng tóm tắt "Mỗi người cầm file nào khi vấn đáp?"
 
-| Thành viên | File C chính phải nắm | Điểm nối hạ tầng cần biết |
+| Thành viên | File C chính phụ trách | Ghi chú điểm nối |
 | :--- | :--- | :--- |
-| **HƯNG** | [auth.h](server/include/auth.h), [auth_crypto.c](server/src/auth/auth_crypto.c), [auth_account.c](server/src/auth/auth_account.c), [student_admin.c](server/src/auth/student_admin.c), [log_history.c](server/src/audit/log_history.c) | [session.c](server/src/core/session.c) (`session_*`, `resolve_actor_user`, `require_uid`, `require_teacher`), [main.c](server/src/core/main.c) (ghi `OFFLINE` + `PRESENCE_UPDATED`) |
-| **AN** | [bank_manager.c](server/src/bank/bank_manager.c), [question_bank.c](server/src/bank/question_bank.c), [room_manager.c](server/src/room/room_manager.c), [room_monitor.c](server/src/room/room_monitor.c) | [main.c](server/src/core/main.c) (timer 1s gọi `auto_finish_expired_rooms`), [session.c](server/src/core/session.c) (`session_queue_broadcast`) |
-| **KIÊN** | [exam_waiting.c](server/src/exam/exam_waiting.c), [exam_session.c](server/src/exam/exam_session.c), [exam_grading.c](server/src/exam/exam_grading.c) | [log_history.c](server/src/audit/log_history.c) (`log_activity_idemp`, `presence_touch`, `log_student_online_if_needed`), [room_monitor.c](server/src/room/room_monitor.c) (`finish_room_by_id`) |
-| **Cả 3 người** | **Server:** [main.c](server/src/core/main.c), [protocol.c](server/src/core/protocol.c), [db.c](server/src/core/db.c), [session.c](server/src/core/session.c), [router.c](server/src/core/router.c), [schema.sql](server/sql/schema.sql) / **Client Native:** [main.c](client/native/src/main.c), [protocol.c](client/native/src/protocol.c) | [test_server.c](server/tests/test_server.c), [test_client_backend.c](client/native/tests/test_client_backend.c) |
+| **HƯNG (2.083 + 387 dòng `.c`)** | **Hạ tầng socket:** [main.c](server/src/core/main.c), [server.h](server/include/server.h), [session.c](server/src/core/session.c), [client/native/src/main.c](client/native/src/main.c) / **Nghiệp vụ:** [auth.h](server/include/auth.h), [auth_crypto.c](server/src/auth/auth_crypto.c), [auth_account.c](server/src/auth/auth_account.c), [student_admin.c](server/src/auth/student_admin.c), [log_history.c](server/src/audit/log_history.c) | Gọi `db_*` của An, `send_frame`/`recv_frame` của Kiên; timer 1s gọi `auto_finish_expired_rooms` của An |
+| **AN (3.285 dòng `.c` + SQL)** | **Database:** [db.h](server/include/db.h), [db.c](server/src/core/db.c), [schema.sql](server/sql/schema.sql), [seed.sql](server/sql/seed.sql) / **Nghiệp vụ:** [bank_manager.c](server/src/bank/bank_manager.c), [question_bank.c](server/src/bank/question_bank.c), [room_manager.c](server/src/room/room_manager.c), [room_monitor.c](server/src/room/room_monitor.c) | Dùng `session_queue_broadcast` của Hưng, `log_activity` của Hưng, được gọi từ `router.c` của Kiên |
+| **KIÊN (1.901 + 204 dòng `.c`)** | **Truyền dòng & điều phối:** [protocol.h](server/include/protocol.h), [protocol.c](server/src/core/protocol.c), [handlers.h](server/include/handlers.h), [router.c](server/src/core/router.c), [client.h](client/native/include/client.h), [client/native/src/protocol.c](client/native/src/protocol.c), [test_client_backend.c](client/native/tests/test_client_backend.c) / **Nghiệp vụ:** [exam_waiting.c](server/src/exam/exam_waiting.c), [exam_session.c](server/src/exam/exam_session.c), [exam_grading.c](server/src/exam/exam_grading.c) | Gọi `session_flush_broadcasts` của Hưng, `log_activity_idemp`/`presence_touch` của Hưng, `db_*` & `finish_room_by_id` của An |
