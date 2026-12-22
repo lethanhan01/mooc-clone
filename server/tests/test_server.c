@@ -2226,13 +2226,31 @@ static void test_seed_sql_integrity(void) {
     }
 
     /* 3. Quan hệ 1-1 môn/ngân hàng & câu hỏi đúng môn, đủ loại và độ khó */
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM subjects;")) == 5, "5 subjects");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM question_banks;")) == 5, "5 banks");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE status = 'ACTIVE' AND bank_id IS NOT NULL;")) == 25,
-                "25 active questions attached to banks");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM semesters WHERE code = '2026-1' AND is_current = 0;")) == 1,
+                "semester 2026-1 exists and is_current = 0");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM subjects;")) == 6, "6 subjects");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM question_banks;")) == 6, "6 banks");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE status = 'ACTIVE' AND bank_id IS NOT NULL;")) == 144,
+                "144 active questions attached to banks");
 
-    /* Mỗi ngân hàng (1..5) đều có >= 4 câu, đủ EASY/MEDIUM/HARD và có >= 1 MULTIPLE_CHOICE */
-    for (int bid = 1; bid <= 5; bid++) {
+    /* Ngân hàng 6 (AWS Cloud - AWS-CLF-C02): 119 câu ACTIVE (105 SINGLE, 14 MULTI), đủ 4 domain, sạch ký tự đánh dấu */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND status = 'ACTIVE';")) == 119,
+                "AWS Cloud bank has 119 active questions");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND question_type = 'SINGLE_CHOICE';")) == 105,
+                "AWS Cloud bank has 105 SINGLE_CHOICE questions");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND question_type = 'MULTIPLE_CHOICE';")) == 14,
+                "AWS Cloud bank has 14 MULTIPLE_CHOICE questions");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(DISTINCT topic) FROM questions WHERE bank_id = 6 AND status = 'ACTIVE';")) == 4,
+                "AWS Cloud bank covers all 4 CLF-C02 domains");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions WHERE instr(content, '✅') > 0 OR instr(content, '❌') > 0;")) == 0,
+        "no stray answer markers in questions.content");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM question_options WHERE instr(content, '✅') > 0 OR instr(content, '❌') > 0;")) == 0,
+        "no stray answer markers in question_options.content");
+
+    /* Mỗi ngân hàng (1..6) đều có >= 4 câu, đủ EASY/MEDIUM/HARD và có >= 1 MULTIPLE_CHOICE */
+    for (int bid = 1; bid <= 6; bid++) {
         sqlite3_stmt *qst = db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
         db_set_int(qst, 1, bid);
         ASSERT_TRUE(db_get_int_and_close(qst) >= 4, "each bank has >= 4 active questions");
