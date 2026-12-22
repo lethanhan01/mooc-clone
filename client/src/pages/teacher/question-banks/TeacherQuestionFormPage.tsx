@@ -34,7 +34,7 @@ export default function TeacherQuestionFormPage() {
   const { data: allQuestions = [] } = useQuestionsListQuery()
   const createQuestionMutation = useCreateQuestionMutation()
 
-  if (isBankLoading) return <PageStateCard message="Đang tải thông tin bộ câu hỏi..." />
+  if (isBankLoading) return <PageStateCard message="Đang tải thông tin bộ câu hỏi..." backTo="/teacher/question-banks" />
   if (!bank) return <PageStateCard message="Không tìm thấy bộ câu hỏi." backTo="/teacher/question-banks" />
 
   return (

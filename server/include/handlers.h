@@ -175,16 +175,20 @@ int handle_auth_register(ClientSession *cli, const json_t *req, json_t **out, ch
 int handle_student_admin(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
- * @brief Truy vấn danh sách nhật ký hoạt động của một phòng thi từ bảng `audit_logs`.
+ * @brief Truy vấn nhật ký hoạt động của một phòng thi từ bảng `audit_logs`.
  *
- * Yêu cầu `req["roomId"] > 0` (tối đa 2000 dòng); thiếu hoặc không hợp lệ sẽ trả `[]`.
+ * Hỗ trợ 2 chế độ phản hồi (yêu cầu quyền giáo viên):
+ * - Mặc định (không truyền `format: "text"`): trả mảng JSON tối đa 2000 dòng mới nhất (`[]` nếu `roomId <= 0`).
+ * - Chế độ tối ưu (`format: "text"`): truy vấn tăng dần theo `id > afterId` (mặc định `0`, `limit` trong
+ *   `[1, 10000]`, ngắt lô theo ngưỡng 1 MiB) và trả object `{ text, lastId, count, hasMore }` để tải nhanh
+ *   toàn bộ log của phòng thi không vượt `MAX_FRAME_SIZE`.
  *
- * @param[in]  cli    Không dùng trực tiếp.
- * @param[in]  req    Payload JSON chứa `roomId`.
- * @param[out] out    Nhận mảng JSON các dòng log (`router.c` giải phóng).
- * @param[out] err    Không dùng trong hiện thực hiện tại.
+ * @param[in]  cli    Phiên client hiện tại (dùng để kiểm tra quyền giáo viên).
+ * @param[in]  req    Payload JSON chứa `roomId` và tùy chọn `format`, `afterId`, `limit`.
+ * @param[out] out    Nhận mảng JSON hoặc object text `{ text, lastId, count, hasMore }` (`router.c` giải phóng).
+ * @param[out] err    Buffer ghi lỗi tiếng Việt nếu không đủ quyền.
  * @param[in]  err_sz Dung lượng buffer `err` (byte).
- * @return `1` nếu tạo mảng JSON thành công; `0` nếu cấp phát thất bại.
+ * @return `1` nếu thành công; `0` nếu không đủ quyền hoặc cấp phát bộ nhớ thất bại.
  */
 int handle_get_audit_logs(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
@@ -389,6 +393,17 @@ void auto_finish_expired_rooms(void);
  * @return `1` nếu thành công; `0` nếu thất bại.
  */
 int handle_room_join_or_leave(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Chấm 1 câu trắc nghiệm (`SINGLE_CHOICE` / `MULTIPLE_CHOICE`) theo so khớp tập hợp chính xác.
+ *
+ * @param[in]  attempt_id   ID lượt làm bài.
+ * @param[in]  qid          ID câu hỏi trong đề.
+ * @param[out] out_answered Nhận `1` nếu có ít nhất 1 lựa chọn, `0` nếu bỏ trống (có thể NULL).
+ * @param[out] out_correct  Nhận `1` nếu khớp đúng tập đáp án chuẩn, ngược lại `0` (có thể NULL).
+ * @return Luôn trả `1`.
+ */
+int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct);
 
 /**
  * @brief Chấm điểm và thống kê kết quả theo chủ đề cho một lượt làm bài.

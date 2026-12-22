@@ -29,7 +29,7 @@ const STATUS_LABELS: Record<string, string> = {
   AUTO_SUBMITTED: 'Tự động nộp',
   TIMED_OUT: 'Hết giờ',
   IN_PROGRESS: 'Đang làm',
-  ABANDONED: 'Đã thoát',
+  ABANDONED: 'Vắng thi / Vào muộn',
 }
 
 /**
@@ -60,6 +60,7 @@ function statusTone(status: string): Tone {
   const s = status.toUpperCase()
   if (s === 'SUBMITTED' || s === 'AUTO_SUBMITTED') return 'success'
   if (s === 'IN_PROGRESS') return 'info'
+  if (s === 'ABANDONED') return 'danger'
   return s === 'TIMED_OUT' ? 'warning' : 'neutral'
 }
 
@@ -116,8 +117,14 @@ export function StudentHistoryTable({ rows, isLoading }: Readonly<{
                 <TableCell><Badge tone={scoreTone(a.score10)}>{a.score10.toFixed(2)} / 10</Badge></TableCell>
                 {/* Nhãn và màu sắc trạng thái nộp bài */}
                 <TableCell><Badge tone={statusTone(a.status)}>{attemptStatusLabel(a.status)}</Badge></TableCell>
-                {/* Nút "Xem lại" điều hướng sang trang summary của lượt thi tương ứng */}
-                <TableCell><ButtonLink to={reviewHref(a)} variant="outline" size="sm">Xem lại</ButtonLink></TableCell>
+                {/* Nút "Xem lại" điều hướng sang trang summary; SV vắng thi không có đề nên không xem lại */}
+                <TableCell>
+                  {a.status.toUpperCase() === 'ABANDONED' ? (
+                    <Text size="xs" tone="muted">Không tham gia</Text>
+                  ) : (
+                    <ButtonLink to={reviewHref(a)} variant="outline" size="sm">Xem lại</ButtonLink>
+                  )}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

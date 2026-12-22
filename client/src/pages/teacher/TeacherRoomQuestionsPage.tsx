@@ -151,7 +151,7 @@ export default function TeacherRoomQuestionsPage() {
     return found ? toDraft(found) : null
   }, [draft, questions, selectedId])
 
-  if (isRoomLoading || isQuestionsLoading) return <PageStateCard message="Đang tải dữ liệu phòng thi từ máy chủ..." />
+  if (isRoomLoading || isQuestionsLoading) return <PageStateCard message="Đang tải dữ liệu phòng thi từ máy chủ..." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   if (!room) {
     return <PageStateCard message={`Không tìm thấy phòng thi với mã ${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }

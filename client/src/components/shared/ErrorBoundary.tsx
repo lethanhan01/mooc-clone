@@ -37,6 +37,22 @@ interface ErrorBoundaryState { hasError: boolean; error: Error | null; errorInfo
 const INITIAL_STATE: ErrorBoundaryState = { hasError: false, error: null, errorInfo: null, showDetails: false }
 
 /**
+ * Điều hướng an toàn về trang chủ theo môi trường:
+ * - Trên Electron Desktop (`isDesktop`) hoặc giao thức `file:` (dùng `HashRouter`): đổi `hash = '#/'` để tránh nhảy ra gốc ổ đĩa `file:///`.
+ * - Trên trình duyệt HTTP (`BrowserRouter`): gán `href = '/'`.
+ */
+export function resolveHomeNavigation(
+  loc: Pick<Location, 'protocol' | 'hash' | 'href'>,
+  isDesktop = typeof window !== 'undefined' && Boolean((window as Window & { gatewayApi?: { isDesktop?: boolean } }).gatewayApi?.isDesktop)
+) {
+  if (isDesktop || loc.protocol === 'file:' || loc.hash.startsWith('#/')) {
+    loc.hash = '#/'
+    return
+  }
+  loc.href = '/'
+}
+
+/**
  * Component chắn lỗi toàn cục hoặc theo từng vùng layout trong ứng dụng.
  *
  * Lưu ý cho sinh viên bảo vệ:
@@ -84,7 +100,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
    * Xử lý nút "Về trang chủ": dọn state lỗi rồi gọi `onNavigateHome`, hoặc fallback điều hướng
    * cứng về `'/'` nếu không truyền callback.
    */
-  private handleHome = () => { this.setState(INITIAL_STATE); if (this.props.onNavigateHome) this.props.onNavigateHome(); else window.location.href = '/' }
+  private handleHome = () => { this.setState(INITIAL_STATE); if (this.props.onNavigateHome) this.props.onNavigateHome(); else resolveHomeNavigation(window.location) }
 
   /**
    * Nếu không có lỗi, trả nguyên `this.props.children`. Ngược lại dựng thẻ cảnh báo thân thiện

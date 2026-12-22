@@ -17,6 +17,7 @@
  */
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { ButtonLink, SubmitButton } from '@/components/ui/Button'
@@ -171,20 +172,27 @@ export function QuestionEditorForm({
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-center gap-2">
-        <Heading level={1} className="text-lg font-bold">{isEdit ? 'Chi tiết câu hỏi' : 'Thêm câu hỏi'}</Heading>
-        {isEdit && (
-          <>
-            <Badge tone="info" size="sm">{type}</Badge>
-            <Badge tone="neutral" size="sm">{difficulty}</Badge>
-          </>
-        )}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Heading level={1} className="text-lg font-bold">{isEdit ? 'Chi tiết câu hỏi' : 'Thêm câu hỏi'}</Heading>
+            {isEdit && (
+              <>
+                <Badge tone="info" size="sm">{type}</Badge>
+                <Badge tone="neutral" size="sm">{difficulty}</Badge>
+              </>
+            )}
+          </div>
+          <Text size="sm" tone="muted">
+            {isEdit
+              ? `${bank.subjectCode} — ${bank.subjectName} · sửa nội dung câu hỏi và đáp án rồi lưu.`
+              : `Ngân hàng môn ${bank.subjectCode} — ${bank.subjectName}`}
+          </Text>
+        </div>
+        <ButtonLink to={`/teacher/question-banks/${bank.id}`} variant="outline" size="sm" leftIcon={<ArrowLeft size={14} />}>
+          Quay lại
+        </ButtonLink>
       </header>
-      <Text size="sm" tone="muted">
-        {isEdit
-          ? `${bank.subjectCode} — ${bank.subjectName} · sửa nội dung câu hỏi và đáp án rồi lưu.`
-          : `Ngân hàng môn ${bank.subjectCode} — ${bank.subjectName}`}
-      </Text>
 
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
         <Form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-3">

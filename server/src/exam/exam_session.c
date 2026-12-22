@@ -519,13 +519,22 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
             return 0;
         }
     }
-    /* Bỏ chọn hết đáp án thì đặt answered_at về SQL NULL */
+    /* Chấm ngay câu vừa Submit (ẩn với SV khi đang thi EXAM); xóa trắng thì đặt NULL */
+    int is_corr = 0;
+    if (sel_cnt > 0) {
+        grade_attempt_question(attempt_id, question_id, NULL, &is_corr);
+    }
     sqlite3_stmt *upd = db_prepare(
-        "UPDATE attempt_answers SET answered_at = ? WHERE attempt_id = ? AND question_id = ?;");
-    if (sel_cnt > 0) db_set_text(upd, 1, now_iso);
-    else sqlite3_bind_null(upd, 1);
-    db_set_int(upd, 2, attempt_id);
-    db_set_int(upd, 3, question_id);
+        "UPDATE attempt_answers SET answered_at = ?, is_correct = ? WHERE attempt_id = ? AND question_id = ?;");
+    if (sel_cnt > 0) {
+        db_set_text(upd, 1, now_iso);
+        db_set_int(upd, 2, is_corr);
+    } else {
+        sqlite3_bind_null(upd, 1);
+        sqlite3_bind_null(upd, 2);
+    }
+    db_set_int(upd, 3, attempt_id);
+    db_set_int(upd, 4, question_id);
     if (db_run_and_close(upd) < 0) {
         db_run_sql("ROLLBACK;");
         snprintf(err, err_sz, "Không thể cập nhật thời điểm trả lời");

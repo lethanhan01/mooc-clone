@@ -21,7 +21,6 @@ import type {
   AcademicCatalogResponse,
   AttemptHistoryResponse,
   AttemptResultResponse,
-  AuditLogResponse,
   AuthResponse,
   ChangePasswordRequest,
   CreateBankRequest,
@@ -36,6 +35,7 @@ import type {
   QuestionResponse,
   RegisterRequest,
   RoomDetailResponse,
+  RoomLogsTextResponse,
   RoomResultsResponse,
   RoomStatus,
   RoomSummaryDto,
@@ -68,6 +68,8 @@ export interface GatewayApi {
   readSessionFile: () => string | null
   writeSessionFile: (jsonText: string) => boolean
   deleteSessionFile: () => boolean
+  appendExamLog?: (logKey: string, line: string) => boolean
+  readExamLog?: (logKey: string) => string | null
 }
 
 // Mở rộng kiểu toàn cục `Window` để TypeScript hiểu `window.gatewayApi`
@@ -179,7 +181,6 @@ export const queryKeys = {
     list: () => ['rooms', 'list'] as const,
     detail: (id: number | string) => ['rooms', 'detail', String(id)] as const,
     results: (roomId: number | string) => ['rooms', 'results', String(roomId)] as const,
-    logs: (roomId: number | string) => ['rooms', 'logs', String(roomId)] as const,
   },
   academic: { all: ['academic'] as const, catalog: () => ['academic', 'catalog'] as const },
   banks: {
@@ -271,8 +272,14 @@ export const roomService = {
   finishRoom: (roomId: number) => gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId }),
   /** Lấy bảng điểm và thống kê tổng hợp của một phòng thi. */
   getRoomResults: (roomId: number | string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomId: Number(roomId) }),
-  /** Lấy nhật ký audit riêng của một phòng thi. */
-  getRoomLogs: (roomId: number | string) => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'logs', roomId: Number(roomId) }),
+  /** Lấy nhật ký phòng thi dạng text thuần tăng dần theo `afterId` (tối ưu tốc độ tải & hiển thị). */
+  getRoomLogsText: (roomId: number | string, afterId = 0) =>
+    gatewayClient.request<RoomLogsTextResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
+      action: 'logs',
+      roomId: Number(roomId),
+      format: 'text',
+      afterId,
+    }),
   /** Gán danh sách sinh viên đã có tài khoản vào phòng thi riêng tư. */
   assignStudentsToRoom: (roomId: number, studentIds: number[]) =>
     gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomId, studentIds }),
@@ -290,8 +297,12 @@ export const attemptService = {
   startAttempt: (p: StartAttemptRequest) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_START_REQ, p),
   /** Lưu đáp án của một câu hỏi trong khi làm bài. */
   submitAnswer: (attemptId: number, p: SubmitAnswerRequest) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, ...p }),
-  /** Nộp bài thi chính thức và nhận kết quả chấm điểm từ Server C11. */
-  submitExam: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId }),
+  /** Nộp bài thi chính thức (hoặc tự nộp khi hết giờ) và nhận kết quả chấm điểm từ Server C11. */
+  submitExam: (attemptId: number, opts?: { autoSubmit?: boolean }) =>
+    gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
+      attemptId,
+      ...(opts?.autoSubmit ? { autoSubmit: true } : {}),
+    }),
   /** Đồng bộ trạng thái cắm/gỡ cờ xem lại của một câu hỏi lên server. */
   toggleFlag: (attemptId: number, questionId: number, isFlagged: boolean) =>
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
@@ -410,16 +421,16 @@ export const useRoomDetailQuery = (roomId: number | string, options?: { polling?
   })
 }
 
-/** Lấy bảng kết quả phòng thi (chỉ chạy khi `roomId` là số nguyên dương hợp lệ). */
-export const useRoomResultsQuery = (roomId: number | string) => {
+/** Lấy bảng kết quả phòng thi (chỉ chạy khi `roomId` là số nguyên dương hợp lệ; hỗ trợ polling theo trạng thái phòng). */
+export const useRoomResultsQuery = (roomId: number | string, options?: { pollingStatus?: RoomStatus | string | null }) => {
   const numId = Number(roomId)
-  return useQuery({ queryKey: queryKeys.rooms.results(roomId), queryFn: () => roomService.getRoomResults(numId), enabled: Number.isInteger(numId) && numId > 0 })
-}
-
-/** Lấy nhật ký kiểm toán của phòng thi (tùy chọn polling 3000ms khi theo dõi trực tiếp). */
-export const useRoomLogsQuery = (roomId: number | string, options?: { polling?: boolean }) => {
-  const numId = Number(roomId)
-  return useQuery({ queryKey: queryKeys.rooms.logs(roomId), queryFn: () => roomService.getRoomLogs(numId), enabled: Number.isInteger(numId) && numId > 0, refetchInterval: options?.polling ? 3000 : false, refetchIntervalInBackground: false })
+  return useQuery({
+    queryKey: queryKeys.rooms.results(roomId),
+    queryFn: () => roomService.getRoomResults(numId),
+    enabled: Number.isInteger(numId) && numId > 0,
+    refetchInterval: options?.pollingStatus ? computeAdaptiveRoomPollingInterval(options.pollingStatus) : false,
+    refetchIntervalInBackground: false,
+  })
 }
 
 // Nhóm mutation phòng thi — tự invalidate `queryKeys.rooms.all` sau mỗi thao tác thành công
@@ -471,8 +482,16 @@ export const useDeleteQuestionMutation = () => useMut(questionService.deleteQues
 export const useStartAttemptMutation = () => useMut(attemptService.startAttempt, [queryKeys.attempts.all])
 /** Lưu đáp án từng câu: cố ý KHÔNG invalidate cache để tránh refetch cả đề thi mỗi lần sinh viên tick chọn. */
 export const useSubmitAnswerMutation = () => useMutation({ mutationFn: ({ attemptId, payload }: { attemptId: number; payload: SubmitAnswerRequest }) => attemptService.submitAnswer(attemptId, payload) })
-/** Nộp bài thi: ngoài invalidate danh sách lượt làm bài, ghi thẳng kết quả mới vào cache chi tiết để màn hình tóm tắt hiển thị tức thì. */
-export const useSubmitExamMutation = () => useMut(attemptService.submitExam, [queryKeys.attempts.all], (d, qc) => qc.setQueryData(queryKeys.attempts.detail(String(d.attemptId)), d))
+/** Nộp bài thi: hỗ trợ truyền attemptId hoặc { attemptId, autoSubmit } và ghi thẳng kết quả vào cache chi tiết. */
+export const useSubmitExamMutation = () =>
+  useMut(
+    (input: number | { attemptId: number; autoSubmit?: boolean }) =>
+      typeof input === 'number'
+        ? attemptService.submitExam(input)
+        : attemptService.submitExam(input.attemptId, { autoSubmit: input.autoSubmit }),
+    [queryKeys.attempts.all],
+    (d, qc) => qc.setQueryData(queryKeys.attempts.detail(String(d.attemptId)), d)
+  )
 export const useAttemptResultQuery = (attemptId: number | string | null | undefined) => {
   const idNum = attemptId ? Number(attemptId) : null
   return useQuery({ queryKey: queryKeys.attempts.detail(String(attemptId)), queryFn: () => attemptService.getResult(idNum!), enabled: Boolean(idNum && !Number.isNaN(idNum)) })

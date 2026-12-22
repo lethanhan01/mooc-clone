@@ -1,0 +1,170 @@
+// @vitest-environment jsdom
+/**
+ * @file TeacherRoomMonitorPage.test.tsx
+ * @description Kiểm thử hành vi đồng bộ query và tích hợp tab Log text thuần của TeacherRoomMonitorPage:
+ * - Báo lỗi rõ ràng và khóa Xuất Excel khi useRoomResultsQuery thất bại.
+ * - Tự gọi refetchResults() 1 lần cuối khi room.status chuyển từ RUNNING sang ENDED qua polling.
+ * - Lazy-load tab Log: mặc định không gọi API log; mở tab Log hoặc ?tab=logs mới tải và nút Cập nhật đồng bộ log.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import TeacherRoomMonitorPage from './TeacherRoomMonitorPage'
+import type { RoomDetailResponse, RoomLogsTextResponse, RoomResultsResponse } from '@/types'
+
+const mockRefetchRoom = vi.fn()
+const mockRefetchResults = vi.fn()
+const mockGetRoomLogsText = vi.fn<(roomId: number | string, afterId?: number) => Promise<RoomLogsTextResponse>>()
+
+let mockRoomQueryState: {
+  data: RoomDetailResponse | undefined
+  isLoading: boolean
+  isError: boolean
+  refetch: () => void
+}
+let mockResultsQueryState: {
+  data: RoomResultsResponse | undefined
+  isLoading: boolean
+  isError: boolean
+  refetch: () => void
+}
+
+vi.mock('@/api', () => ({
+  gatewayClient: {
+    onBroadcast: () => () => {},
+  },
+  roomService: {
+    getRoomLogsText: (roomId: number | string, afterId?: number) => mockGetRoomLogsText(roomId, afterId),
+  },
+  useRoomDetailQuery: () => mockRoomQueryState,
+  useRoomResultsQuery: () => mockResultsQueryState,
+}))
+
+function makeRoom(status: RoomDetailResponse['status']): RoomDetailResponse {
+  return {
+    id: 42,
+    name: 'Phòng thi mạng',
+    easyCount: 5,
+    mediumCount: 3,
+    hardCount: 2,
+    status,
+    durationSeconds: 1800,
+    startsAt: '2026-12-22T08:00:00Z',
+    endsAt: '2026-12-22T08:30:00Z',
+    serverNow: '2026-12-22T08:10:00Z',
+    mode: 'EXAM',
+    monitorRows: [],
+    participantUsernames: [],
+  }
+}
+
+function makeEmptyResults(): RoomResultsResponse {
+  return {
+    rows: [],
+    summary: { submittedCount: 0, totalStudents: 0, averageScore10: 0, highestScore10: 0, passRate: 0 },
+  }
+}
+
+function renderPage(initialEntry = '/teacher/rooms/42/monitor') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path="/teacher/rooms/:roomId/monitor" element={<TeacherRoomMonitorPage />} />
+      </Routes>
+    </MemoryRouter>
+  )
+}
+
+describe('TeacherRoomMonitorPage query sync, error resilience & Log tab integration', () => {
+  afterEach(() => {
+    cleanup()
+    mockRefetchRoom.mockReset()
+    mockRefetchResults.mockReset()
+    mockGetRoomLogsText.mockReset()
+  })
+
+  it('shows warning banner and disables Excel export when results query fails', () => {
+    mockRoomQueryState = { data: makeRoom('ENDED'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = { data: undefined, isLoading: false, isError: true, refetch: mockRefetchResults }
+
+    renderPage()
+
+    expect(screen.getByRole('alert')).toBeTruthy()
+    const exportBtn = screen.getByRole('button', { name: /Xuất Excel/i }) as HTMLButtonElement
+    expect(exportBtn.disabled).toBe(true)
+  })
+
+  it('triggers one final refetchResults when room transitions from RUNNING to ENDED via polling', () => {
+    mockRoomQueryState = { data: makeRoom('RUNNING'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = {
+      data: makeEmptyResults(),
+      isLoading: false,
+      isError: false,
+      refetch: mockRefetchResults,
+    }
+
+    const { rerender } = renderPage()
+    expect(mockRefetchResults).not.toHaveBeenCalled()
+
+    mockRoomQueryState = { ...mockRoomQueryState, data: makeRoom('ENDED') }
+    rerender(
+      <MemoryRouter initialEntries={['/teacher/rooms/42/monitor']}>
+        <Routes>
+          <Route path="/teacher/rooms/:roomId/monitor" element={<TeacherRoomMonitorPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(mockRefetchResults).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not fetch logs on default students tab and lazy-loads plain-text logs when Log tab is clicked', async () => {
+    mockRoomQueryState = { data: makeRoom('RUNNING'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
+    mockGetRoomLogsText.mockResolvedValue({
+      text: '[2026-12-22T08:05:00Z] [TAB_SWITCH] SV1 | 10.0.0.1 | count=1',
+      lastId: 7,
+      count: 1,
+      hasMore: false,
+    })
+
+    renderPage()
+    expect(mockGetRoomLogsText).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Log' }))
+
+    await waitFor(() => {
+      expect(mockGetRoomLogsText).toHaveBeenCalledWith(42, 0)
+    })
+    expect((await screen.findByTestId('room-logs-pre')).textContent).toContain('[TAB_SWITCH] SV1')
+  })
+
+  it('opens Log tab directly from ?tab=logs and triggers incremental log refresh from header button', async () => {
+    mockRoomQueryState = { data: makeRoom('ENDED'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
+    mockGetRoomLogsText
+      .mockResolvedValueOnce({
+        text: '[2026-12-22T08:05:00Z] [START_EXAM] SV1 | 10.0.0.1 | -',
+        lastId: 7,
+        count: 1,
+        hasMore: false,
+      })
+      .mockResolvedValueOnce({
+        text: '[2026-12-22T08:06:00Z] [SUBMIT_EXAM] SV1 | 10.0.0.1 | -',
+        lastId: 8,
+        count: 1,
+        hasMore: false,
+      })
+
+    renderPage('/teacher/rooms/42/monitor?tab=logs')
+
+    await waitFor(() => {
+      expect(mockGetRoomLogsText).toHaveBeenCalledWith(42, 0)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Cập nhật/i }))
+    await waitFor(() => {
+      expect(mockGetRoomLogsText).toHaveBeenCalledWith(42, 7)
+    })
+  })
+})

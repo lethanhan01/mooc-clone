@@ -2,6 +2,40 @@
 
 Ứng dụng thi trắc nghiệm trực tuyến đa người dùng (đồ án học phần **IT4062 — Lập trình mạng**) xây dựng theo kiến trúc **Client Desktop (Electron + React + Client Native thuần C11)** kết nối trực tiếp tới **Server thuần C11 + Jansson JSON + SQLite3 WAL** qua **TCP Socket** (không sử dụng HTTP).
 
+### Tài khoản test
+
+Tài khoản đăng nhập (đã khởi tạo sẵn trong database):
+
+1. Giáo viên 0:
+
+- Username: admin
+- Password: admin
+
+2. Giáo viên 1:
+
+- Username: teacher_le
+- Password: password123
+
+3. Giáo viên 2:
+
+- Username: teacher
+- Password: 123456
+
+4. Sinh viên 1:
+
+- Username: student_alice
+- Password: password123
+
+4. Sinh viên 2:
+
+- Username: student_bob
+- Password: password123
+
+5. Sinh viên 3:
+
+- Username: 20235760
+- Password: 123456
+
 ## Mục lục
 
 - [Giới thiệu](#giới-thiệu)
@@ -56,11 +90,11 @@ flowchart LR
 
 **Công nghệ chính:**
 
-| Thành phần    | Công nghệ                                                                                                       |
-| :------------ | :-------------------------------------------------------------------------------------------------------------- |
+| Thành phần    | Công nghệ                                                                                                                     |
+| :------------ | :---------------------------------------------------------------------------------------------------------------------------- |
 | Server        | C11 (`gcc`), POSIX Socket, `pthread`, SQLite3 WAL, Jansson JSON, OpenSSL `SHA256()` (`-lsqlite3 -ljansson -lcrypto -pthread`) |
-| Client Native | C11 (`gcc`), POSIX Socket, `select()` đơn luồng, Jansson JSON (`-ljansson`)                                     |
-| Desktop UI    | Electron 45, React 19, TypeScript 5, Vite 5, Tailwind CSS v4, TanStack Query, Zustand, Excel (`read/write-excel-file`) |
+| Client Native | C11 (`gcc`), POSIX Socket, `select()` đơn luồng, Jansson JSON (`-ljansson`)                                                   |
+| Desktop UI    | Electron 45, React 19, TypeScript 5, Vite 5, Tailwind CSS v4, TanStack Query, Zustand, Excel (`read/write-excel-file`)        |
 
 ## Cấu trúc thư mục
 
@@ -110,6 +144,7 @@ mooc-clone/
 ## Cài đặt và khởi chạy
 
 > **NOTE:**
+>
 > - Ứng dụng phải chạy qua **Electron Desktop** (`npm run desktop` hoặc `npm run desktop:open`). Không mở trực tiếp trên trình duyệt web thường vì luồng TCP đi qua cầu nối IPC `window.gatewayApi` của Electron tới binary `client/native/build/exam_client`.
 > - **Bắt buộc khởi động Server C trước khi mở Client.** Nếu Server chưa bật, Electron sẽ hiển thị hộp thoại báo lỗi `"Không thể kết nối đến server"` và đóng ứng dụng.
 
@@ -242,10 +277,10 @@ Sau khi đăng nhập bằng `admin`, giáo viên tự tạo **Môn học**, **N
 
 Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo nhóm chức năng. Xem bảng đầu việc chi tiết và ánh xạ từng file mã nguồn tại [PHAN_CONG_CONG_VIEC.md](PHAN_CONG_CONG_VIEC.md).
 
-| Thành viên         | Nhóm nghiệp vụ phụ trách                                                  | Phạm vi chính                                                                                                                                                                            |
-| :----------------- | :------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Người 1 — HƯNG** | Tài khoản, Phân quyền, Quản lý sinh viên, Nhật ký & Lịch sử làm bài       | Đăng ký/đăng nhập/đăng xuất, phân quyền, hồ sơ & đổi mật khẩu SV, nhập/phân công/xóa SV (Excel `.xlsx`), nhật ký thi chính thức (6 sự kiện) & xuất Excel log, lịch sử làm bài của SV.     |
-| **Người 2 — AN**   | Ngân hàng câu hỏi & Quản lý, Giám sát phòng thi của Giáo viên             | CRUD & nhân bản ngân hàng đề, CRUD & nhập câu hỏi (Excel `.xlsx`), tạo 1–20 phòng thi & cấu hình chế độ/số câu chia đều độ khó, soạn đề & mở phòng, giám sát realtime, bảng điểm & xuất Excel. |
+| Thành viên         | Nhóm nghiệp vụ phụ trách                                                   | Phạm vi chính                                                                                                                                                                                    |
+| :----------------- | :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Người 1 — HƯNG** | Tài khoản, Phân quyền, Quản lý sinh viên, Nhật ký & Lịch sử làm bài        | Đăng ký/đăng nhập/đăng xuất, phân quyền, hồ sơ & đổi mật khẩu SV, nhập/phân công/xóa SV (Excel `.xlsx`), nhật ký thi chính thức (6 sự kiện) & xuất Excel log, lịch sử làm bài của SV.            |
+| **Người 2 — AN**   | Ngân hàng câu hỏi & Quản lý, Giám sát phòng thi của Giáo viên              | CRUD & nhân bản ngân hàng đề, CRUD & nhập câu hỏi (Excel `.xlsx`), tạo 1–20 phòng thi & cấu hình chế độ/số câu chia đều độ khó, soạn đề & mở phòng, giám sát realtime, bảng điểm & xuất Excel.   |
 | **Người 3 — KIÊN** | Trải nghiệm vào phòng, Thi trực tiếp, Chấm điểm, Xem lại & Phòng Luyện tập | Danh sách phòng, phòng chờ realtime, làm bài thi chính thức (random đề đều độ khó, lưu file JSON chống mất mạng, đồng bộ đồng hồ), phòng Luyện tập, 3 dạng câu hỏi, chấm điểm tự động & xem lại. |
 
 ## Chi tiết nghiệp vụ và luồng sử dụng
@@ -256,7 +291,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
    - Hệ thống kết nối tới một máy chủ cố định (`127.0.0.1:8080`).
    - **Bắt buộc máy chủ phải đang bật trước khi mở Client:** ngay lúc khởi động, ứng dụng tự kiểm tra kết nối tới máy chủ. Nếu máy chủ chưa bật, ứng dụng không mở vào màn hình sử dụng mà báo lỗi `"Không thể kết nối đến server"`. (Riêng trường hợp sinh viên đang làm bài trong phòng mà mất kết nối giữa chừng, đề đã được lưu trên máy nên vẫn làm bài bình thường cho tới khi kết nối lại).
    - Khi kết nối sẵn sàng, nhập **Tên đăng nhập hoặc Email** (không phân biệt chữ hoa/thường) và **Mật khẩu**.
-   - **Logic kiểm tra:** không cho để trống thông tin; kiểm tra đúng mật khẩu và tài khoản phải ở trạng thái **Đang hoạt động** (tài khoản bị khóa sẽ bị từ chối). Đăng nhập thành công tự động đưa Giáo viên vào trang *Phòng thi*, Sinh viên vào trang *Khóa học của tôi* (hoặc quay lại trang trước đó nếu hợp lệ với vai trò).
+   - **Logic kiểm tra:** không cho để trống thông tin; kiểm tra đúng mật khẩu và tài khoản phải ở trạng thái **Đang hoạt động** (tài khoản bị khóa sẽ bị từ chối). Đăng nhập thành công tự động đưa Giáo viên vào trang _Phòng thi_, Sinh viên vào trang _Khóa học của tôi_ (hoặc quay lại trang trước đó nếu hợp lệ với vai trò).
 2. **Đăng ký tài khoản mới**
    - Dành cho **Học sinh / Sinh viên tự tạo tài khoản:** nhập Họ tên, Tên đăng nhập, Email, Mật khẩu (tối thiểu 6 ký tự) và Xác nhận mật khẩu khớp nhau.
    - **Logic kiểm tra:** Email phải có ký tự `@`; Tên đăng nhập và Email không được trùng với bất kỳ tài khoản nào đã tồn tại (không phân biệt hoa/thường). Tạo xong chuyển về màn hình Đăng nhập.
@@ -295,7 +330,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 - **Đồng hồ đếm ngược chuẩn theo máy chủ:** thời gian còn lại tính dựa trên mốc giờ máy chủ, tránh sai lệch do đồng hồ máy cá nhân thí sinh.
 - **Thao tác trong khi làm bài:**
   - Hỗ trợ 3 loại câu hỏi: **Một đáp án** (chọn A/B/C/D, có thể đổi trước khi nộp), **Nhiều đáp án** (tích chọn/bỏ tích nhiều phương án), **Điền đáp án** (nhập câu trả lời ngắn, bấm **Lưu đáp án** hoặc chuyển câu để tự lưu).
-  - **Bảng điều hướng câu hỏi:** nhảy nhanh tới bất kỳ câu nào và đổi màu phân biệt: *Câu hiện tại*, *Chưa trả lời*, *Đã lưu tạm*, *Đã được máy chủ xác nhận*, *Đã gắn cờ xem lại*.
+  - **Bảng điều hướng câu hỏi:** nhảy nhanh tới bất kỳ câu nào và đổi màu phân biệt: _Câu hiện tại_, _Chưa trả lời_, _Đã lưu tạm_, _Đã được máy chủ xác nhận_, _Đã gắn cờ xem lại_.
   - **Đánh dấu cờ (`Đánh dấu`):** đánh dấu câu phân vân để kiểm tra lại trước khi nộp, trạng thái cờ được lưu bền vững.
   - **Cảnh báo rời cửa sổ thi (chỉ áp dụng cho Thi chính thức):** nếu thí sinh chuyển tab hoặc thu nhỏ/rời cửa sổ thi, hệ thống hiển thị cảnh báo, ghi nhận số lần vi phạm và gửi báo động ngay tới màn hình giám sát của Giáo viên.
 - **Quy tắc xem đáp án:** trong suốt bài **Thi chính thức**, đáp án đúng không được gửi về máy thí sinh (chỉ xem lại được sau khi nộp). Trong **Phòng Luyện tập**, thí sinh có nút **Xem đáp án / Ẩn đáp án** để kiểm tra ngay từng câu và vẫn xem lại toàn bộ đáp án sau khi nộp.
@@ -316,8 +351,8 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 #### 5. Quy tắc Phòng Luyện tập
 
 - Sinh viên không tự tạo bài luyện tập riêng mà luyện tập trực tiếp trong các phòng chế độ **Luyện tập** do Giáo viên tạo và mở/phân công vào phòng.
-- **Không giới hạn thời gian:** đồng hồ hiển thị *Không giới hạn*, hệ thống không tự thu bài vì hết giờ (trừ khi Giáo viên chủ động đóng phòng).
-- **Làm lại vô số lần:** mỗi lần nộp bài xong, trên trang *Số liệu bài làm* và *Xem lại đáp án* đều có nút **Làm lại bài luyện tập** (hoặc quay lại phòng chờ bấm *Vào luyện tập*) để tạo lượt mới hoàn toàn.
+- **Không giới hạn thời gian:** đồng hồ hiển thị _Không giới hạn_, hệ thống không tự thu bài vì hết giờ (trừ khi Giáo viên chủ động đóng phòng).
+- **Làm lại vô số lần:** mỗi lần nộp bài xong, trên trang _Số liệu bài làm_ và _Xem lại đáp án_ đều có nút **Làm lại bài luyện tập** (hoặc quay lại phòng chờ bấm _Vào luyện tập_) để tạo lượt mới hoàn toàn.
 - **Được xem đáp án và không lưu log:** được xem đáp án ngay lúc làm qua nút **Xem đáp án**, đồng thời xem lại chi tiết sau khi nộp. Mọi lượt nộp đều lưu vào **Lịch sử làm bài**, nhưng **không ghi vào nhật ký kiểm toán (`audit_logs` / `logs/server.log`)**.
 
 #### 6. Lịch sử làm bài
@@ -343,7 +378,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
   - **Xóa bộ đề:** gỡ bỏ bộ đề và chuyển các câu hỏi bên trong sang trạng thái lưu trữ để không ảnh hưởng lịch sử điểm các bài đã thi trước đó.
 - **Quản lý câu hỏi trong từng bộ đề:**
   - Tìm kiếm theo từ khóa (tìm cả trong nội dung câu hỏi, chủ đề, độ khó và nội dung đáp án) và lọc kết hợp theo **Độ khó** + **Chủ đề**.
-  - **Thêm / Sửa từng câu hỏi:** chọn loại (*Trắc nghiệm 1 đáp án*, *Nhiều đáp án*, hoặc *Điền khuyết* — khi ở loại 1 đáp án mà tích từ 2 đáp án đúng trở lên, hệ thống tự chuyển sang *Nhiều đáp án*); chọn độ khó (`Dễ / Trung bình / Khó`) và gắn một hoặc nhiều **Chủ đề**; nhập nội dung câu hỏi và các phương án trả lời (bắt buộc có ít nhất 1 đáp án đúng).
+  - **Thêm / Sửa từng câu hỏi:** chọn loại (_Trắc nghiệm 1 đáp án_, _Nhiều đáp án_, hoặc _Điền khuyết_ — khi ở loại 1 đáp án mà tích từ 2 đáp án đúng trở lên, hệ thống tự chuyển sang _Nhiều đáp án_); chọn độ khó (`Dễ / Trung bình / Khó`) và gắn một hoặc nhiều **Chủ đề**; nhập nội dung câu hỏi và các phương án trả lời (bắt buộc có ít nhất 1 đáp án đúng).
   - **Xóa câu hỏi:** đưa câu hỏi vào trạng thái lưu trữ (không xuất hiện ở đề thi mới nhưng vẫn bảo toàn cho các bài đã chấm trước đây).
   - **Nạp câu hỏi hàng loạt bằng Excel (`.xlsx`):** hỗ trợ nút **Tải file Excel mẫu** (`mau-nhap-cau-hoi.xlsx`) gồm các cột `Nội dung câu hỏi, Đáp án A, Đáp án B, Đáp án C, Đáp án D, Đáp án đúng, Độ khó, Chủ đề` (hỗ trợ tiếng Việt có dấu, nhiều đáp án đúng `"A,B"`, điền khuyết). Chọn file `.xlsx` để xem trước toàn bộ danh sách phân tích trong bảng trước khi bấm xác nhận nạp; **không chấp nhận file `.csv`**.
 
@@ -360,7 +395,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 
 #### 3. Tạo, chỉnh sửa và quản lý Phòng thi
 
-- **Danh sách phòng thi:** lọc theo trạng thái (*Tất cả*, *Chờ thi*, *Đang thi*, *Đã kết thúc*) và tìm kiếm theo tên phòng, mã phòng hoặc tên giáo viên tạo phòng.
+- **Danh sách phòng thi:** lọc theo trạng thái (_Tất cả_, _Chờ thi_, _Đang thi_, _Đã kết thúc_) và tìm kiếm theo tên phòng, mã phòng hoặc tên giáo viên tạo phòng.
 - **Tạo phòng thi mới** (hỗ trợ tạo 1 phòng hoặc **tạo hàng loạt 1–20 phòng cùng lúc**, tự đánh mã `MÃ-01`, `MÃ-02`, ...):
   - Cấu hình: Tên phòng, Mã phòng (tối đa 12 ký tự), Môn thi, Ngân hàng câu hỏi, Số câu hỏi mỗi đề (`1–64`), Chế độ (**Thi chính thức** / **Luyện tập**), Quyền truy cập (**Công khai** / **Riêng tư chỉ SV được gán**), Sức chứa (`>= 1`), Thời lượng làm bài (với **Thi chính thức**: `1–120` phút ở giao diện, `60–7200` giây ở máy chủ; với **Luyện tập**: tự động là **Không giới hạn thời gian**).
   - Giáo viên bắt buộc chọn **Số câu hỏi mỗi đề** (`1–64`): hệ thống tự chia đều thành số câu Dễ / Trung bình / Khó bằng nhau (chênh tối đa 1 câu nếu tổng không chia hết cho 3) và tự động random bộ đề riêng cho từng thí sinh khi vào thi. Nếu bỏ trống hoặc nhập sai chế độ (`EXAM`/`PRACTICE`), sai quyền truy cập (`PUBLIC`/`PRIVATE`) hoặc số phòng ngoài `1–20`, máy chủ báo lỗi trực tiếp để nhập lại.
@@ -415,10 +450,10 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 
 ### Lưu ý nghiệp vụ thực tế
 
-1. **Bắt đầu làm bài ở phòng chờ:** giáo viên cần thống nhất giờ bấm **Mở phòng thi** tại mục *Sửa đề* để kích hoạt đồng hồ đếm ngược chung cho phòng và gửi thông báo tới phòng chờ (hiện hệ thống chỉ chặn bắt đầu làm bài khi phòng đã **Kết thúc** hoặc **Hủy**; mốc giờ mở/đóng dự kiến mang tính thông tin hiển thị cho phòng).
-2. **Chỉnh sửa câu hỏi nhanh trong phòng vs Ngân hàng đề:** mục *Sửa đề* trong phòng thi phù hợp để thêm câu hỏi mới hoặc xóa câu cũ trước giờ thi; khi cần sửa nội dung/đáp án của một câu đã có sẵn mà không tạo bản mới, giáo viên thao tác trong mục **Ngân hàng câu hỏi**.
+1. **Bắt đầu làm bài ở phòng chờ:** giáo viên cần thống nhất giờ bấm **Mở phòng thi** tại mục _Sửa đề_ để kích hoạt đồng hồ đếm ngược chung cho phòng và gửi thông báo tới phòng chờ (hiện hệ thống chỉ chặn bắt đầu làm bài khi phòng đã **Kết thúc** hoặc **Hủy**; mốc giờ mở/đóng dự kiến mang tính thông tin hiển thị cho phòng).
+2. **Chỉnh sửa câu hỏi nhanh trong phòng vs Ngân hàng đề:** mục _Sửa đề_ trong phòng thi phù hợp để thêm câu hỏi mới hoặc xóa câu cũ trước giờ thi; khi cần sửa nội dung/đáp án của một câu đã có sẵn mà không tạo bản mới, giáo viên thao tác trong mục **Ngân hàng câu hỏi**.
 3. **Đổi mật khẩu và xóa sinh viên:** màn hình Hồ sơ chỉ hiển thị mục đổi mật khẩu đối với tài khoản **Sinh viên** (tài khoản Giáo viên chỉ sửa Họ tên và Email trên giao diện). Nút xóa tài khoản sinh viên nằm trong mục **Phân SV** của phòng thi.
-4. **Xem lại chi tiết đáp án:** cả bài **Thi chính thức** lẫn bài trong **Phòng Luyện tập** sau khi nộp đều mở được trang **Số liệu bài làm** và **Xem lại đáp án** chi tiết từng câu (nút **Xem lại** trong mục *Lịch sử làm bài* cũng dẫn thẳng tới đây).
+4. **Xem lại chi tiết đáp án:** cả bài **Thi chính thức** lẫn bài trong **Phòng Luyện tập** sau khi nộp đều mở được trang **Số liệu bài làm** và **Xem lại đáp án** chi tiết từng câu (nút **Xem lại** trong mục _Lịch sử làm bài_ cũng dẫn thẳng tới đây).
 
 ## Tài liệu liên quan
 

@@ -53,7 +53,7 @@ export default function DashboardLayout() {
   // Khối nội dung chính dùng chung cho cả 2 nhánh vai trò; bọc ErrorBoundary + Suspense quanh <Outlet />
   const mainContent = (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-3 sm:px-4 sm:py-4 lg:px-5">
-      <ErrorBoundary>
+      <ErrorBoundary resetKeys={[pathname, search]}>
         <Suspense fallback={<PageLoader />}>
           <Outlet />
         </Suspense>

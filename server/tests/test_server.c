@@ -1761,11 +1761,773 @@ static void test_format_client_addr(void) {
     printf("[PASS] test_format_client_addr\n");
 }
 
+/* Kiểm tra chấm is_correct ngay khi Submit từng câu, sửa đáp án, chống lộ và SUBMITTED/AUTO */
+static void test_per_question_grading_and_submit_modes(void) {
+    const char *tmp_db = "/tmp/mooc_test_per_question.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init per_q");
+
+    ClientSession tcli, s1, s2, s3;
+    init_client(&tcli);
+    init_client(&s1);
+    init_client(&s2);
+    init_client(&s3);
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "teacher login");
+    json_decref(req); json_decref(out); out = NULL;
+
+    ClientSession *stus[3] = { &s1, &s2, &s3 };
+    const char *unames[3] = { "pq1", "pq2", "pq3" };
+    const char *emails[3] = { "pq1@mooc.local", "pq2@mooc.local", "pq3@mooc.local" };
+    for (int i = 0; i < 3; i++) {
+        req = json_pack("{s:s, s:s, s:s, s:s}", "username", unames[i], "email", emails[i],
+                        "password", "pass123", "displayName", unames[i]);
+        ASSERT_TRUE(handle_auth_register(stus[i], req, &out, err, sizeof(err)) == 1, "reg pq stu");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "PQ1", "name", "PQ");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sub");
+    int bid = jint(out, "bankId", 0);
+    ASSERT_TRUE(bid > 0, "bankId > 0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Tạo 2 câu: Q1 (SINGLE_CHOICE) và Q2 (MULTIPLE_CHOICE) */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T1", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1 Single",
+                    "options", "content", "Right", "isCorrect", 1, "content", "Wrong", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create q1");
+    int q1 = jint(out, "id", 0);
+    int q1_right = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+    int q1_wrong = jint(json_array_get(json_object_get(out, "options"), 1), "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T2", "difficulty", "MEDIUM",
+                    "questionType", "MULTIPLE_CHOICE", "content", "Q2 Multi",
+                    "options", "content", "C1", "isCorrect", 1, "content", "C2", "isCorrect", 1,
+                    "content", "W1", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create q2");
+    int q2 = jint(out, "id", 0);
+    int q2_c1 = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+    int q2_c2 = jint(json_array_get(json_object_get(out, "options"), 1), "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    char s_iso[32], e_iso[32];
+    make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:i, s:i, s:i, s:[i,i,i], s:s, s:s}",
+                    "name", "PQ Exam", "bankId", bid, "totalQuestions", 2, "durationSeconds", 600,
+                    "assignedStudentIds", s1.user_id, s2.user_id, s3.user_id,
+                    "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room");
+    int rid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    open_room_now_for_test(rid, 5);
+
+    /* SV1: Submit Q1 sai -> is_correct=0 ngay trên DB; sửa đúng -> is_correct=1; không lộ đáp án */
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s1, req, &out, err, sizeof(err)) == 1, "s1 start");
+    int aid1 = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", aid1, "questionId", q1, "selectedOptionId", q1_wrong);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s1, req, &out, err, sizeof(err)) == 1, "s1 submit q1 wrong");
+    json_decref(req); json_decref(out); out = NULL;
+
+    sqlite3_stmt *chk = db_prepare(
+        "SELECT is_correct, answered_at FROM attempt_answers WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int(chk, 1, aid1);
+    db_set_int(chk, 2, q1);
+    ASSERT_TRUE(db_next_row(chk) == 1, "q1 row exists");
+    ASSERT_TRUE(!db_is_null(chk, 0) && db_read_int(chk, 0) == 0, "q1 immediately graded 0 on wrong submit");
+    ASSERT_TRUE(!db_is_null(chk, 1), "q1 has answered_at");
+    db_close_stmt(chk);
+
+    /* Q2 chưa submit -> answered_at NULL và is_correct NULL */
+    chk = db_prepare(
+        "SELECT is_correct, answered_at FROM attempt_answers WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int(chk, 1, aid1);
+    db_set_int(chk, 2, q2);
+    ASSERT_TRUE(db_next_row(chk) == 1, "q2 row exists");
+    ASSERT_TRUE(db_is_null(chk, 0) && db_is_null(chk, 1), "unsubmitted q2 stays NULL");
+    db_close_stmt(chk);
+
+    /* Đổi đáp án Q1 sang đúng và Submit lại -> is_correct=1 ngay trên DB */
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", aid1, "questionId", q1, "selectedOptionId", q1_right);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s1, req, &out, err, sizeof(err)) == 1, "s1 resubmit q1 right");
+    json_decref(req); json_decref(out); out = NULL;
+
+    chk = db_prepare("SELECT is_correct FROM attempt_answers WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int(chk, 1, aid1);
+    db_set_int(chk, 2, q1);
+    ASSERT_TRUE(db_next_row(chk) == 1 && !db_is_null(chk, 0) && db_read_int(chk, 0) == 1,
+                "q1 immediately updated to is_correct=1 on resubmit");
+    db_close_stmt(chk);
+
+    /* Khi đang IN_PROGRESS, getResult không được lộ isCorrect hay score10 */
+    req = json_pack("{s:i}", "attemptId", aid1);
+    ASSERT_TRUE(handle_attempt_get_result(&s1, req, &out, err, sizeof(err)) == 1, "s1 in-progress result");
+    ASSERT_TRUE(json_number_value(json_object_get(out, "score10")) == 0.0, "no score leak while IN_PROGRESS");
+    ASSERT_TRUE(jint(out, "correctCount", 0) == 0, "no correctCount leak while IN_PROGRESS");
+    ASSERT_TRUE(!jhas(json_array_get(json_object_get(out, "answers"), 0), "isCorrect"), "no isCorrect leak");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* SV1 tự nộp sớm -> SUBMITTED, 1/2 đúng = 5.0 điểm, Q2 chốt is_correct=0 */
+    req = json_pack("{s:i}", "attemptId", aid1);
+    ASSERT_TRUE(handle_attempt_submit_exam(&s1, req, &out, err, sizeof(err)) == 1, "s1 manual submit");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "SUBMITTED") == 0, "s1 status SUBMITTED");
+    ASSERT_TRUE(json_number_value(json_object_get(out, "score10")) == 5.0, "s1 score10 == 5.0");
+    ASSERT_TRUE(jint(out, "correctCount", 0) == 1 && jint(out, "answeredCount", 0) == 1, "s1 1/2 correct");
+    json_decref(req); json_decref(out); out = NULL;
+
+    chk = db_prepare("SELECT is_correct FROM attempt_answers WHERE attempt_id = ? AND question_id = ?;");
+    db_set_int(chk, 1, aid1);
+    db_set_int(chk, 2, q2);
+    ASSERT_TRUE(db_next_row(chk) == 1 && !db_is_null(chk, 0) && db_read_int(chk, 0) == 0,
+                "unsubmitted q2 finalized as is_correct=0");
+    db_close_stmt(chk);
+
+    /* SV2: Submit Q2 đúng + client gửi autoSubmit=true -> AUTO_SUBMITTED + FORCE_SUBMIT */
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s2, req, &out, err, sizeof(err)) == 1, "s2 start");
+    int aid2 = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:i, s:[i,i]}", "attemptId", aid2, "questionId", q2,
+                    "selectedOptionIds", q2_c1, q2_c2);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s2, req, &out, err, sizeof(err)) == 1, "s2 submit q2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:b}", "attemptId", aid2, "autoSubmit", 1);
+    ASSERT_TRUE(handle_attempt_submit_exam(&s2, req, &out, err, sizeof(err)) == 1, "s2 autoSubmit");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "AUTO_SUBMITTED") == 0, "s2 status AUTO_SUBMITTED");
+    ASSERT_TRUE(json_number_value(json_object_get(out, "score10")) == 5.0, "s2 score10 == 5.0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    chk = db_prepare("SELECT COUNT(*) FROM audit_logs WHERE actor_user_id = ? AND action = 'FORCE_SUBMIT';");
+    db_set_int(chk, 1, s2.user_id);
+    ASSERT_TRUE(db_get_int_and_close(chk) == 1, "s2 autoSubmit logged FORCE_SUBMIT");
+
+    /* SV3: Quá deadline_epoch rồi gọi submit không gửi cờ autoSubmit -> vẫn ghi AUTO_SUBMITTED */
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s3, req, &out, err, sizeof(err)) == 1, "s3 start");
+    int aid3 = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", aid3, "questionId", q1, "selectedOptionId", q1_right);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s3, req, &out, err, sizeof(err)) == 1, "s3 submit q1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    sqlite3_stmt *dl = db_prepare("UPDATE exam_attempts SET deadline_epoch = ? WHERE id = ?;");
+    db_set_int(dl, 1, (long long)(time(NULL) - 5));
+    db_set_int(dl, 2, aid3);
+    ASSERT_TRUE(db_run_and_close(dl) == 1, "expire s3 deadline");
+
+    req = json_pack("{s:i}", "attemptId", aid3);
+    ASSERT_TRUE(handle_attempt_submit_exam(&s3, req, &out, err, sizeof(err)) == 1, "s3 late submit");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "AUTO_SUBMITTED") == 0, "s3 expired -> AUTO_SUBMITTED");
+    ASSERT_TRUE(json_number_value(json_object_get(out, "score10")) == 5.0, "s3 score10 == 5.0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_per_question_grading_and_submit_modes\n");
+}
+
+/* Kiểm tra đầy đủ chấm điểm khi phòng EXAM kết thúc: nộp sớm, hết giờ cá nhân, hết giờ phòng,
+ * vào muộn >50%, vắng thi (ABANDONED 0 điểm), lọc SV/GV, KPI, idempotent, lazy sync và PRACTICE. */
+static void test_room_end_grading_all_cases(void) {
+    const char *tmp_db = "/tmp/mooc_test_room_end_grading.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init room_end");
+
+    ClientSession tcli;
+    ClientSession s[6];
+    init_client(&tcli);
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "teacher login");
+    json_decref(req); json_decref(out); out = NULL;
+
+    for (int i = 0; i < 6; i++) {
+        init_client(&s[i]);
+        char u[32];
+        char e[64];
+        snprintf(u, sizeof(u), "rg%d", i + 1);
+        snprintf(e, sizeof(e), "rg%d@mooc.local", i + 1);
+        req = json_pack("{s:s, s:s, s:s, s:s}", "username", u, "email", e,
+                        "password", "pass123", "displayName", u);
+        ASSERT_TRUE(handle_auth_register(&s[i], req, &out, err, sizeof(err)) == 1, "reg rg stu");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "RG1", "name", "Grading");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create sub");
+    int bid = jint(out, "bankId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    int qids[2] = {0, 0};
+    int qright[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        char qtxt[32];
+        snprintf(qtxt, sizeof(qtxt), "Q%d", i + 1);
+        req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                        "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                        "questionType", "SINGLE_CHOICE", "content", qtxt,
+                        "options", "content", "OK", "isCorrect", 1, "content", "NO", "isCorrect", 0);
+        ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create q");
+        qids[i] = jint(out, "id", 0);
+        qright[i] = jint(json_array_get(json_object_get(out, "options"), 0), "id", 0);
+        json_decref(req); json_decref(out); out = NULL;
+    }
+
+    /* Tạo phòng EXAM gán cả 6 SV, cho SV6 và GV join phòng chờ, sau đó gỡ phân công SV6 */
+    char s_iso[32], e_iso[32];
+    make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:i, s:i, s:i, s:[i,i,i,i,i,i], s:s, s:s}",
+                    "name", "Exam Full Grade", "bankId", bid, "totalQuestions", 2, "durationSeconds", 600,
+                    "assignedStudentIds", s[0].user_id, s[1].user_id, s[2].user_id,
+                    s[3].user_id, s[4].user_id, s[5].user_id,
+                    "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create exam room");
+    int rid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_room_join_or_leave(&s[5], req, &out, err, sizeof(err)) == 1, "s6 joins waiting");
+    json_decref(out); out = NULL;
+    ASSERT_TRUE(handle_room_join_or_leave(&tcli, req, &out, err, sizeof(err)) == 1, "teacher joins waiting");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Gỡ phân công SV6 (chỉ giữ s0..s4) -> SV6 còn dòng is_assigned=0, joined_at!=NULL */
+    req = json_pack("{s:s, s:i, s:[i,i,i,i,i]}", "action", "assign", "roomId", rid,
+                    "studentIds", s[0].user_id, s[1].user_id, s[2].user_id, s[3].user_id, s[4].user_id);
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 1, "unassign s6");
+    json_decref(req); json_decref(out); out = NULL;
+
+    open_room_now_for_test(rid, 5);
+
+    /* s0: nộp sớm 2/2 đúng -> SUBMITTED 10.0 */
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s[0], req, &out, err, sizeof(err)) == 1, "s0 start");
+    int aid0 = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+    for (int i = 0; i < 2; i++) {
+        req = json_pack("{s:i, s:i, s:i}", "attemptId", aid0, "questionId", qids[i], "selectedOptionId", qright[i]);
+        ASSERT_TRUE(handle_attempt_submit_answer(&s[0], req, &out, err, sizeof(err)) == 1, "s0 ans");
+        json_decref(req); json_decref(out); out = NULL;
+    }
+    req = json_pack("{s:i}", "attemptId", aid0);
+    ASSERT_TRUE(handle_attempt_submit_exam(&s[0], req, &out, err, sizeof(err)) == 1, "s0 submit");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "SUBMITTED") == 0, "s0 SUBMITTED");
+    ASSERT_TRUE(json_number_value(json_object_get(out, "score10")) == 10.0, "s0 10.0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* s1: submit 1/2 câu đúng, hết giờ cá nhân -> timer auto-submit 5.0 + log FORCE_SUBMIT */
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s[1], req, &out, err, sizeof(err)) == 1, "s1 start");
+    int aid1 = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", aid1, "questionId", qids[0], "selectedOptionId", qright[0]);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s[1], req, &out, err, sizeof(err)) == 1, "s1 ans q0");
+    json_decref(req); json_decref(out); out = NULL;
+    sqlite3_stmt *dl1 = db_prepare("UPDATE exam_attempts SET deadline_epoch = ? WHERE id = ?;");
+    db_set_int(dl1, 1, (long long)(time(NULL) - 10));
+    db_set_int(dl1, 2, aid1);
+    ASSERT_TRUE(db_run_and_close(dl1) == 1, "expire s1 personal deadline");
+    auto_finish_expired_rooms();
+    sqlite3_stmt *flog = db_prepare(
+        "SELECT COUNT(*) FROM audit_logs WHERE room_id = ? AND actor_user_id = ? AND action = 'FORCE_SUBMIT';");
+    db_set_int(flog, 1, rid);
+    db_set_int(flog, 2, s[1].user_id);
+    ASSERT_TRUE(db_get_int_and_close(flog) == 1, "personal timeout logs FORCE_SUBMIT");
+
+    /* s2: submit 1/2 câu đúng, vẫn IN_PROGRESS cho tới lúc phòng kết thúc */
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s[2], req, &out, err, sizeof(err)) == 1, "s2 start");
+    int aid2 = jint(out, "attemptId", 0);
+    json_decref(req); json_decref(out); out = NULL;
+    req = json_pack("{s:i, s:i, s:i}", "attemptId", aid2, "questionId", qids[0], "selectedOptionId", qright[0]);
+    ASSERT_TRUE(handle_attempt_submit_answer(&s[2], req, &out, err, sizeof(err)) == 1, "s2 ans q0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* s3: vào muộn > 50% (301/600s) -> bị chặn; s4: không hề vào phòng */
+    open_room_now_for_test(rid, 301);
+    req = json_pack("{s:s, s:i}", "mode", "EXAM", "roomId", rid);
+    ASSERT_TRUE(handle_attempt_start(&s[3], req, &out, err, sizeof(err)) == 0, "s3 blocked late >50%");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Đặt phòng quá ends_epoch (dời cả starts_epoch để giữ bất biến > 1.5x duration) -> kiểm tra lazy sync */
+    sqlite3_stmt *exp_r = db_prepare("UPDATE exam_rooms SET starts_epoch = ?, ends_epoch = ? WHERE id = ?;");
+    db_set_int(exp_r, 1, (long long)(time(NULL) - 2000));
+    db_set_int(exp_r, 2, (long long)(time(NULL) - 5));
+    db_set_int(exp_r, 3, rid);
+    ASSERT_TRUE(db_run_and_close(exp_r) == 1, "expire room ends_epoch");
+
+    req = json_pack("{s:s, s:i}", "action", "results", "roomId", rid);
+    ASSERT_TRUE(handle_room_results(&tcli, req, &out, err, sizeof(err)) == 1, "room results triggers lazy sync");
+    json_t *rows = json_object_get(out, "rows");
+    json_t *summary = json_object_get(out, "summary");
+    ASSERT_TRUE(json_array_size(rows) == 5, "exact 5 assigned students (excludes unassigned s6 and teacher)");
+    ASSERT_TRUE(jint(summary, "totalStudents", 0) == 5, "totalStudents == 5");
+    ASSERT_TRUE(jint(summary, "submittedCount", 0) == 3, "submittedCount == 3 (s0, s1, s2)");
+    ASSERT_TRUE(json_number_value(json_object_get(summary, "averageScore10")) == 4.0, "avg == (10+5+5+0+0)/5 == 4.0");
+    ASSERT_TRUE(json_number_value(json_object_get(summary, "highestScore10")) == 10.0, "highest == 10.0");
+    ASSERT_TRUE(jint(summary, "passRate", 0) == 60, "passRate == 3/5 == 60%");
+
+    int saw_abandoned = 0;
+    for (int i = 0; i < (int)json_array_size(rows); i++) {
+        json_t *row = json_array_get(rows, i);
+        int uid = jint(row, "userId", 0);
+        if (uid == s[3].user_id || uid == s[4].user_id) {
+            ASSERT_TRUE(strcmp(jstr(row, "status", ""), "ABANDONED") == 0, "s3/s4 status ABANDONED");
+            ASSERT_TRUE(json_number_value(json_object_get(row, "score10")) == 0.0, "s3/s4 score 0.0");
+            ASSERT_TRUE(jint(row, "totalQuestions", 0) == 2, "s3/s4 totalQuestions == 2");
+            ASSERT_TRUE(json_is_null(json_object_get(row, "submittedAt")), "ABANDONED submittedAt is NULL");
+            saw_abandoned++;
+        } else if (uid == s[2].user_id) {
+            ASSERT_TRUE(strcmp(jstr(row, "status", ""), "AUTO_SUBMITTED") == 0, "s2 AUTO_SUBMITTED");
+            ASSERT_TRUE(json_number_value(json_object_get(row, "score10")) == 5.0, "s2 score 5.0");
+        }
+    }
+    ASSERT_TRUE(saw_abandoned == 2, "both late s3 and absent s4 graded ABANDONED");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Kiểm tra idempotent: gọi lại finish_room_by_id không lỗi trigger & không tạo trùng */
+    ASSERT_TRUE(finish_room_by_id(rid, 1) == 1, "finish_room_by_id idempotent");
+    sqlite3_stmt *cnt_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE room_id = ?;");
+    db_set_int(cnt_att, 1, rid);
+    ASSERT_TRUE(db_get_int_and_close(cnt_att) == 5, "exact 5 attempts in DB (no duplicates, no s6/teacher)");
+
+    sqlite3_stmt *zlog = db_prepare("SELECT COUNT(*) FROM audit_logs WHERE room_id = ? AND action = 'AUTO_ZERO';");
+    db_set_int(zlog, 1, rid);
+    ASSERT_TRUE(db_get_int_and_close(zlog) == 2, "2 AUTO_ZERO audit logs recorded");
+
+    /* Kiểm tra monitorRows đồng bộ 5 SV và ABANDONED */
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_room_list(&tcli, req, &out, err, sizeof(err)) == 1, "room detail");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "monitorRows")) == 5, "5 monitorRows");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Kiểm tra lịch sử thi SV vào muộn (s3) và SV vắng (s4) đều có dòng ABANDONED 0 điểm */
+    req = json_object();
+    ASSERT_TRUE(handle_get_my_attempts(&s[3], req, &out, err, sizeof(err)) == 1, "s3 my-attempts");
+    json_t *s3_items = json_object_get(out, "items");
+    ASSERT_TRUE(json_array_size(s3_items) == 1, "s3 has 1 history item");
+    ASSERT_TRUE(strcmp(jstr(json_array_get(s3_items, 0), "status", ""), "ABANDONED") == 0, "s3 history ABANDONED");
+    ASSERT_TRUE(json_number_value(json_object_get(json_array_get(s3_items, 0), "score10")) == 0.0, "s3 history 0.0");
+    ASSERT_TRUE(jint(json_array_get(s3_items, 0), "totalQuestions", 0) == 2, "s3 history totalQ 2");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Kiểm tra lazy sync tại handle_get_my_attempts trên phòng EXAM thứ 2 quá hạn */
+    make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:i, s:i, s:i, s:[i], s:s, s:s}",
+                    "name", "Exam Lazy History", "bankId", bid, "totalQuestions", 2, "durationSeconds", 600,
+                    "assignedStudentIds", s[4].user_id, "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room 2");
+    int rid2 = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+    open_room_now_for_test(rid2, 5);
+    exp_r = db_prepare("UPDATE exam_rooms SET starts_epoch = ?, ends_epoch = ? WHERE id = ?;");
+    db_set_int(exp_r, 1, (long long)(time(NULL) - 2000));
+    db_set_int(exp_r, 2, (long long)(time(NULL) - 5));
+    db_set_int(exp_r, 3, rid2);
+    ASSERT_TRUE(db_run_and_close(exp_r) == 1, "expire room 2");
+
+    req = json_object();
+    ASSERT_TRUE(handle_get_my_attempts(&s[4], req, &out, err, sizeof(err)) == 1, "s4 my-attempts lazy sync");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "items")) == 2, "s4 sees both ended rooms as ABANDONED");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Kiểm tra phòng PRACTICE kết thúc KHÔNG tạo bản ghi ABANDONED */
+    make_future_window(0, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:s, s:i, s:i, s:i, s:[i], s:s, s:s}",
+                    "name", "Practice Room", "mode", "PRACTICE", "bankId", bid,
+                    "totalQuestions", 2, "durationSeconds", 0,
+                    "assignedStudentIds", s[4].user_id, "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create practice room");
+    int prid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+    open_room_now_for_test(prid, 5);
+    ASSERT_TRUE(finish_room_by_id(prid, 1) == 1, "finish practice room");
+
+    cnt_att = db_prepare("SELECT COUNT(*) FROM exam_attempts WHERE room_id = ?;");
+    db_set_int(cnt_att, 1, prid);
+    ASSERT_TRUE(db_get_int_and_close(cnt_att) == 0, "PRACTICE room creates 0 ABANDONED attempts");
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_room_end_grading_all_cases\n");
+}
+
+/* Kiểm tra toàn vẹn sql/seed.sql: FK, tài khoản đăng nhập thật, 1 kỳ hiện tại,
+ * bank 1-1 đủ SINGLE/MULTI & EASY/MEDIUM/HARD, và 0 dữ liệu phòng/lượt/log rác. */
+static void test_seed_sql_integrity(void) {
+    const char *tmp_db = "/tmp/mooc_test_seed_clean.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init for seed");
+
+    FILE *f = fopen("sql/seed.sql", "rb");
+    ASSERT_TRUE(f != NULL, "open sql/seed.sql");
+    ASSERT_TRUE(fseek(f, 0, SEEK_END) == 0, "fseek end seed.sql");
+    long fsz = ftell(f);
+    ASSERT_TRUE(fsz > 0, "seed.sql non-empty");
+    rewind(f);
+    char *sql = malloc((size_t)fsz + 1);
+    ASSERT_TRUE(sql != NULL, "malloc seed.sql");
+    size_t rd = fread(sql, 1, (size_t)fsz, f);
+    sql[rd] = '\0';
+    fclose(f);
+
+    int rc = db_run_sql(sql);
+    free(sql);
+    ASSERT_TRUE(rc == 0, "execute sql/seed.sql cleanly");
+
+    /* 1. Khóa ngoại và phiên bản schema */
+    ASSERT_TRUE(db_get_user_version() == DB_SCHEMA_VERSION, "seed DB schema v3");
+    sqlite3_stmt *fk = db_prepare("PRAGMA foreign_key_check;");
+    ASSERT_TRUE(db_next_row(fk) == 0, "0 foreign key violations in seed.sql");
+    db_close_stmt(fk);
+
+    /* 2. Tài khoản nền hợp lệ & đăng nhập thực tế qua handle_auth_login */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM users;")) == 7, "7 seeded users");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM semesters WHERE is_current = 1;")) == 1,
+                "exactly 1 current semester");
+
+    ClientSession cli;
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+    const char *creds[5][2] = {
+        { "admin", "admin" },
+        { "teacher_le", "password123" },
+        { "teacher", "123456" },
+        { "student_alice", "password123" },
+        { "20235760", "123456" },
+    };
+    for (int i = 0; i < 5; i++) {
+        init_client(&cli);
+        req = json_pack("{s:s, s:s}", "usernameOrEmail", creds[i][0], "password", creds[i][1]);
+        ASSERT_TRUE(handle_auth_login(&cli, req, &out, err, sizeof(err)) == 1, "seed user login succeeds");
+        json_decref(req);
+        json_decref(out);
+        out = NULL;
+    }
+
+    /* 3. Quan hệ 1-1 môn/ngân hàng & câu hỏi đúng môn, đủ loại và độ khó */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM subjects;")) == 5, "5 subjects");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM question_banks;")) == 5, "5 banks");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE status = 'ACTIVE' AND bank_id IS NOT NULL;")) == 25,
+                "25 active questions attached to banks");
+
+    /* Mỗi ngân hàng (1..5) đều có >= 4 câu, đủ EASY/MEDIUM/HARD và có >= 1 MULTIPLE_CHOICE */
+    for (int bid = 1; bid <= 5; bid++) {
+        sqlite3_stmt *qst = db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
+        db_set_int(qst, 1, bid);
+        ASSERT_TRUE(db_get_int_and_close(qst) >= 4, "each bank has >= 4 active questions");
+
+        qst = db_prepare("SELECT COUNT(DISTINCT difficulty) FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
+        db_set_int(qst, 1, bid);
+        ASSERT_TRUE(db_get_int_and_close(qst) == 3, "each bank covers EASY/MEDIUM/HARD");
+
+        qst = db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = ? AND question_type = 'MULTIPLE_CHOICE';");
+        db_set_int(qst, 1, bid);
+        ASSERT_TRUE(db_get_int_and_close(qst) >= 1, "each bank has >= 1 MULTIPLE_CHOICE question");
+    }
+
+    /* Mọi câu đều có 2..8 phương án; SINGLE đúng 1 đáp án đúng; MULTI >= 2 đáp án đúng */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions q WHERE "
+        "(SELECT COUNT(*) FROM question_options o WHERE o.question_id = q.id) NOT BETWEEN 2 AND 8;")) == 0,
+        "all questions have 2..8 options");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions q WHERE q.question_type = 'SINGLE_CHOICE' AND "
+        "(SELECT SUM(o.is_correct) FROM question_options o WHERE o.question_id = q.id) != 1;")) == 0,
+        "all SINGLE_CHOICE have exactly 1 correct option");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions q WHERE q.question_type = 'MULTIPLE_CHOICE' AND "
+        "(SELECT SUM(o.is_correct) FROM question_options o WHERE o.question_id = q.id) < 2;")) == 0,
+        "all MULTIPLE_CHOICE have >= 2 correct options");
+
+    /* 4. Dữ liệu giao dịch sạch hoàn toàn (0 phòng thi, 0 lượt thi, 0 log, 0 presence giả) */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_rooms;")) == 0, "0 seeded exam_rooms");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_members;")) == 0, "0 seeded room_members");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_attempts;")) == 0, "0 seeded exam_attempts");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answers;")) == 0, "0 seeded attempt_answers");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answer_options;")) == 0, "0 seeded attempt_answer_options");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM audit_logs;")) == 0, "0 seeded audit_logs");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_client_presence;")) == 0, "0 seeded presence");
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_seed_sql_integrity\n");
+}
+
+/* Kiểm thử nhánh format="text", tải tăng dần afterId, sanitize xuống dòng và dùng index */
+static void test_audit_logs_text_incremental_and_index(void) {
+    const char *tmp_db = "/tmp/mooc_test_logs_text.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init logs text");
+
+    ClientSession tcli;
+    ClientSession scli;
+    init_client(&tcli);
+    init_client(&scli);
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:s}",
+                    "username", "sv_log1", "email", "sv_log1@mooc.local",
+                    "password", "pass123", "displayName", "Nguyen\nVan\rA");
+    ASSERT_TRUE(handle_auth_register(&scli, req, &out, err, sizeof(err)) == 1, "register student");
+    int student_uid = jint(out, "id", 0);
+    ASSERT_TRUE(student_uid > 0, "student uid > 0");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "LT1", "name", "Log Text");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create subject");
+    int bid = jint(out, "bankId", 0);
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create q1");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    char s_iso[32];
+    char e_iso[32];
+    make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:i, s:i, s:i, s:[i], s:s, s:s}",
+                    "name", "Log Text Room", "bankId", bid, "totalQuestions", 1,
+                    "durationSeconds", 600, "assignedStudentIds", student_uid,
+                    "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room");
+    int rid = jint(out, "id", 0);
+    ASSERT_TRUE(rid > 0, "room id > 0");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 1. Sinh viên bị chặn khi yêu cầu format="text" */
+    req = json_pack("{s:s, s:i, s:s}", "action", "logs", "roomId", rid, "format", "text");
+    ASSERT_TRUE(handle_get_audit_logs(&scli, req, &out, err, sizeof(err)) == 0, "student blocked text logs");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 2. roomId <= 0 trả object rỗng chuẩn */
+    req = json_pack("{s:s, s:i, s:s}", "action", "logs", "roomId", 0, "format", "text");
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "empty text logs when roomId<=0");
+    ASSERT_TRUE(json_is_object(out), "text logs returns JSON object");
+    ASSERT_TRUE(strcmp(jstr(out, "text", "x"), "") == 0, "empty text string");
+    ASSERT_TRUE(jint(out, "lastId", -1) == 0, "lastId == 0");
+    ASSERT_TRUE(jint(out, "count", -1) == 0, "count == 0");
+    ASSERT_TRUE(jint(out, "hasMore", 1) == 0, "hasMore == false");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata */
+    log_activity(student_uid, "JOIN_ROOM", rid, 0, "10.0.0.1:1001", "step=1");
+    log_activity(student_uid, "START_EXAM", rid, 0, "10.0.0.1:1001", "step=2");
+    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "q=1");
+    log_activity(student_uid, "TAB_SWITCH", rid, 0, "10.0.0.1:1001", "count=1");
+    log_activity(student_uid, "SUBMIT_EXAM", rid, 0, "10.0.0.1:1001", "line1\r\nline2");
+
+    /* 4. Batch 1: afterId=0, limit=2 -> 2 dòng, hasMore=true */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", 0, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 1 ok");
+    ASSERT_TRUE(json_is_object(out), "batch 1 is object");
+    ASSERT_TRUE(jint(out, "count", 0) == 2, "batch 1 count == 2");
+    ASSERT_TRUE(jint(out, "hasMore", 0) == 1, "batch 1 hasMore == true");
+    int last_id_1 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_1 > 0, "batch 1 lastId > 0");
+    const char *text_1 = jstr(out, "text", "");
+    ASSERT_TRUE(strchr(text_1, '\r') == NULL, "batch 1 has no CR");
+    ASSERT_TRUE(strstr(text_1, "[JOIN_ROOM]") != NULL, "batch 1 has JOIN_ROOM");
+    ASSERT_TRUE(strstr(text_1, "[START_EXAM]") != NULL, "batch 1 has START_EXAM");
+    ASSERT_TRUE(strstr(text_1, "Nguyen Van A") != NULL, "displayName newlines sanitized");
+    int nl_count_1 = 0;
+    for (size_t idx = 0; text_1[idx] != '\0'; idx++) {
+        if (text_1[idx] == '\n') {
+            nl_count_1++;
+        }
+    }
+    ASSERT_TRUE(nl_count_1 == 1, "batch 1 has exactly 2 lines (1 newline)");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 5. Batch 2: afterId=last_id_1, limit=2 -> 2 dòng kế tiếp, hasMore=true */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_1, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 2 ok");
+    ASSERT_TRUE(jint(out, "count", 0) == 2, "batch 2 count == 2");
+    ASSERT_TRUE(jint(out, "hasMore", 0) == 1, "batch 2 hasMore == true");
+    int last_id_2 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_2 > last_id_1, "batch 2 lastId advances");
+    const char *text_2 = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(text_2, "[ANSWER_CHANGE]") != NULL, "batch 2 has ANSWER_CHANGE");
+    ASSERT_TRUE(strstr(text_2, "[TAB_SWITCH]") != NULL, "batch 2 has TAB_SWITCH");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 6. Batch 3: afterId=last_id_2, limit=2 -> 1 dòng cuối, hasMore=false, metadata sanitized */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_2, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 3 ok");
+    ASSERT_TRUE(jint(out, "count", 0) == 1, "batch 3 count == 1");
+    ASSERT_TRUE(jint(out, "hasMore", 1) == 0, "batch 3 hasMore == false");
+    int last_id_3 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_3 > last_id_2, "batch 3 lastId advances");
+    const char *text_3 = jstr(out, "text", "");
+    ASSERT_TRUE(strchr(text_3, '\n') == NULL, "batch 3 single line has no embedded newline");
+    ASSERT_TRUE(strchr(text_3, '\r') == NULL, "batch 3 single line has no embedded CR");
+    ASSERT_TRUE(strstr(text_3, "[SUBMIT_EXAM]") != NULL, "batch 3 has SUBMIT_EXAM");
+    ASSERT_TRUE(strstr(text_3, "line1  line2") != NULL, "metadata CRLF replaced by spaces");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 7. Gọi tiếp với afterId=last_id_3 -> 0 dòng mới, giữ nguyên lastId */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_3, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 4 ok");
+    ASSERT_TRUE(jint(out, "count", -1) == 0, "batch 4 count == 0");
+    ASSERT_TRUE(jint(out, "hasMore", 1) == 0, "batch 4 hasMore == false");
+    ASSERT_TRUE(jint(out, "lastId", 0) == last_id_3, "batch 4 preserves afterId as lastId");
+    ASSERT_TRUE(strcmp(jstr(out, "text", "x"), "") == 0, "batch 4 text empty");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 8. Cắt chuỗi UTF-8 nhiều byte đúng giữa ký tự (126 byte 'a' + "ệ" 3 byte -> cắt tại byte 127) & ký tự < 0x20 */
+    char long_vn_name[140];
+    memset(long_vn_name, 'a', 126);
+    memcpy(long_vn_name + 126, "ệ", 4);
+    sqlite3_stmt *upd_u = db_prepare("UPDATE users SET display_name = ? WHERE id = ?;");
+    db_set_text(upd_u, 1, long_vn_name);
+    db_set_int(upd_u, 2, student_uid);
+    db_run_and_close(upd_u);
+    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "ctrl\x01\x07ok");
+
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_3, "limit", 10);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "utf8 & ctrl log ok");
+    ASSERT_TRUE(json_is_string(json_object_get(out, "text")), "text field present (valid UTF-8)");
+    const char *utf8_text = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(utf8_text, "ctrl  ok") != NULL, "control chars < 0x20 replaced by spaces");
+    int last_id_4 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_4 > last_id_3, "lastId advances past utf8 log");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 9. Ngắt lô theo ngưỡng byte_cap 1 MiB (với default limit=10000), không sót/trùng dòng */
+    char big_meta[480];
+    memset(big_meta, 'x', sizeof(big_meta) - 1);
+    big_meta[sizeof(big_meta) - 1] = '\0';
+    const int bulk_rows = 2400;
+    db_run_sql("BEGIN IMMEDIATE;");
+    for (int b = 0; b < bulk_rows; b++) {
+        sqlite3_stmt *ins = db_prepare(
+            "INSERT INTO audit_logs (actor_user_id, action, room_id, ip_address, metadata, occurred_at) "
+            "VALUES (?, 'ANSWER_CHANGE', ?, '10.0.0.1', ?, '2026-12-22T08:00:00Z');");
+        db_set_int(ins, 1, student_uid);
+        db_set_int(ins, 2, rid);
+        db_set_text(ins, 3, big_meta);
+        db_run_and_close(ins);
+    }
+    db_run_sql("COMMIT;");
+
+    int total_bulk_fetched = 0;
+    int cursor = last_id_4;
+    int batches = 0;
+    int saw_byte_cap_split = 0;
+    while (batches < 10) {
+        req = json_pack("{s:s, s:i, s:s, s:i}",
+                        "action", "logs", "roomId", rid, "format", "text", "afterId", cursor);
+        ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "bulk batch ok");
+        ASSERT_TRUE(json_is_string(json_object_get(out, "text")), "bulk text is string");
+        int b_cnt = jint(out, "count", 0);
+        int b_more = jint(out, "hasMore", 0);
+        int b_last = jint(out, "lastId", 0);
+        ASSERT_TRUE(b_cnt > 0 && b_last > cursor, "bulk batch advances cursor");
+        if (b_more) {
+            saw_byte_cap_split = 1;
+        }
+        total_bulk_fetched += b_cnt;
+        cursor = b_last;
+        batches++;
+        json_decref(req);
+        json_decref(out);
+        out = NULL;
+        if (!b_more) {
+            break;
+        }
+    }
+    ASSERT_TRUE(saw_byte_cap_split == 1, "1 MiB byte_cap triggers hasMore split");
+    ASSERT_TRUE(total_bulk_fetched == bulk_rows, "byte_cap split fetches exact row count without drop/dup");
+
+    /* 10. EXPLAIN QUERY PLAN dùng ix_audit_logs_room_id và không tạo TEMP B-TREE */
+    sqlite3_stmt *eqp = db_prepare(
+        "EXPLAIN QUERY PLAN SELECT a.id FROM audit_logs a "
+        "WHERE a.room_id = 1 AND a.id > 0 ORDER BY a.id ASC LIMIT 100;");
+    int used_idx = 0;
+    int used_temp_btree = 0;
+    while (db_next_row(eqp)) {
+        const char *detail = db_read_text(eqp, 3);
+        if (strstr(detail, "ix_audit_logs_room_id") != NULL) {
+            used_idx = 1;
+        }
+        if (strstr(detail, "TEMP B-TREE") != NULL) {
+            used_temp_btree = 1;
+        }
+    }
+    db_close_stmt(eqp);
+    ASSERT_TRUE(used_idx == 1, "incremental text logs query uses ix_audit_logs_room_id");
+    ASSERT_TRUE(used_temp_btree == 0, "incremental text logs query avoids TEMP B-TREE");
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_audit_logs_text_incremental_and_index\n");
+}
+
 /* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
-/* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ 11 suite    */
+/* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ suite       */
 /*   kiểm thử (gặp lỗi sẽ dừng ngay qua ASSERT_TRUE và trả exit code 1).       */
-/* Đầu ra: 0 khi cả 11 suite đều PASS.                                          */
+/* Đầu ra: 0 khi toàn bộ suite đều PASS.                                        */
 /* ---------------------------------------------------------------------------- */
 int main(void) {
     test_protocol_framing_and_sticky_stream();
@@ -1776,9 +2538,13 @@ int main(void) {
     test_room_transactions_security_and_members();
     test_attempt_options_snapshot_and_auto_submit();
     test_audit_logs_and_no_n_plus_1_consistency();
+    test_audit_logs_text_incremental_and_index();
     test_semester_subject_bank_1to1_and_import_all_or_nothing();
     test_room_schedule_constraints_and_late_entry();
     test_business_modules_and_timer();
+    test_per_question_grading_and_submit_modes();
+    test_room_end_grading_all_cases();
+    test_seed_sql_integrity();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;
 }

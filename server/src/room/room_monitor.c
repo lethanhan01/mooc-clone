@@ -40,12 +40,14 @@ int finish_room_by_id(int room_id, int is_timeout) {
     }
 
     long ends_epoch = 0;
+    int room_total_q = 0;
     char status[32] = {0};
     char ends_at_buf[32] = {0};
     char room_mode[16] = "EXAM";
 
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT status, ends_epoch, ends_at, mode FROM exam_rooms WHERE id = ? LIMIT 1;");
+        "SELECT status, ends_epoch, ends_at, mode, easy_count + medium_count + hard_count "
+        "FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(stmt, 1, room_id);
     int found = 0;
     if (db_next_row(stmt)) {
@@ -54,7 +56,10 @@ int finish_room_by_id(int room_id, int is_timeout) {
         ends_epoch = db_read_int(stmt, 1);
         snprintf(ends_at_buf, sizeof(ends_at_buf), "%s", db_read_text(stmt, 2));
         const char *m = db_read_text(stmt, 3);
-        if (m[0]) snprintf(room_mode, sizeof(room_mode), "%s", m);
+        if (m[0]) {
+            snprintf(room_mode, sizeof(room_mode), "%s", m);
+        }
+        room_total_q = db_read_int(stmt, 4);
     }
     db_close_stmt(stmt);
     if (!found) {
@@ -82,28 +87,76 @@ int finish_room_by_id(int room_id, int is_timeout) {
         return 0;
     }
 
-    /* Thu thập ID bài đang làm trước khi gọi finalize_and_snapshot_attempt() */
-    int in_prog_ids[256];
-    int in_prog_uids[256];
-    int in_prog_cnt = 0;
-    sqlite3_stmt *ast = db_prepare(
-        "SELECT id, user_id FROM exam_attempts WHERE room_id = ? AND status = 'IN_PROGRESS';");
-    db_set_int(ast, 1, room_id);
-    while (db_next_row(ast) && in_prog_cnt < 256) {
-        in_prog_ids[in_prog_cnt] = db_read_int(ast, 0);
-        in_prog_uids[in_prog_cnt] = db_read_int(ast, 1);
-        in_prog_cnt++;
-    }
-    db_close_stmt(ast);
-
     int is_exam = (strcmp(room_mode, "EXAM") == 0);
-    for (int i = 0; i < in_prog_cnt; i++) {
-        finalize_and_snapshot_attempt(in_prog_ids[i], "AUTO_SUBMITTED", now_iso);
-        if (is_exam) {
-            char meta[128];
-            snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=%d",
-                     room_id, in_prog_ids[i], is_timeout ? 1 : 0);
-            log_activity(in_prog_uids[i], "FORCE_SUBMIT", room_id, in_prog_ids[i], "127.0.0.1", meta);
+    /* Chốt theo từng lô 256 để không bỏ sót phòng có trên 256 thí sinh đang làm dở */
+    while (1) {
+        int in_prog_ids[256];
+        int in_prog_uids[256];
+        int in_prog_cnt = 0;
+        sqlite3_stmt *ast = db_prepare(
+            "SELECT id, user_id FROM exam_attempts WHERE room_id = ? AND status = 'IN_PROGRESS' LIMIT 256;");
+        db_set_int(ast, 1, room_id);
+        while (db_next_row(ast) && in_prog_cnt < 256) {
+            in_prog_ids[in_prog_cnt] = db_read_int(ast, 0);
+            in_prog_uids[in_prog_cnt] = db_read_int(ast, 1);
+            in_prog_cnt++;
+        }
+        db_close_stmt(ast);
+        if (in_prog_cnt == 0) {
+            break;
+        }
+        for (int i = 0; i < in_prog_cnt; i++) {
+            finalize_and_snapshot_attempt(in_prog_ids[i], "AUTO_SUBMITTED", now_iso);
+            if (is_exam) {
+                char meta[128];
+                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=%d",
+                         room_id, in_prog_ids[i], is_timeout ? 1 : 0);
+                log_activity(in_prog_uids[i], "FORCE_SUBMIT", room_id, in_prog_ids[i], "127.0.0.1", meta);
+            }
+        }
+    }
+
+    /* Phòng EXAM: chấm 0 điểm (ABANDONED) cho mọi SV được phân công nhưng chưa tạo lượt thi */
+    if (is_exam) {
+        while (1) {
+            int absent_uids[256];
+            int absent_cnt = 0;
+            sqlite3_stmt *abs_st = db_prepare(
+                "SELECT rm.user_id FROM room_members rm "
+                "JOIN users u ON u.id = rm.user_id "
+                "WHERE rm.room_id = ? AND rm.is_assigned = 1 AND u.system_role = 'STUDENT' "
+                "  AND NOT EXISTS (SELECT 1 FROM exam_attempts ea WHERE ea.room_id = rm.room_id AND ea.user_id = rm.user_id) "
+                "ORDER BY rm.user_id ASC LIMIT 256;");
+            db_set_int(abs_st, 1, room_id);
+            while (db_next_row(abs_st) && absent_cnt < 256) {
+                absent_uids[absent_cnt++] = db_read_int(abs_st, 0);
+            }
+            db_close_stmt(abs_st);
+            if (absent_cnt == 0) {
+                break;
+            }
+            for (int i = 0; i < absent_cnt; i++) {
+                sqlite3_stmt *ins = db_prepare(
+                    "INSERT INTO exam_attempts "
+                    "(user_id, room_id, status, started_at, deadline_at, deadline_epoch, "
+                    " submitted_at, graded_at, score10, correct_count, total_questions) "
+                    "VALUES (?, ?, 'ABANDONED', ?, ?, ?, NULL, ?, 0.0, 0, ?);");
+                db_set_int(ins, 1, absent_uids[i]);
+                db_set_int(ins, 2, room_id);
+                db_set_text(ins, 3, ended_at);
+                db_set_text(ins, 4, ended_at);
+                db_set_int(ins, 5, ends_epoch);
+                db_set_text(ins, 6, now_iso);
+                db_set_int(ins, 7, room_total_q);
+                int att_id = db_insert_and_close(ins);
+                if (att_id <= 0) {
+                    db_run_sql("ROLLBACK;");
+                    return 0;
+                }
+                char meta[128];
+                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d reason=ABSENT_OR_LATE", room_id, att_id);
+                log_activity(absent_uids[i], "AUTO_ZERO", room_id, att_id, "127.0.0.1", meta);
+            }
         }
     }
     db_run_sql("COMMIT;");
@@ -213,6 +266,10 @@ void auto_finish_expired_rooms(void) {
     int expired_ids[32];
     int expired_cnt = 0;
     int expired_att_ids[64];
+    int expired_att_uids[64];
+    int expired_att_rids[64];
+    int expired_att_is_exam[64];
+    double expired_att_scores[64];
     int expired_att_cnt = 0;
     int hb_rids[64];
     int hb_uids[64];
@@ -256,18 +313,37 @@ void auto_finish_expired_rooms(void) {
 
     /* Bước 3: Tự nộp các lượt thi cá nhân đã quá hạn deadline_epoch (cộng 2s bù trễ mạng) */
     sqlite3_stmt *st_att = db_prepare(
-        "SELECT id FROM exam_attempts "
-        "WHERE status = 'IN_PROGRESS' AND deadline_epoch > 0 AND deadline_epoch + 2 <= ? LIMIT 64;");
+        "SELECT ea.id, ea.user_id, ea.room_id, r.mode "
+        "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
+        "WHERE ea.status = 'IN_PROGRESS' AND ea.deadline_epoch > 0 AND ea.deadline_epoch + 2 <= ? LIMIT 64;");
     db_set_int(st_att, 1, now_t);
     while (db_next_row(st_att) && expired_att_cnt < 64) {
-        expired_att_ids[expired_att_cnt++] = db_read_int(st_att, 0);
+        expired_att_ids[expired_att_cnt] = db_read_int(st_att, 0);
+        expired_att_uids[expired_att_cnt] = db_read_int(st_att, 1);
+        expired_att_rids[expired_att_cnt] = db_read_int(st_att, 2);
+        expired_att_is_exam[expired_att_cnt] = (strcmp(db_read_text(st_att, 3), "EXAM") == 0);
+        expired_att_scores[expired_att_cnt] = 0.0;
+        expired_att_cnt++;
     }
     db_close_stmt(st_att);
-    /* Gom tất cả bài quá hạn cá nhân vào 1 transaction để commit nhanh trên WAL*/
+    /* Gom tất cả bài quá hạn cá nhân vào 1 transaction để commit nhanh trên WAL */
     if (expired_att_cnt > 0) {
         db_run_sql("BEGIN IMMEDIATE;");
         for (int i = 0; i < expired_att_cnt; i++) {
             finalize_and_snapshot_attempt(expired_att_ids[i], "AUTO_SUBMITTED", now_iso);
+            sqlite3_stmt *sc_st = db_prepare("SELECT COALESCE(score10, 0.0) FROM exam_attempts WHERE id = ? LIMIT 1;");
+            db_set_int(sc_st, 1, expired_att_ids[i]);
+            if (db_next_row(sc_st)) {
+                expired_att_scores[i] = db_read_double(sc_st, 0);
+            }
+            db_close_stmt(sc_st);
+            if (expired_att_is_exam[i]) {
+                char meta[128];
+                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=1",
+                         expired_att_rids[i], expired_att_ids[i]);
+                log_activity(expired_att_uids[i], "FORCE_SUBMIT", expired_att_rids[i],
+                             expired_att_ids[i], "127.0.0.1", meta);
+            }
         }
         db_run_sql("COMMIT;");
     }
@@ -317,6 +393,14 @@ void auto_finish_expired_rooms(void) {
     }
     for (int i = 0; i < expired_cnt; i++) {
         broadcast_room_ended(NULL, expired_ids[i]);
+    }
+    for (int i = 0; i < expired_att_cnt; i++) {
+        json_t *ev = json_object();
+        jset_str(ev, "eventType", "STUDENT_SUBMITTED");
+        jset_int(ev, "roomId", expired_att_rids[i]);
+        jset_int(ev, "userId", expired_att_uids[i]);
+        jset_real(ev, "score10", expired_att_scores[i]);
+        broadcast_all(ev);
     }
     for (int i = 0; i < hb_cnt; i++) {
         json_t *ev = json_object();
@@ -370,6 +454,46 @@ int handle_room_finish(ClientSession *cli, const json_t *req,
 /*   8=answered_q, 9=correct_count, 10=score10.                                 */
 /* Quy tắc chấm KPI: Chỉ tính thí sinh SUBMITTED/AUTO_SUBMITTED; ngưỡng đạt 5.0.*/
 /* ---------------------------------------------------------------------------- */
+/* Chốt tức thời các lượt thi cá nhân đã quá hạn deadline_epoch trong 1 phòng */
+static void auto_submit_expired_attempts_for_room(int room_id) {
+    long now_t = (long)time(NULL);
+    char now_iso[32];
+    format_iso_utc((time_t)now_t, now_iso, sizeof(now_iso));
+
+    int ids[64];
+    int uids[64];
+    int is_exam[64];
+    int cnt = 0;
+    sqlite3_stmt *st = db_prepare(
+        "SELECT ea.id, ea.user_id, r.mode FROM exam_attempts ea "
+        "JOIN exam_rooms r ON r.id = ea.room_id "
+        "WHERE ea.room_id = ? AND ea.status = 'IN_PROGRESS' "
+        "  AND ea.deadline_epoch > 0 AND ea.deadline_epoch + 2 <= ? LIMIT 64;");
+    db_set_int(st, 1, room_id);
+    db_set_int(st, 2, now_t);
+    while (db_next_row(st) && cnt < 64) {
+        ids[cnt] = db_read_int(st, 0);
+        uids[cnt] = db_read_int(st, 1);
+        is_exam[cnt] = (strcmp(db_read_text(st, 2), "EXAM") == 0);
+        cnt++;
+    }
+    db_close_stmt(st);
+    if (cnt == 0) {
+        return;
+    }
+
+    db_run_sql("BEGIN IMMEDIATE;");
+    for (int i = 0; i < cnt; i++) {
+        finalize_and_snapshot_attempt(ids[i], "AUTO_SUBMITTED", now_iso);
+        if (is_exam[i]) {
+            char meta[128];
+            snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=1", room_id, ids[i]);
+            log_activity(uids[i], "FORCE_SUBMIT", room_id, ids[i], "127.0.0.1", meta);
+        }
+    }
+    db_run_sql("COMMIT;");
+}
+
 int handle_room_results(ClientSession *cli, const json_t *req,
                         json_t **out, char *err, int err_sz) {
     if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên mới có quyền xem bảng điểm phòng thi")) {
@@ -388,8 +512,13 @@ int handle_room_results(ClientSession *cli, const json_t *req,
         return 0;
     }
 
+    /* Đồng bộ lịch phòng và các lượt hết giờ cá nhân trước khi đọc bảng điểm */
+    sync_room_schedule_by_id(room_id);
+    auto_submit_expired_attempts_for_room(room_id);
+
     int count = 0;
     int submitted_cnt = 0;
+    int graded_cnt = 0;
     int passed_cnt = 0;
     double sum_score = 0.0;
     double max_score = 0.0;
@@ -397,7 +526,9 @@ int handle_room_results(ClientSession *cli, const json_t *req,
 
     sqlite3_stmt *st = db_prepare(
         "WITH participants AS ("
-        "  SELECT user_id FROM room_members WHERE room_id = ? "
+        "  SELECT rm.user_id FROM room_members rm "
+        "  JOIN users u ON u.id = rm.user_id "
+        "  WHERE rm.room_id = ? AND rm.is_assigned = 1 AND u.system_role = 'STUDENT' "
         "  UNION "
         "  SELECT user_id FROM exam_attempts WHERE room_id = ?"
         "), latest_att AS ("
@@ -437,22 +568,27 @@ int handle_room_results(ClientSession *cli, const json_t *req,
         int answered = db_read_int(st, 8);
         int correct = db_read_int(st, 9);
         double score10 = db_read_double(st, 10);
-        /* Chưa nộp bài thì giấu điểm và số câu đúng/sai để tránh lộ đáp án */
-        int is_finished = (strcmp(astatus, "SUBMITTED") == 0 || strcmp(astatus, "AUTO_SUBMITTED") == 0);
-        if (!is_finished) {
+        /* Tách rõ SV thực nộp (submitted_cnt) và toàn bộ SV đã chốt điểm (gồm ABANDONED 0 điểm) */
+        int is_submitted = (strcmp(astatus, "SUBMITTED") == 0 || strcmp(astatus, "AUTO_SUBMITTED") == 0);
+        int is_abandoned = (strcmp(astatus, "ABANDONED") == 0);
+        int is_graded = is_submitted || is_abandoned;
+        if (!is_graded) {
             correct = 0;
             score10 = 0.0;
         }
         /* Số câu sai = số câu đã trả lời - số câu đúng (không tính câu bỏ trống) */
-        int wrong = is_finished ? (answered - correct) : 0;
+        int wrong = is_submitted ? (answered - correct) : 0;
         if (wrong < 0) {
             wrong = 0;
         }
-        double pct = (is_finished && total > 0) ? round2(correct * 100.0 / total) : 0.0;
+        double pct = (is_submitted && total > 0) ? round2(correct * 100.0 / total) : 0.0;
 
         count++;
-        if (is_finished) {
+        if (is_submitted) {
             submitted_cnt++;
+        }
+        if (is_graded) {
+            graded_cnt++;
             sum_score += score10;
             if (score10 > max_score) {
                 max_score = score10;
@@ -490,11 +626,11 @@ int handle_room_results(ClientSession *cli, const json_t *req,
     double avg_score = 0.0;
     double high_score = 0.0;
     int pass_rate = 0;
-        /* Làm tròn nửa lên (integer half-up) cho phần trăm tỉ lệ đạt passRate */
-    if (submitted_cnt > 0) {
-        avg_score = round2(sum_score / submitted_cnt);
+    /* Điểm TB và tỉ lệ đạt tính trên toàn bộ SV đã chốt điểm (bao gồm ABANDONED 0 điểm) */
+    if (graded_cnt > 0) {
+        avg_score = round2(sum_score / graded_cnt);
         high_score = round2(max_score);
-        pass_rate = (passed_cnt * 100 + submitted_cnt / 2) / submitted_cnt;
+        pass_rate = (passed_cnt * 100 + graded_cnt / 2) / graded_cnt;
     }
     jset_real(summary, "averageScore10", avg_score);
     jset_real(summary, "highestScore10", high_score);

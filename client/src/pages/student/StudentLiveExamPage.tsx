@@ -26,7 +26,8 @@ import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
 import { isOfflineConnectError } from '@/components/exam/useExamOfflineSync'
 import { attemptService, gatewayClient, roomService, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
-import { useExamStore } from '@/store'
+import { useAuthStore, useExamStore } from '@/store'
+import { appendStudentExamLog } from '@/utils/student-exam-log'
 import { toast } from '@/utils/toast'
 
 /**
@@ -179,14 +180,35 @@ export default function StudentLiveExamPage() {
       ) {
         autoSubmittedRef.current = true
         toast.warning('Phòng thi đã kết thúc — bài thi đang được nộp tự động')
-        // Gọi nộp bài ngay; nếu lỗi mạng/đã thu phía server vẫn chuyển sang trang kết quả của lượt thi
+        // Gọi nộp bài ngay với cờ autoSubmit; nếu lỗi mạng/đã thu phía server vẫn chuyển sang trang kết quả
         submitExamMutation
-          .mutateAsync(matchingAttemptId)
-          .then((res) => navigate(resultUrlForAttempt(res.attemptId)))
-          .catch(() => navigate(resultUrlForAttempt(matchingAttemptId)))
+          .mutateAsync({ attemptId: matchingAttemptId, autoSubmit: true })
+          .then((res) => {
+            if (!isPractice) {
+              appendStudentExamLog({
+                username: useAuthStore.getState().user?.username,
+                attemptId: matchingAttemptId,
+                action: 'EXAM_SUBMIT_OK',
+                detail: `mode=FORCE | event=${ev.eventType}`,
+              })
+            }
+            navigate(resultUrlForAttempt(res.attemptId))
+          })
+          .catch((err) => {
+            if (!isPractice) {
+              const errMsg = err instanceof Error ? err.message : 'Server đã thu bài hoặc mất kết nối'
+              appendStudentExamLog({
+                username: useAuthStore.getState().user?.username,
+                attemptId: matchingAttemptId,
+                action: 'EXAM_SUBMIT_ERROR',
+                detail: `mode=FORCE | event=${ev.eventType} | Lỗi: ${errMsg}`,
+              })
+            }
+            navigate(resultUrlForAttempt(matchingAttemptId))
+          })
       }
     })
-  }, [resolvedRoomId, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
+  }, [resolvedRoomId, matchingAttemptId, isPractice, submitExamMutation, navigate, resultUrlForAttempt])
 
   // Effect 5: Gửi heartbeat 15s + giám sát rời tab (`TAB_SWITCH`) kèm `eventId` chống trùng khi mất mạng
   useEffect(() => {

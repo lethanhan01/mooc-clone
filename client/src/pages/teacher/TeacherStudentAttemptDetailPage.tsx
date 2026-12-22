@@ -1,6 +1,6 @@
 /**
  * @file TeacherStudentAttemptDetailPage.tsx
- * @route `/teacher/rooms/:roomId/results/:attemptId`
+ * @route `/teacher/rooms/:roomId/monitor/:attemptId`
  * @description Trang xem chi tiết từng câu Đúng / Sai / Bỏ trống của một thí sinh trong phòng thi phía Giáo viên.
  */
 import { useMemo, useState } from 'react'
@@ -36,7 +36,7 @@ const GRID_BTN: Record<QuestionOutcome, string> = {
  */
 export default function TeacherStudentAttemptDetailPage() {
   const { roomId = '', attemptId = '' } = useParams()
-  const backUrl = `/teacher/rooms/${roomId}/results`
+  const backUrl = `/teacher/rooms/${roomId}/monitor`
   const [filter, setFilter] = useState<DetailFilter>('all')
 
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: false })
@@ -51,7 +51,7 @@ export default function TeacherStudentAttemptDetailPage() {
     })
   }, [result])
 
-  if (isRoomLoading || isResultLoading) return <PageStateCard message="Đang tải chi tiết bài làm của sinh viên..." />
+  if (isRoomLoading || isResultLoading) return <PageStateCard message="Đang tải chi tiết bài làm của sinh viên..." backTo={backUrl} backLabel="Quay lại bảng điểm" />
   if (!result) return <PageStateCard message="Không tìm thấy kết quả bài làm của sinh viên." backTo={backUrl} backLabel="Quay lại bảng điểm" />
   if (result.roomId && Number(roomId) > 0 && result.roomId !== Number(roomId)) {
     return <PageStateCard message="Bài làm này không thuộc phòng thi hiện tại." backTo={backUrl} backLabel="Quay lại bảng điểm" />

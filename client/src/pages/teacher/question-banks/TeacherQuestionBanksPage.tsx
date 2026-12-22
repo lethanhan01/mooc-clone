@@ -280,13 +280,6 @@ export default function TeacherQuestionBanksPage() {
                   >
                     Chi tiết
                   </ButtonLink>
-                  <ButtonLink
-                    to={`/teacher/question-banks/${bank.id}/questions/new`}
-                    variant="outline"
-                    size="sm"
-                  >
-                    Thêm câu hỏi
-                  </ButtonLink>
                   <Button
                     type="button"
                     variant="danger"

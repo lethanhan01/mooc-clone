@@ -159,7 +159,9 @@ static json_t *build_monitor_rows(int room_id) {
     json_t *rows = json_array();
     sqlite3_stmt *st = db_prepare(
         "WITH participants AS ("
-        "  SELECT user_id FROM room_members WHERE room_id = ? "
+        "  SELECT rm.user_id FROM room_members rm "
+        "  JOIN users u ON u.id = rm.user_id "
+        "  WHERE rm.room_id = ? AND rm.is_assigned = 1 AND u.system_role = 'STUDENT' "
         "  UNION "
         "  SELECT user_id FROM exam_attempts WHERE room_id = ?"
         "), latest_att AS ("
@@ -190,8 +192,10 @@ static json_t *build_monitor_rows(int room_id) {
 
     while (db_next_row(st)) {
         const char *astatus = db_read_text(st, 3);
-        /* Bảo mật: chỉ hiện điểm score10 khi lượt thi đã SUBMITTED/AUTO */
-        int is_finished = (strcmp(astatus, "SUBMITTED") == 0 || strcmp(astatus, "AUTO_SUBMITTED") == 0);
+        /* Bảo mật: chỉ hiện điểm score10 khi lượt thi đã SUBMITTED/AUTO_SUBMITTED/ABANDONED */
+        int is_finished = (strcmp(astatus, "SUBMITTED") == 0 ||
+                           strcmp(astatus, "AUTO_SUBMITTED") == 0 ||
+                           strcmp(astatus, "ABANDONED") == 0);
         double score10 = is_finished ? db_read_double(st, 6) : 0.0;
 
         json_t *row = json_object();
