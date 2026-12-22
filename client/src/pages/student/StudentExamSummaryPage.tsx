@@ -100,8 +100,8 @@ export default function StudentExamSummaryPage() {
 
       {/* Chân trang: nút xem chi tiết đáp án, làm lại bài luyện tập và quay về trang chủ học sinh */}
       <footer className="flex flex-wrap gap-3">
-        {/* Chỉ cho phép mở trang xem lại chi tiết khi có `numericAttempt` hợp lệ */}
-        {numericAttempt ? (
+        {/* Chỉ cho phép mở trang xem lại chi tiết khi có `numericAttempt` hợp lệ và SV thực sự đã thi */}
+        {numericAttempt && result?.status !== 'ABANDONED' ? (
           <ButtonLink to={`/student/rooms/${roomId}/review?attemptId=${numericAttempt}`} variant="primary" size="md">
             Xem lại đáp án
           </ButtonLink>

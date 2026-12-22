@@ -391,6 +391,17 @@ void auto_finish_expired_rooms(void);
 int handle_room_join_or_leave(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
+ * @brief Chấm 1 câu trắc nghiệm (`SINGLE_CHOICE` / `MULTIPLE_CHOICE`) theo so khớp tập hợp chính xác.
+ *
+ * @param[in]  attempt_id   ID lượt làm bài.
+ * @param[in]  qid          ID câu hỏi trong đề.
+ * @param[out] out_answered Nhận `1` nếu có ít nhất 1 lựa chọn, `0` nếu bỏ trống (có thể NULL).
+ * @param[out] out_correct  Nhận `1` nếu khớp đúng tập đáp án chuẩn, ngược lại `0` (có thể NULL).
+ * @return Luôn trả `1`.
+ */
+int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct);
+
+/**
  * @brief Chấm điểm và thống kê kết quả theo chủ đề cho một lượt làm bài.
  *
  * @param[in]  attempt_id   ID lượt làm bài cần chấm.

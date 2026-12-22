@@ -203,7 +203,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       return
     }
     try {
-      const res = await submitExamMutation.mutateAsync(targetAttemptId)
+      const res = await submitExamMutation.mutateAsync({ attemptId: targetAttemptId, autoSubmit: isAuto })
       useExamStore.getState().setPendingSubmit(null)
       if (isAuto) toast.warning(autoSubmitMessage)
       else toast.success(manualSubmitSuccessMessage)
@@ -255,12 +255,13 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   }, [attemptId, unlimitedTime])
 
   // Effect 3: Kích hoạt tự động nộp bài đúng 1 lần khi phòng bị ép kết thúc (forceEnded)
-  // hoặc đồng hồ chạm 0 (chỉ áp dụng khi không ở chế độ unlimitedTime)
+  // hoặc đồng hồ chạm 0 (chỉ khi store đã hydrate đúng attemptId này để tránh bắn sớm khi mount)
   useEffect(() => {
-    if (!attemptId || (!forceEnded && (unlimitedTime || store.remainingSeconds !== 0)) || autoSubmittedRef.current) return
+    const timedOut = !unlimitedTime && store.activeAttemptId === attemptId && store.remainingSeconds === 0
+    if (!attemptId || (!forceEnded && !timedOut) || autoSubmittedRef.current) return
     autoSubmittedRef.current = true
     void finishAttempt(attemptId, true)
-  }, [attemptId, store.remainingSeconds, forceEnded, unlimitedTime, autoSubmittedRef, finishAttempt])
+  }, [attemptId, store.activeAttemptId, store.remainingSeconds, forceEnded, unlimitedTime, autoSubmittedRef, finishAttempt])
 
   // Memo hóa danh sách câu hỏi để tránh tạo tham chiếu mảng mới mỗi lần render
   const questions = useMemo(() => attemptData?.questions ?? [], [attemptData])

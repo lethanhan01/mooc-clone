@@ -39,9 +39,10 @@ import { toast } from '@/utils/toast'
 /**
  * Từ điển ánh xạ trạng thái lượt làm bài (`attemptStatus`) sang nhãn tiếng Việt và tông màu Badge.
  */
-const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | 'neutral' }> = {
+const ATTEMPT_BADGE: Record<string, { label: string; tone: 'accent' | 'info' | 'neutral' | 'danger' }> = {
   SUBMITTED: { label: 'Đã nộp bài', tone: 'accent' },
   AUTO_SUBMITTED: { label: 'Tự động nộp', tone: 'accent' },
+  ABANDONED: { label: 'Vắng thi / Vào muộn', tone: 'danger' },
   IN_PROGRESS: { label: 'Đang làm bài', tone: 'info' },
   WAITING: { label: 'Trong phòng chờ', tone: 'neutral' },
 }
@@ -166,8 +167,9 @@ export default function TeacherRoomMonitorPage() {
               // Tra cứu nhãn/tông màu badge; nếu trạng thái lạ thì fallback về WAITING.
               const badge = ATTEMPT_BADGE[row.attemptStatus] ?? ATTEMPT_BADGE.WAITING
               const conn = connectionBadge(row.connectionStatus)
-              // Chỉ hiển thị điểm số khi thí sinh đã nộp bài (tự nộp hoặc hệ thống thu bài tự động).
-              const isSubmitted = row.attemptStatus === 'SUBMITTED' || row.attemptStatus === 'AUTO_SUBMITTED'
+              // Hiển thị điểm số khi thí sinh đã nộp bài hoặc bị chốt 0 điểm (ABANDONED).
+              const isAbandoned = row.attemptStatus === 'ABANDONED'
+              const isGraded = row.attemptStatus === 'SUBMITTED' || row.attemptStatus === 'AUTO_SUBMITTED' || isAbandoned
               return (
                 <TableRow key={row.username}>
                   <TableCell className="font-mono text-sm">{idx + 1}</TableCell>
@@ -187,7 +189,11 @@ export default function TeacherRoomMonitorPage() {
                     {row.tabSwitchCount > 0 ? <Badge tone="danger" size="sm">{row.tabSwitchCount} lần</Badge> : <span className="text-xs text-fg-muted">0</span>}
                   </TableCell>
                   <TableCell className="text-right text-xs text-fg-muted">
-                    {isSubmitted ? <span className="font-bold text-action-primary">{row.score10.toFixed(1)} điểm</span> : 'TCP Realtime'}
+                    {isGraded ? (
+                      <span className={isAbandoned ? 'font-bold text-status-danger-fg' : 'font-bold text-action-primary'}>
+                        {row.score10.toFixed(1)} điểm
+                      </span>
+                    ) : 'TCP Realtime'}
                   </TableCell>
                 </TableRow>
               )

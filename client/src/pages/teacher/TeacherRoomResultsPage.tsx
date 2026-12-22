@@ -18,7 +18,7 @@
  * Sự kiện realtime liên quan:
  * - Không đăng ký lắng nghe PUSH broadcast; dữ liệu tải một lần theo TanStack Query.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Download, ArrowLeft, Users, CheckCircle2, Trophy, BarChart3, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
@@ -29,26 +29,33 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
-import { useRoomDetailQuery, useRoomResultsQuery } from '@/api'
+import { gatewayClient, useRoomDetailQuery, useRoomResultsQuery } from '@/api'
 import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
 import { toast } from '@/utils/toast'
 import type { Tone } from '@/utils/tone-styles'
 
-type ResultFilterKey = 'all' | 'submitted' | 'in_progress' | 'not_started'
+type ResultFilterKey = 'all' | 'submitted' | 'abandoned' | 'in_progress' | 'not_started'
 
 const RESULT_FILTERS: Array<{ id: ResultFilterKey; label: string }> = [
   { id: 'all', label: 'Tất cả' },
   { id: 'submitted', label: 'Đã nộp bài' },
+  { id: 'abandoned', label: 'Vắng thi / Vào muộn' },
   { id: 'in_progress', label: 'Đang làm bài' },
   { id: 'not_started', label: 'Chưa vào thi' },
 ]
+
+const RESULTS_EVENTS = new Set(['EXAM_ENDED', 'FORCE_SUBMIT', 'STUDENT_SUBMITTED'])
 
 /**
  * Từ điển ánh xạ trạng thái nộp bài sang nhãn tiếng Việt hiển thị trên bảng và file Excel.
  */
 const ATTEMPT_STATUS_LABEL: Record<string, string> = {
-  SUBMITTED: 'Đã nộp', AUTO_SUBMITTED: 'Tự động thu bài', IN_PROGRESS: 'Đang làm bài', NOT_STARTED: 'Chưa vào thi',
+  SUBMITTED: 'Đã nộp',
+  AUTO_SUBMITTED: 'Tự động thu bài',
+  ABANDONED: 'Vắng thi / Vào muộn',
+  IN_PROGRESS: 'Đang làm bài',
+  NOT_STARTED: 'Chưa vào thi',
 }
 
 /**
@@ -57,6 +64,7 @@ const ATTEMPT_STATUS_LABEL: Record<string, string> = {
 const ATTEMPT_STATUS_TONE: Record<string, Tone> = {
   SUBMITTED: 'accent',
   AUTO_SUBMITTED: 'accent',
+  ABANDONED: 'danger',
   IN_PROGRESS: 'info',
 }
 
@@ -69,9 +77,22 @@ export default function TeacherRoomResultsPage() {
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<ResultFilterKey>('all')
 
-  // Tắt polling chi tiết phòng vì màn hình xem điểm tập trung vào dữ liệu chốt từ API results.
-  const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: false })
-  const { data, isLoading: isResultsLoading } = useRoomResultsQuery(roomId)
+  // Tắt polling chi tiết phòng; tự động refetch khi nhận sự kiện đóng phòng hoặc SV nộp bài.
+  const { data: room, isLoading: isRoomLoading, refetch: refetchRoom } = useRoomDetailQuery(roomId, { polling: false })
+  const { data, isLoading: isResultsLoading, refetch: refetchResults } = useRoomResultsQuery(roomId)
+
+  useEffect(() => {
+    const targetId = room?.id ?? Number(roomId)
+    if (!Number.isInteger(targetId) || targetId <= 0) return
+    return gatewayClient.onBroadcast((raw) => {
+      if (!raw || typeof raw !== 'object') return
+      const ev = raw as { eventType?: string; roomId?: number }
+      if (ev.roomId !== undefined && Number(ev.roomId) !== targetId) return
+      if (!ev.eventType || !RESULTS_EVENTS.has(ev.eventType)) return
+      void refetchResults()
+      void refetchRoom()
+    })
+  }, [room?.id, roomId, refetchResults, refetchRoom])
 
   if (isRoomLoading || isResultsLoading) return <PageStateCard message="Đang tải bảng điểm phòng thi từ máy chủ..." />
   if (!room) return <PageStateCard message={`Không tìm thấy phòng thi #${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
@@ -84,6 +105,7 @@ export default function TeacherRoomResultsPage() {
   const filteredRows = rows.filter((r) => {
     const isSubmitted = r.status === 'SUBMITTED' || r.status === 'AUTO_SUBMITTED'
     if (statusFilter === 'submitted' && !isSubmitted) return false
+    if (statusFilter === 'abandoned' && r.status !== 'ABANDONED') return false
     if (statusFilter === 'in_progress' && r.status !== 'IN_PROGRESS') return false
     if (statusFilter === 'not_started' && r.status !== 'NOT_STARTED') return false
     if (!normalizedQuery) return true
@@ -186,27 +208,31 @@ export default function TeacherRoomResultsPage() {
           </TableHeader>
           <TableBody>
             {filteredRows.map((r, i) => {
-              const isFinished = (r.status === 'SUBMITTED' || r.status === 'AUTO_SUBMITTED') && Boolean(r.attemptId && r.attemptId > 0)
-              const detailHref = isFinished ? `/teacher/rooms/${room.id}/results/${r.attemptId}` : ''
+              const isSubmitted = (r.status === 'SUBMITTED' || r.status === 'AUTO_SUBMITTED') && Boolean(r.attemptId && r.attemptId > 0)
+              const isAbandoned = r.status === 'ABANDONED'
+              const isGraded = isSubmitted || isAbandoned
+              const detailHref = isSubmitted ? `/teacher/rooms/${room.id}/results/${r.attemptId}` : ''
               return (
-                <TableRow key={r.userId} className={isFinished ? 'cursor-pointer hover:bg-surface-card-hover' : undefined} onClick={isFinished ? () => navigate(detailHref) : undefined}>
+                <TableRow key={r.userId} className={isSubmitted ? 'cursor-pointer hover:bg-surface-card-hover' : undefined} onClick={isSubmitted ? () => navigate(detailHref) : undefined}>
                   <TableCell>{i + 1}</TableCell>
                   <TableCell className="font-mono text-sm">{r.username}</TableCell>
                   <TableCell className="font-medium">{r.displayName}</TableCell>
                   <TableCell className="text-center">
                     <Badge tone={ATTEMPT_STATUS_TONE[r.status] ?? 'neutral'} size="sm">{ATTEMPT_STATUS_LABEL[r.status] ?? r.status}</Badge>
                   </TableCell>
-                  <TableCell className="text-right">{isFinished && r.totalQuestions > 0 ? `${r.correctCount}/${r.totalQuestions}` : '—'}</TableCell>
-                  <TableCell className={`text-right ${isFinished && r.wrongCount > 0 ? 'font-semibold text-status-danger-fg' : 'text-fg-muted'}`}>
-                    {isFinished && r.totalQuestions > 0 ? r.wrongCount : '—'}
+                  <TableCell className="text-right">{isGraded && r.totalQuestions > 0 ? `${r.correctCount}/${r.totalQuestions}` : '—'}</TableCell>
+                  <TableCell className={`text-right ${isSubmitted && r.wrongCount > 0 ? 'font-semibold text-status-danger-fg' : 'text-fg-muted'}`}>
+                    {isGraded && r.totalQuestions > 0 ? r.wrongCount : '—'}
                   </TableCell>
-                  <TableCell className="text-right font-bold text-action-primary">{isFinished && r.totalQuestions > 0 ? r.score10.toFixed(1) : '—'}</TableCell>
+                  <TableCell className={`text-right font-bold ${isAbandoned ? 'text-status-danger-fg' : 'text-action-primary'}`}>
+                    {isGraded && r.totalQuestions > 0 ? r.score10.toFixed(1) : '—'}
+                  </TableCell>
                   <TableCell className="text-right text-xs text-fg-muted">{r.submittedAt ? formatDateTime(r.submittedAt) : '—'}</TableCell>
                   <TableCell className="text-right">
-                    {isFinished ? (
+                    {isSubmitted ? (
                       <ButtonLink to={detailHref} variant="outline" size="sm" onClick={(e) => e.stopPropagation()}>Xem bài làm</ButtonLink>
                     ) : (
-                      <span className="text-xs text-fg-muted">Chưa nộp</span>
+                      <span className="text-xs text-fg-muted">{isAbandoned ? 'Không tham gia' : 'Chưa nộp'}</span>
                     )}
                   </TableCell>
                 </TableRow>

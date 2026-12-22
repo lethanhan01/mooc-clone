@@ -86,7 +86,7 @@ json_t *topic_stats_to_json(const TopicStat *stats, int cnt) {
 /*              matched_corr == total_corr và pcnt == total_corr.              */
 /*   (Với SINGLE_CHOICE có đúng 1 đáp án đúng, công thức vẫn chính xác 100%.)  */
 /* ---------------------------------------------------------------------------- */
-static int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct) {
+int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct) {
     int picked[MAX_Q_OPTS];
     int pcnt = 0;
     sqlite3_stmt *pst = db_prepare(
@@ -177,20 +177,28 @@ void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, in
 /* ---------------------------------------------------------------------------- */
 void finalize_and_snapshot_attempt(int attempt_id, const char *status, const char *now_iso) {
     int qids[MAX_ATTEMPT_Q];
+    int was_submitted[MAX_ATTEMPT_Q];
     int qcnt = 0;
     sqlite3_stmt *qst = db_prepare(
-        "SELECT question_id FROM attempt_answers WHERE attempt_id = ? ORDER BY position ASC;");
+        "SELECT question_id, answered_at FROM attempt_answers WHERE attempt_id = ? ORDER BY position ASC;");
     db_set_int(qst, 1, attempt_id);
     while (db_next_row(qst) && qcnt < MAX_ATTEMPT_Q) {
-        qids[qcnt++] = db_read_int(qst, 0);
+        qids[qcnt] = db_read_int(qst, 0);
+        was_submitted[qcnt] = !db_is_null(qst, 1);
+        qcnt++;
     }
     db_close_stmt(qst);
 
     int correct_cnt = 0;
     for (int i = 0; i < qcnt; i++) {
-        int is_ans = 0, is_corr = 0;
-        grade_attempt_question(attempt_id, qids[i], &is_ans, &is_corr);
-        if (is_corr) correct_cnt++;
+        int is_ans = 0;
+        int is_corr = 0;
+        if (was_submitted[i]) {
+            grade_attempt_question(attempt_id, qids[i], &is_ans, &is_corr);
+        }
+        if (is_corr) {
+            correct_cnt++;
+        }
         sqlite3_stmt *u = db_prepare(
             "UPDATE attempt_answers SET is_correct = ? WHERE attempt_id = ? AND question_id = ?;");
         db_set_int(u, 1, is_corr);
@@ -515,14 +523,16 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
     }
 
     int user_id = 0, owner_uid = 0, room_id = 0;
+    long deadline_epoch = 0;
     char status[32] = {0};
     char mode[16] = "EXAM";
+    char rstatus[32] = {0};
     if (!require_uid(cli, req, &user_id, err, err_sz, "Vui lòng đăng nhập")) {
         return 0;
     }
 
     sqlite3_stmt *stmt = db_prepare(
-        "SELECT ea.user_id, ea.room_id, ea.status, r.mode "
+        "SELECT ea.user_id, ea.room_id, ea.status, r.mode, ea.deadline_epoch, r.status "
         "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id WHERE ea.id = ? LIMIT 1;");
     db_set_int(stmt, 1, attempt_id);
     if (db_next_row(stmt)) {
@@ -533,6 +543,8 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
         if (m[0]) {
             snprintf(mode, sizeof(mode), "%s", m);
         }
+        deadline_epoch = db_read_int(stmt, 4);
+        snprintf(rstatus, sizeof(rstatus), "%s", db_read_text(stmt, 5));
     }
     db_close_stmt(stmt);
     if (owner_uid <= 0) {
@@ -548,16 +560,24 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
     int just_submitted = 0;
     if (strcmp(status, "IN_PROGRESS") == 0) {
         char now_iso[32], meta[128];
-        now_iso_utc(now_iso, sizeof(now_iso));
+        long now_t = (long)time(NULL);
+        format_iso_utc((time_t)now_t, now_iso, sizeof(now_iso));
+        int is_auto = (jint(req, "autoSubmit", 0) != 0) ||
+                      (deadline_epoch > 0 && now_t >= deadline_epoch) ||
+                      (strcmp(rstatus, "ENDED") == 0) ||
+                      (strcmp(rstatus, "CANCELLED") == 0);
+        const char *final_status = is_auto ? "AUTO_SUBMITTED" : "SUBMITTED";
+        const char *audit_action = is_auto ? "FORCE_SUBMIT" : "SUBMIT_EXAM";
+
         db_run_sql("BEGIN IMMEDIATE;");
-        finalize_and_snapshot_attempt(attempt_id, "SUBMITTED", now_iso);
+        finalize_and_snapshot_attempt(attempt_id, final_status, now_iso);
         if (room_id > 0 && strcmp(mode, "EXAM") == 0) {
             const char *ip = "127.0.0.1";
             if (cli) {
                 ip = cli->ip_address;
             }
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-            log_activity(owner_uid, "SUBMIT_EXAM", room_id, attempt_id, ip, meta);
+            log_activity(owner_uid, audit_action, room_id, attempt_id, ip, meta);
         }
         db_run_sql("COMMIT;");
         just_submitted = 1;

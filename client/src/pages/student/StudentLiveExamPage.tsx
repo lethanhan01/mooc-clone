@@ -179,9 +179,9 @@ export default function StudentLiveExamPage() {
       ) {
         autoSubmittedRef.current = true
         toast.warning('Phòng thi đã kết thúc — bài thi đang được nộp tự động')
-        // Gọi nộp bài ngay; nếu lỗi mạng/đã thu phía server vẫn chuyển sang trang kết quả của lượt thi
+        // Gọi nộp bài ngay với cờ autoSubmit; nếu lỗi mạng/đã thu phía server vẫn chuyển sang trang kết quả
         submitExamMutation
-          .mutateAsync(matchingAttemptId)
+          .mutateAsync({ attemptId: matchingAttemptId, autoSubmit: true })
           .then((res) => navigate(resultUrlForAttempt(res.attemptId)))
           .catch(() => navigate(resultUrlForAttempt(matchingAttemptId)))
       }

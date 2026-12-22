@@ -290,8 +290,12 @@ export const attemptService = {
   startAttempt: (p: StartAttemptRequest) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_START_REQ, p),
   /** Lưu đáp án của một câu hỏi trong khi làm bài. */
   submitAnswer: (attemptId: number, p: SubmitAnswerRequest) => gatewayClient.request(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, ...p }),
-  /** Nộp bài thi chính thức và nhận kết quả chấm điểm từ Server C11. */
-  submitExam: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId }),
+  /** Nộp bài thi chính thức (hoặc tự nộp khi hết giờ) và nhận kết quả chấm điểm từ Server C11. */
+  submitExam: (attemptId: number, opts?: { autoSubmit?: boolean }) =>
+    gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
+      attemptId,
+      ...(opts?.autoSubmit ? { autoSubmit: true } : {}),
+    }),
   /** Đồng bộ trạng thái cắm/gỡ cờ xem lại của một câu hỏi lên server. */
   toggleFlag: (attemptId: number, questionId: number, isFlagged: boolean) =>
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
@@ -471,8 +475,16 @@ export const useDeleteQuestionMutation = () => useMut(questionService.deleteQues
 export const useStartAttemptMutation = () => useMut(attemptService.startAttempt, [queryKeys.attempts.all])
 /** Lưu đáp án từng câu: cố ý KHÔNG invalidate cache để tránh refetch cả đề thi mỗi lần sinh viên tick chọn. */
 export const useSubmitAnswerMutation = () => useMutation({ mutationFn: ({ attemptId, payload }: { attemptId: number; payload: SubmitAnswerRequest }) => attemptService.submitAnswer(attemptId, payload) })
-/** Nộp bài thi: ngoài invalidate danh sách lượt làm bài, ghi thẳng kết quả mới vào cache chi tiết để màn hình tóm tắt hiển thị tức thì. */
-export const useSubmitExamMutation = () => useMut(attemptService.submitExam, [queryKeys.attempts.all], (d, qc) => qc.setQueryData(queryKeys.attempts.detail(String(d.attemptId)), d))
+/** Nộp bài thi: hỗ trợ truyền attemptId hoặc { attemptId, autoSubmit } và ghi thẳng kết quả vào cache chi tiết. */
+export const useSubmitExamMutation = () =>
+  useMut(
+    (input: number | { attemptId: number; autoSubmit?: boolean }) =>
+      typeof input === 'number'
+        ? attemptService.submitExam(input)
+        : attemptService.submitExam(input.attemptId, { autoSubmit: input.autoSubmit }),
+    [queryKeys.attempts.all],
+    (d, qc) => qc.setQueryData(queryKeys.attempts.detail(String(d.attemptId)), d)
+  )
 export const useAttemptResultQuery = (attemptId: number | string | null | undefined) => {
   const idNum = attemptId ? Number(attemptId) : null
   return useQuery({ queryKey: queryKeys.attempts.detail(String(attemptId)), queryFn: () => attemptService.getResult(idNum!), enabled: Boolean(idNum && !Number.isNaN(idNum)) })
