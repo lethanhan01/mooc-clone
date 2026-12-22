@@ -447,7 +447,7 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b},{s:s,s:b}]}}",
                     "question",
                     "bankId", new_bid, "topic", "Mạng đa chọn", "difficulty", "EASY",
-                    "questionType", "MULTI", "content", "Chọn 2 giao thức tầng Transport?",
+                    "questionType", "MULTIPLE_CHOICE", "content", "Chọn 2 giao thức tầng Transport?",
                     "options",
                         "content", "TCP", "isCorrect", 1,
                         "content", "UDP", "isCorrect", 1,
@@ -474,7 +474,7 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}}",
                     "question",
                     "bankId", new_bid, "topic", "Test", "difficulty", "SUPER_HARD",
-                    "questionType", "SINGLE", "content", "Câu lỗi",
+                    "questionType", "SINGLE_CHOICE", "content", "Câu lỗi",
                     "options", "content", "A", "isCorrect", 1);
     ASSERT_TRUE(handle_question_create(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject bad difficulty");
     json_decref(req); json_decref(out); out = NULL;
@@ -482,7 +482,7 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b}]}}",
                     "question",
                     "bankId", new_bid, "topic", "Test", "difficulty", "EASY",
-                    "questionType", "SINGLE", "content", "Câu lỗi",
+                    "questionType", "SINGLE_CHOICE", "content", "Câu lỗi",
                     "options", "content", "", "isCorrect", 1);
     ASSERT_TRUE(handle_question_create(&teacher_cli, req, &out, err, sizeof(err)) == 0, "reject empty option");
     json_decref(req); json_decref(out); out = NULL;
@@ -730,7 +730,7 @@ static void test_business_modules_and_timer(void) {
             req = json_pack("{s:{s:i, s:s, s:s, s:s, s:s, s:[{s:s,s:b},{s:s,s:b}]}}",
                             "question",
                             "bankId", eq_bid, "topic", "Balanced", "difficulty", diffs[d],
-                            "questionType", "SINGLE", "content", qtxt,
+                            "questionType", "SINGLE_CHOICE", "content", qtxt,
                             "options",
                             "content", "Đúng", "isCorrect", 1,
                             "content", "Sai", "isCorrect", 0);

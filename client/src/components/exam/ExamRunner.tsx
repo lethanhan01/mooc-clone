@@ -33,7 +33,7 @@ import { PageStateCard } from '@/components/shared/PageStateCard'
 import { ExamShell } from '@/components/exam/ExamShell'
 import { QuestionNavigator } from '@/components/exam/QuestionNavigator'
 import { QuestionRenderer } from '@/components/exam/QuestionRenderer'
-import { answerSignature, extractInitialAnswersFromAttempt, normalizeQuestionType } from '@/components/exam/exam-session.utils'
+import { answerSignature, extractInitialAnswersFromAttempt, isMultipleChoice } from '@/components/exam/exam-session.utils'
 import { isOfflineConnectError, useExamOfflineSync } from '@/components/exam/useExamOfflineSync'
 import { attemptService, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
@@ -317,16 +317,15 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
    */
   function handleSubmitQuestion(question: AttemptQuestionResponse) {
     if (!attemptId) return
-    const kind = normalizeQuestionType(question.questionType)
-    const sig = answerSignature(kind, answers[question.id], multiAnswers[question.id])
+    const isMulti = isMultipleChoice(question.questionType)
+    const sig = answerSignature(question.questionType, answers[question.id], multiAnswers[question.id])
     const prevSig = submittedAnswers[question.id] ?? ''
     // Tránh gửi request thừa khi chưa chọn hoặc không có thay đổi so với lần Submit trước
     if (!sig || sig === prevSig) return
 
-    const payload: SubmitAnswerRequest =
-      kind === 'MULTI'
-        ? { questionId: question.id, selectedOptionIds: multiAnswers[question.id] ?? [] }
-        : { questionId: question.id, selectedOptionId: answers[question.id] }
+    const payload: SubmitAnswerRequest = isMulti
+      ? { questionId: question.id, selectedOptionIds: multiAnswers[question.id] ?? [] }
+      : { questionId: question.id, selectedOptionId: answers[question.id] }
 
     const questionNumber = questions.findIndex((q) => q.id === question.id) + 1
     const baseDetail = `Câu ${questionNumber} (Q#${question.id}) | Đáp án: ${formatSelectedAnswerDetail(question, payload)}`

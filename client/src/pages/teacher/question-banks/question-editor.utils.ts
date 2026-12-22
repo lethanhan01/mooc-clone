@@ -76,16 +76,11 @@ export const getAvailableTopics = (questions: QuestionResponse[], selected: stri
   uniq([...questions.map((q) => normalizeSingleTopic(q.topic)), selected])
 
 /**
- * Chuẩn hóa giá trị loại câu hỏi thô từ API về union `EditorQuestionType`.
- *
- * @param raw Giá trị loại câu hỏi từ backend (ví dụ `'MULTI'`, `'MULTIPLE_CHOICE'`, `'SINGLE_CHOICE'`).
- * @returns `'MULTIPLE_CHOICE'` nếu là `'MULTI'` hoặc `'MULTIPLE_CHOICE'`, ngược lại `'SINGLE_CHOICE'`.
- *
- * Thuật toán: Đưa chuỗi về chữ hoa rồi so sánh alias (fallback mặc định `'SINGLE_CHOICE'`).
+ * Chuẩn hóa giá trị loại câu hỏi từ API về union `EditorQuestionType`.
+ * Chỉ chấp nhận chuẩn `'MULTIPLE_CHOICE'` hoặc fallback `'SINGLE_CHOICE'`.
  */
 export function toEditorQuestionType(raw?: QuestionType | string | null): EditorQuestionType {
-  const u = (raw ?? 'SINGLE_CHOICE').toUpperCase()
-  return u === 'MULTI' || u === 'MULTIPLE_CHOICE' ? 'MULTIPLE_CHOICE' : 'SINGLE_CHOICE'
+  return raw === 'MULTIPLE_CHOICE' ? 'MULTIPLE_CHOICE' : 'SINGLE_CHOICE'
 }
 
 /**

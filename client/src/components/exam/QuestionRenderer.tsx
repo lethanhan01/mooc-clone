@@ -19,7 +19,7 @@ import { Eye, EyeOff, Flag } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/utils/cn'
 import type { AttemptQuestionResponse } from '@/types'
-import { normalizeQuestionType } from './exam-session.utils'
+import { isMultipleChoice } from './exam-session.utils'
 
 /**
  * Thuộc tính đầu vào cho component `QuestionRenderer`.
@@ -82,8 +82,7 @@ export function QuestionRenderer({
   onToggleFlag,
   onToggleRevealAnswer,
 }: Readonly<QuestionRendererProps>) {
-  // Chuẩn hóa loại câu hỏi để thống nhất cách chọn input (checkbox vs radio) và trạng thái checked
-  const kind = normalizeQuestionType(question.questionType)
+  const isMulti = isMultipleChoice(question.questionType)
 
   return (
     <article id={`question-${question.id}`} className="scroll-mt-24 py-6 first:pt-3">
@@ -94,7 +93,7 @@ export function QuestionRenderer({
             Câu {questionIndex + 1}
           </span>
           {/* Hiển thị nhắc nhở rõ ràng đối với câu hỏi chọn nhiều đáp án */}
-          {kind === 'MULTI' ? (
+          {isMulti ? (
             <span className="text-xs font-medium text-fg-muted">(Chọn nhiều đáp án)</span>
           ) : null}
         </div>
@@ -132,7 +131,7 @@ export function QuestionRenderer({
         {question.options.map((opt) => {
           // Xác định option này có đang được chọn không tùy theo dạng MULTI hay SINGLE
           const selected =
-            kind === 'MULTI' ? selectedOptionIds.includes(opt.id) : selectedOptionId === opt.id
+            isMulti ? selectedOptionIds.includes(opt.id) : selectedOptionId === opt.id
           // Chỉ hiện đánh dấu đúng/sai khi đang bật xem đáp án trong chế độ luyện tập
           const showCorrect = isAnswerRevealed && Boolean(opt.isCorrect)
           const showWrong = isAnswerRevealed && selected && !opt.isCorrect
@@ -149,10 +148,10 @@ export function QuestionRenderer({
             >
               <input
                 // Câu MULTI dùng checkbox (nhiều lựa chọn); câu SINGLE dùng radio cùng name để loại trừ nhau
-                type={kind === 'MULTI' ? 'checkbox' : 'radio'}
+                type={isMulti ? 'checkbox' : 'radio'}
                 name={`question-${question.id}`}
                 checked={selected}
-                onChange={() => (kind === 'MULTI' ? onToggleMulti(opt.id) : onSelectSingle(opt.id))}
+                onChange={() => (isMulti ? onToggleMulti(opt.id) : onSelectSingle(opt.id))}
                 className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-action-primary"
               />
               <span className="flex-1">{opt.content}</span>

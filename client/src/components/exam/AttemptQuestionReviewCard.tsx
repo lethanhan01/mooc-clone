@@ -6,7 +6,7 @@
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Heading } from '@/components/ui/Typography'
-import { normalizeQuestionType } from '@/components/exam/exam-session.utils'
+import { isMultipleChoice } from '@/components/exam/exam-session.utils'
 import type { AttemptAnswerResponse, AttemptQuestionResponse } from '@/types'
 
 /** Trạng thái kết quả của một câu hỏi trong lượt làm bài. */
@@ -22,7 +22,7 @@ const OUTCOME_STYLE: Record<QuestionOutcome, { card: string; tone: 'neutral' | '
  * Phân loại câu hỏi theo đáp án đã lưu (`correct` / `wrong` / `unanswered`) và trích danh sách ID đã chọn.
  */
 export function classifyAttemptQuestion(question: AttemptQuestionResponse, answer?: AttemptAnswerResponse) {
-  const isMulti = normalizeQuestionType(question.questionType) === 'MULTI'
+  const isMulti = isMultipleChoice(question.questionType)
   const selectedIds = isMulti ? (answer?.selectedOptionIds ?? []) : answer?.selectedOptionId ? [answer.selectedOptionId] : []
   const outcome: QuestionOutcome = selectedIds.length === 0 ? 'unanswered' : answer?.isCorrect ? 'correct' : 'wrong'
   return {

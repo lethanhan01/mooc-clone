@@ -120,23 +120,16 @@ json_t *list_bank_questions_json(int bank_id) {
     return read_questions_array(st);
 }
 
-/* Chuẩn hóa loại câu hỏi: chỉ chấp nhận SINGLE/SINGLE_CHOICE và MULTI/MULTIPLE_CHOICE */
+/* Kiểm tra loại câu hỏi: chỉ chấp nhận SINGLE_CHOICE hoặc MULTIPLE_CHOICE */
 /* ---------------------------------------------------------------------------- */
-/* Hàm: normalize_question_type                                                 */
-/* Mục đích: Chuẩn hóa bí danh loại câu hỏi từ client về đúng giá trị CHECK.    */
+/* Hàm: is_valid_question_type                                                  */
+/* Mục đích: Xác thực loại câu hỏi khớp đúng giá trị CHECK trong schema.sql.   */
 /* Đầu vào: qtype (chuỗi loại câu hỏi).                                         */
-/* Đầu ra: 'SINGLE_CHOICE', 'MULTIPLE_CHOICE', hoặc NULL nếu không hợp lệ.      */
-/* Ghi chú schema v2: Loại FILL/FILL_BLANK đã bị gỡ bỏ, trả NULL để chặn sớm.  */
+/* Đầu ra: 1 nếu là 'SINGLE_CHOICE' hoặc 'MULTIPLE_CHOICE', ngược lại 0.        */
 /* ---------------------------------------------------------------------------- */
-static const char *normalize_question_type(const char *qtype) {
-    if (!qtype) return NULL;
-    if (strcmp(qtype, "SINGLE") == 0 || strcmp(qtype, "SINGLE_CHOICE") == 0) {
-        return "SINGLE_CHOICE";
-    }
-    if (strcmp(qtype, "MULTI") == 0 || strcmp(qtype, "MULTIPLE_CHOICE") == 0) {
-        return "MULTIPLE_CHOICE";
-    }
-    return NULL;
+static int is_valid_question_type(const char *qtype) {
+    if (!qtype) return 0;
+    return strcmp(qtype, "SINGLE_CHOICE") == 0 || strcmp(qtype, "MULTIPLE_CHOICE") == 0;
 }
 
 /* Kiểm tra dữ liệu 1 câu hỏi có đủ trường bắt buộc và hợp lệ hay không (2..8 phương án) */
@@ -153,8 +146,7 @@ static const char *normalize_question_type(const char *qtype) {
 /* ---------------------------------------------------------------------------- */
 static int is_valid_question(const char *topic, const char *difficulty, const char *qtype,
                              const char *content, const json_t *options) {
-    const char *norm_type = normalize_question_type(qtype);
-    if (!topic[0] || !content[0] || !norm_type) return 0;
+    if (!topic[0] || !content[0] || !is_valid_question_type(qtype)) return 0;
     if (!json_is_array(options)) return 0;
     int n = (int)json_array_size(options);
     if (n < 2 || n > 8) return 0;
@@ -169,8 +161,8 @@ static int is_valid_question(const char *topic, const char *difficulty, const ch
         if (!opt_text[0]) return 0;
         if (jint(opt, "isCorrect", 0) != 0) correct_cnt++;
     }
-    if (strcmp(norm_type, "SINGLE_CHOICE") == 0 && correct_cnt != 1) return 0;
-    if (strcmp(norm_type, "MULTIPLE_CHOICE") == 0 && correct_cnt < 1) return 0;
+    if (strcmp(qtype, "SINGLE_CHOICE") == 0 && correct_cnt != 1) return 0;
+    if (strcmp(qtype, "MULTIPLE_CHOICE") == 0 && correct_cnt < 1) return 0;
     return 1;
 }
 
@@ -209,8 +201,7 @@ static int bank_exists(int bank_id) {
 static int save_question_to_db(int edit_qid, int bank_id, const char *topic, const char *difficulty,
                                const char *qtype, const char *content, const json_t *options,
                                int teacher_id, const char *now_iso) {
-    const char *norm_type = normalize_question_type(qtype);
-    if (!norm_type) return 0;
+    if (!is_valid_question_type(qtype)) return 0;
 
     int qid = 0;
     int eff_bank_id = bank_id;
@@ -254,7 +245,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
             db_set_int_or_null(upd, 1, eff_bank_id);
             db_set_text(upd, 2, topic);
             db_set_text(upd, 3, difficulty);
-            db_set_text(upd, 4, norm_type);
+            db_set_text(upd, 4, qtype);
             db_set_text(upd, 5, content);
             db_set_int(upd, 6, edit_qid);
             if (db_run_and_close(upd) < 0) return 0;
@@ -275,7 +266,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
         db_set_int_or_null(ins, 1, eff_bank_id);
         db_set_text(ins, 2, topic);
         db_set_text(ins, 3, difficulty);
-        db_set_text(ins, 4, norm_type);
+        db_set_text(ins, 4, qtype);
         db_set_text(ins, 5, content);
         db_set_int_or_null(ins, 6, teacher_id);
         db_set_text(ins, 7, now_iso);

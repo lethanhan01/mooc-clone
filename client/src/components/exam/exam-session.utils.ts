@@ -12,20 +12,10 @@
 import type { AttemptResultResponse, QuestionType } from '@/types'
 
 /**
- * Chuẩn hóa loại câu hỏi từ dữ liệu API về đúng 2 kiểu xử lý trên giao diện làm bài:
- * - `'MULTI'`: câu hỏi chọn nhiều đáp án (khớp `'MULTI'` hoặc `'MULTIPLE_CHOICE'`, không phân biệt hoa thường).
- * - `'SINGLE'`: câu hỏi chọn một đáp án (mặc định cho mọi giá trị còn lại, kể cả `null`/`undefined`).
- *
- * Lý do cần hàm này: phía backend và dữ liệu lịch sử có thể trả nhiều biến thể tên enum khác nhau.
- *
- * @param qtype Giá trị loại câu hỏi từ đối tượng câu hỏi.
- * @returns `'SINGLE'` hoặc `'MULTI'`.
+ * Kiểm tra loại câu hỏi có phải dạng chọn nhiều đáp án (`MULTIPLE_CHOICE`) hay không.
  */
-export function normalizeQuestionType(qtype?: QuestionType | string | null): 'SINGLE' | 'MULTI' {
-  // Chuẩn hóa chữ hoa để so sánh không phân biệt hoa/thường; mặc định là SINGLE_CHOICE
-  const upper = (qtype ?? 'SINGLE_CHOICE').toUpperCase()
-  if (upper === 'MULTI' || upper === 'MULTIPLE_CHOICE') return 'MULTI'
-  return 'SINGLE'
+export function isMultipleChoice(qtype?: QuestionType | string | null): boolean {
+  return qtype === 'MULTIPLE_CHOICE'
 }
 
 /**
@@ -50,8 +40,7 @@ export function answerSignature(
   singleId?: number,
   multiIds?: number[]
 ): string {
-  const kind = normalizeQuestionType(qtype)
-  if (kind === 'MULTI') {
+  if (isMultipleChoice(qtype)) {
     // Sắp xếp tăng dần để việc tick A rồi B hay B rồi A đều tạo ra cùng một chữ ký
     return [...(multiIds ?? [])]
       .filter((n) => Number.isFinite(n) && n > 0)
@@ -90,18 +79,18 @@ export function extractInitialAnswersFromAttempt(attempt: AttemptResultResponse)
   const initialSubmitted: Record<number, string> = {}
   const initialFlags: number[] = []
 
-  // Tạo bản đồ questionId -> loại câu hỏi đã chuẩn hóa để tránh quét mảng lặp lại ở vòng sau
-  const qMap = new Map<number, 'SINGLE' | 'MULTI'>()
+  // Tạo bản đồ questionId -> loại câu hỏi để tránh quét mảng lặp lại ở vòng sau
+  const qMap = new Map<number, QuestionType>()
   attempt.questions?.forEach((q) => {
-    qMap.set(q.id, normalizeQuestionType(q.questionType))
+    qMap.set(q.id, q.questionType)
   })
 
   for (const ans of attempt.answers ?? []) {
     // Khôi phục trạng thái đánh dấu cờ xem lại từ server
     if (ans.isFlagged) initialFlags.push(ans.questionId)
-    // Mặc định coi là SINGLE nếu không tìm thấy questionId trong danh sách câu hỏi
-    const qtype = qMap.get(ans.questionId) ?? 'SINGLE'
-    if (qtype === 'MULTI') {
+    // Mặc định coi là SINGLE_CHOICE nếu không tìm thấy questionId trong danh sách câu hỏi
+    const qtype: QuestionType = qMap.get(ans.questionId) ?? 'SINGLE_CHOICE'
+    if (isMultipleChoice(qtype)) {
       // Ưu tiên mảng nhiều ID; nếu server trả dạng đơn cũ thì bọc vào mảng 1 phần tử
       if (ans.selectedOptionIds && ans.selectedOptionIds.length > 0) {
         initialMultiAnswers[ans.questionId] = ans.selectedOptionIds
