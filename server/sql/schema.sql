@@ -1,5 +1,5 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v5)
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v6)
 -- Gồm 11 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
 --   Tầng 2: subjects
@@ -306,12 +306,29 @@ BEGIN
     SELECT RAISE(ABORT, 'Sinh viên chỉ được thi 1 lần trong phòng EXAM');
 END;
 
+-- Tự động bỏ qua câu hỏi ACTIVE trùng nội dung (chuẩn hóa trim/hoa thường) trong cùng ngân hàng
+-- Dùng RAISE(IGNORE) để lệnh INSERT (kể cả SQL trực tiếp hay import hàng loạt) bỏ qua bản ghi thừa.
+-- Lưu ý: tầng C kiểm tra sqlite3_changes() == 0 để tăng skippedCount và không chèn nhầm question_options.
+CREATE TRIGGER IF NOT EXISTS trg_questions_ignore_duplicate
+BEFORE INSERT ON questions
+WHEN NEW.bank_id IS NOT NULL
+ AND NEW.status = 'ACTIVE'
+ AND EXISTS (
+     SELECT 1 FROM questions
+     WHERE bank_id = NEW.bank_id
+       AND status = 'ACTIVE'
+       AND lower(trim(content)) = lower(trim(NEW.content))
+ )
+BEGIN
+    SELECT RAISE(IGNORE);
+END;
+
 -- Tài khoản giáo viên mặc định (admin / admin)
 -- Lưu sẵn salt + SHA-256('a1b2c3d4e5f60708' + 'admin') để đăng nhập quản trị lần đầu.
 -- Chỉ chèn trực tiếp khi chạy schema.sql tạo DB mới (không dùng OR IGNORE).
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 5 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Đánh dấu phiên bản schema = 6 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
 -- Khi server khởi động, db_init() kiểm tra PRAGMA user_version và từ chối DB lệch version.
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;

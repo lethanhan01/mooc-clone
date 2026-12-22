@@ -2,7 +2,7 @@
 -- Dữ liệu nền sạch cho hệ thống mooc-clone (khớp schema SQLite3 v3)
 -- Khởi tạo bằng lệnh: cd server && make seed
 -- Phạm vi: Chỉ nạp dữ liệu danh mục nền sạch (users, semesters, subjects,
---   question_banks 1-1, 144 câu hỏi ACTIVE gồm cả SINGLE_CHOICE & MULTIPLE_CHOICE).
+--   question_banks 1-1, 143 câu hỏi ACTIVE gồm cả SINGLE_CHOICE & MULTIPLE_CHOICE).
 --   Không nạp sẵn phòng thi, lượt thi, nhật ký hay trạng thái presence giả lập
 --   để mọi luồng kiểm thử/vận hành bắt đầu từ trạng thái sạch 100%.
 -- ============================================================================
@@ -55,7 +55,7 @@ INSERT OR IGNORE INTO question_banks (id, subject_id, description, owner_id, upd
 (6, 6, 'Ngân hàng câu hỏi AWS Certified Cloud Practitioner (CLF-C02)', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
 
 -- ============================================================================
--- 3. Questions (144 câu ACTIVE: 125 SINGLE_CHOICE + 19 MULTIPLE_CHOICE)
+-- 3. Questions (143 câu ACTIVE: 124 SINGLE_CHOICE + 19 MULTIPLE_CHOICE)
 --    Phân bổ đúng 100% vào 6 ngân hàng; mỗi ngân hàng có đủ EASY/MEDIUM/HARD
 --    và có ít nhất 1 câu MULTIPLE_CHOICE.
 -- ============================================================================
@@ -95,7 +95,7 @@ INSERT OR IGNORE INTO questions (id, bank_id, topic, difficulty, question_type, 
 (20, 5, 'An toàn thông tin',  'HARD',   'SINGLE_CHOICE',   'Nguyên tắc tối thiểu nào ngăn thí sinh gian lận biết trước đáp án khi đang thi?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')),
 (25, 5, 'An toàn thông tin',  'MEDIUM', 'MULTIPLE_CHOICE', 'Những biện pháp nào giúp bảo vệ xác thực và phiên đăng nhập an toàn?', 'ACTIVE', 2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')),
 
--- Ngân hàng 6 (AWS-CLF-C02 - AWS Cloud): 119 câu ACTIVE (105 SINGLE_CHOICE, 14 MULTIPLE_CHOICE)
+-- Ngân hàng 6 (AWS-CLF-C02 - AWS Cloud): 118 câu ACTIVE (104 SINGLE_CHOICE, 14 MULTIPLE_CHOICE)
 (26, 6, 'Billing, Pricing, and Support', 'MEDIUM', 'SINGLE_CHOICE', 'A company plans to use an Amazon Snowball Edge device to transfer files to the AWS Cloud. Which activities related to a Snowball Edge device are available to the company at no cost?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (27, 6, 'Billing, Pricing, and Support', 'HARD', 'MULTIPLE_CHOICE', 'Which of the following are benefits of using AWS Trusted Advisor? (Choose two.)', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (28, 6, 'Cloud Technology and Services', 'HARD', 'SINGLE_CHOICE', 'A company wants to automate infrastructure deployment by using infrastructure as code (IaC). The company wants to scale production stacks so the stacks can be deployed in multiple AWS Regions. Which AWS service will meet these requirements?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
@@ -205,7 +205,6 @@ INSERT OR IGNORE INTO questions (id, bank_id, topic, difficulty, question_type, 
 (132, 6, 'Billing, Pricing, and Support', 'MEDIUM', 'SINGLE_CHOICE', 'A company needs to use third-party software for its workload on AWS. Which AWS service or feature can the company use to purchase the software?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (133, 6, 'Cloud Technology and Services', 'MEDIUM', 'SINGLE_CHOICE', 'A company needs fully managed, highly reliable, and scalable file storage that is accessible over the Server Message Block (SMB) protocol. Which AWS service will meet these requirements?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (134, 6, 'Security and Compliance', 'MEDIUM', 'SINGLE_CHOICE', 'A company needs to centrally configure and manage Amazon VPC security groups across multiple AWS accounts within an organization in AWS Organizations. Which AWS service should the company use to meet these requirements?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
-(135, 6, 'Security and Compliance', 'EASY', 'SINGLE_CHOICE', 'Which task is a responsibility of AWS, according to the AWS shared responsibility model?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (136, 6, 'Cloud Technology and Services', 'HARD', 'SINGLE_CHOICE', 'A company has an Amazon EC2 instance in a private subnet. The company wants to initiate a connection to the internet to pull operating system updates while preventing traffic from the internet from accessing the EC2 instance. Which AWS managed service allows this?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (137, 6, 'Security and Compliance', 'HARD', 'SINGLE_CHOICE', 'A company has deployed applications on Amazon EC2 instances. The company needs to assess application vulnerabilities and must identify infrastructure deployments that do not meet best practices. Which AWS service can the company use to meet these requirements?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
 (138, 6, 'Billing, Pricing, and Support', 'HARD', 'SINGLE_CHOICE', 'An online gaming company needs to choose a purchasing option to run its Amazon EC2 instances for 1 year. The web traffic is consistent, and any increases in traffic are predictable. The EC2 instances must be online and available without any disruption. Which EC2 instance purchasing option will meet these requirements MOST cost-effectively?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days')),
@@ -217,7 +216,7 @@ INSERT OR IGNORE INTO questions (id, bank_id, topic, difficulty, question_type, 
 (144, 6, 'Billing, Pricing, and Support', 'MEDIUM', 'SINGLE_CHOICE', 'A company needs to organize its resources and track AWS costs on a detailed level. The company needs to categorize costs by business department, environment, and application. Which solution will meet these requirements?', 'ACTIVE', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'));
 
 -- ============================================================================
--- 4. Question Options (590 phương án: 100 phương án cũ + 490 phương án AWS CLF-C02)
+-- 4. Question Options (586 phương án: 100 phương án cũ + 486 phương án AWS CLF-C02)
 --    SINGLE_CHOICE: đúng 1 phương án is_correct = 1
 --    MULTIPLE_CHOICE: 2 phương án is_correct = 1
 -- ============================================================================
@@ -797,10 +796,6 @@ INSERT OR IGNORE INTO question_options (id, question_id, content, position, is_c
 (547, 134, 'Amazon GuardDuty', 2, 0),
 (548, 134, 'Amazon Detective', 3, 0),
 (549, 134, 'AWS WAF', 4, 0),
-(550, 135, 'Configure identity and access management for applications.', 1, 0),
-(551, 135, 'Manage encryption options for data that is stored on AWS.', 2, 0),
-(552, 135, 'Configure security groups for Amazon EC2 instances.', 3, 0),
-(553, 135, 'Maintain the physical hardware of the infrastructure.', 4, 1),
 (554, 136, 'VPC endpoint', 1, 0),
 (555, 136, 'NAT gateway', 2, 1),
 (556, 136, 'Amazon PrivateLink', 3, 0),

@@ -188,7 +188,8 @@ static int bank_exists(int bank_id) {
 /*   - bank_id: ngân hàng đích (khi sửa có thể truyền 0 để giữ bank_id cũ).     */
 /*   - topic, difficulty, qtype, content, options: dữ liệu đã được validate.    */
 /*   - teacher_id: người tạo (created_by); now_iso: mốc UTC ISO hiện tại.       */
-/* Đầu ra: id câu hỏi vừa lưu (> 0) hoặc 0 nếu thất bại/câu đã ARCHIVED.        */
+/* Đầu ra: id câu hỏi vừa lưu (> 0), -1 nếu trùng câu ACTIVE trong cùng bank,   */
+/*   hoặc 0 nếu thất bại/câu đã ARCHIVED.                                       */
 /* Cơ chế Clone-on-Edit (rất quan trọng khi bảo vệ đồ án):                      */
 /*   - Nếu câu cũ CHƯA dùng trong attempt_answers: UPDATE tại chỗ, giữ nguyên   */
 /*     question_id, xóa rồi chèn lại question_options.                          */
@@ -238,6 +239,16 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
             if (db_run_and_close(arch) < 0) return 0;
             should_insert = 1;
         } else {
+            /* Chặn sửa tại chỗ thành nội dung trùng với câu ACTIVE khác trong cùng ngân hàng */
+            if (eff_bank_id > 0) {
+                sqlite3_stmt *dup_st = db_prepare(
+                    "SELECT 1 FROM questions WHERE bank_id = ? AND status = 'ACTIVE' "
+                    "AND id != ? AND lower(trim(content)) = lower(trim(?)) LIMIT 1;");
+                db_set_int(dup_st, 1, eff_bank_id);
+                db_set_int(dup_st, 2, edit_qid);
+                db_set_text(dup_st, 3, content);
+                if (db_get_int_and_close(dup_st) > 0) return -1;
+            }
             /* Sửa tại chỗ (in-place) vì chưa bài thi nào tham chiếu câu này */
             sqlite3_stmt *upd = db_prepare(
                 "UPDATE questions SET bank_id = ?, topic = ?, difficulty = ?, question_type = ?, content = ? "
@@ -270,7 +281,11 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
         db_set_text(ins, 5, content);
         db_set_int_or_null(ins, 6, teacher_id);
         db_set_text(ins, 7, now_iso);
-        qid = db_insert_and_close(ins);
+        int changed = db_run_and_close(ins);
+        if (changed < 0) return 0;
+        /* Trigger trg_questions_ignore_duplicate bỏ qua dòng trùng -> changes == 0 */
+        if (changed == 0) return -1;
+        qid = (int)sqlite3_last_insert_rowid(g_db);
     }
 
     /* Chèn danh sách phương án trả lời mới vào bảng question_options theo thứ tự chuẩn 1..n */
@@ -344,8 +359,9 @@ int handle_question_import(ClientSession *cli, const json_t *req,
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
     int imported = 0;
+    int skipped = 0;
 
-    /* Pha 2: Ghi toàn bộ trong 1 transaction duy nhất + cập nhật updated_at */
+    /* Pha 2: Ghi toàn bộ trong 1 transaction duy nhất; câu trùng do trigger bỏ qua sẽ tăng skipped */
     db_run_sql("BEGIN IMMEDIATE;");
     for (int i = 0; i < n; i++) {
         json_t *qobj = json_array_get(qlist, i);
@@ -354,26 +370,33 @@ int handle_question_import(ClientSession *cli, const json_t *req,
         const char *difficulty = jstr(qobj, "difficulty", "");
         const char *qtype = jstr(qobj, "questionType", "");
         json_t *opts = json_object_get(qobj, "options");
-        if (save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso) <= 0) {
+        int saved = save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso);
+        if (saved == -1) {
+            skipped++;
+            continue;
+        }
+        if (saved <= 0) {
             db_run_sql("ROLLBACK;");
             snprintf(err, err_sz, "Không thể lưu câu hỏi thứ %d, đã hoàn tác toàn bộ", i + 1);
             return 0;
         }
         imported++;
     }
-    sqlite3_stmt *upd = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
-    db_set_text(upd, 1, now_iso);
-    db_set_int(upd, 2, bank_id);
-    if (db_run_and_close(upd) < 0) {
-        db_run_sql("ROLLBACK;");
-        snprintf(err, err_sz, "Không thể cập nhật thời gian ngân hàng câu hỏi");
-        return 0;
+    if (imported > 0) {
+        sqlite3_stmt *upd = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
+        db_set_text(upd, 1, now_iso);
+        db_set_int(upd, 2, bank_id);
+        if (db_run_and_close(upd) < 0) {
+            db_run_sql("ROLLBACK;");
+            snprintf(err, err_sz, "Không thể cập nhật thời gian ngân hàng câu hỏi");
+            return 0;
+        }
     }
     db_run_sql("COMMIT;");
 
     *out = json_object();
     jset_int(*out, "importedCount", imported);
-    jset_int(*out, "skippedCount", 0);
+    jset_int(*out, "skippedCount", skipped);
     return *out != NULL;
 }
 
@@ -466,6 +489,11 @@ int handle_question_create(ClientSession *cli, const json_t *req,
     now_iso_utc(now_iso, sizeof(now_iso));
     db_run_sql("BEGIN IMMEDIATE;");
     int saved_qid = save_question_to_db(edit_qid, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso);
+    if (saved_qid == -1) {
+        db_run_sql("ROLLBACK;");
+        snprintf(err, err_sz, "Câu hỏi đã tồn tại trong ngân hàng");
+        return 0;
+    }
     if (saved_qid <= 0) {
         db_run_sql("ROLLBACK;");
         snprintf(err, err_sz, "Không thể lưu câu hỏi");

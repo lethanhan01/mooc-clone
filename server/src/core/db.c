@@ -101,7 +101,8 @@ int db_insert_and_close(sqlite3_stmt *st) {
     if (!st) return 0;
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);
-    if (rc == SQLITE_DONE) return (int)sqlite3_last_insert_rowid(g_db);
+    /* Nếu trigger RAISE(IGNORE) bỏ qua dòng INSERT thì sqlite3_changes() == 0 */
+    if (rc == SQLITE_DONE && sqlite3_changes(g_db) > 0) return (int)sqlite3_last_insert_rowid(g_db);
     return 0;
 }
 

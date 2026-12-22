@@ -1682,6 +1682,73 @@ static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     ASSERT_TRUE(jint(out, "importedCount", 0) == 1 && jint(out, "skippedCount", 0) == 0, "1 imported, 0 skipped");
     json_decref(req); json_decref(out); out = NULL;
 
+    /* Trigger trg_questions_ignore_duplicate: SQL trực tiếp tự bỏ qua câu trùng trim/case */
+    {
+        sqlite3_stmt *dup_sql = db_prepare(
+            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_by) "
+            "VALUES (?, 'T', 'EASY', 'SINGLE_CHOICE', '  valid q1  ', 'ACTIVE', 1);");
+        db_set_int(dup_sql, 1, bank2_id);
+        ASSERT_TRUE(db_run_and_close(dup_sql) == 0, "trigger ignores duplicate SQL insert");
+    }
+
+    /* Import hỗn hợp: 1 trùng DB (khác hoa thường/khoảng trắng) + 1 mới + 1 trùng ngay trong lô */
+    req = json_pack("{s:s, s:i, s:["
+                        "{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]},"
+                        "{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]},"
+                        "{s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}"
+                    "]}",
+                    "action", "import-questions", "bankId", bank2_id,
+                    "questions",
+                        "content", "  VALID Q1 ", "topic", "T", "difficulty", "EASY", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "X", "isCorrect", 1, "content", "Y", "isCorrect", 0,
+                        "content", "Valid Q2", "topic", "T", "difficulty", "MEDIUM", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "A2", "isCorrect", 1, "content", "B2", "isCorrect", 0,
+                        "content", "valid q2", "topic", "T", "difficulty", "MEDIUM", "questionType", "SINGLE_CHOICE",
+                        "options", "content", "C2", "isCorrect", 1, "content", "D2", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_import(&tcli, req, &out, err, sizeof(err)) == 1, "import skips duplicates cleanly");
+    ASSERT_TRUE(jint(out, "importedCount", 0) == 1 && jint(out, "skippedCount", 0) == 2, "1 imported, 2 skipped");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Kiểm tra không chèn nhầm question_options sang câu cũ và chỉ có đúng 2 câu ACTIVE */
+    req = json_pack("{s:i}", "bankId", bank2_id);
+    ASSERT_TRUE(handle_question_query(&tcli, req, &out, err, sizeof(err)) == 1, "query bank2 after dedup import");
+    ASSERT_TRUE(json_array_size(out) == 2, "bank2 has exactly 2 active questions");
+    int q1_id = jint(json_array_get(out, 0), "id", 0);
+    int q2_id = jint(json_array_get(out, 1), "id", 0);
+    ASSERT_TRUE(json_array_size(json_object_get(json_array_get(out, 0), "options")) == 2, "q1 still has 2 options");
+    ASSERT_TRUE(json_array_size(json_object_get(json_array_get(out, 1), "options")) == 2, "q2 has 2 options");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Tạo lẻ trùng nội dung -> báo lỗi rõ ràng */
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bank2_id, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", " valid q1 ",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 0, "reject duplicate single create");
+    ASSERT_TRUE(strstr(err, "tồn tại") != NULL, "duplicate create error message");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Sửa tại chỗ thành trùng câu ACTIVE khác -> báo lỗi rõ ràng */
+    req = json_pack("{s:{s:i,s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "id", q2_id, "bankId", bank2_id, "topic", "T", "difficulty", "MEDIUM",
+                    "questionType", "SINGLE_CHOICE", "content", "Valid Q1",
+                    "options", "content", "A2", "isCorrect", 1, "content", "B2", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 0, "reject duplicate in-place edit");
+    ASSERT_TRUE(strstr(err, "tồn tại") != NULL, "duplicate edit error message");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Xóa mềm (ARCHIVED) câu q1 -> cho phép tạo lại câu trùng nội dung đó */
+    req = json_pack("{s:i}", "questionId", q1_id);
+    ASSERT_TRUE(handle_question_delete(&tcli, req, &out, err, sizeof(err)) == 1, "archive q1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bank2_id, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Valid Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "allow recreate after archive");
+    json_decref(req); json_decref(out); out = NULL;
+
     /* Delete subject2 + bank2, then delete empty sem2 */
     req = json_pack("{s:s, s:i}", "action", "delete-subject", "subjectId", sub2_id);
     ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "delete subject2+bank2");
@@ -2348,14 +2415,14 @@ static void test_seed_sql_integrity(void) {
                 "semester 2026-1 exists and is_current = 0");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM subjects;")) == 6, "6 subjects");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM question_banks;")) == 6, "6 banks");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE status = 'ACTIVE' AND bank_id IS NOT NULL;")) == 144,
-                "144 active questions attached to banks");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE status = 'ACTIVE' AND bank_id IS NOT NULL;")) == 143,
+                "143 active questions attached to banks");
 
-    /* Ngân hàng 6 (AWS Cloud - AWS-CLF-C02): 119 câu ACTIVE (105 SINGLE, 14 MULTI), đủ 4 domain, sạch ký tự đánh dấu */
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND status = 'ACTIVE';")) == 119,
-                "AWS Cloud bank has 119 active questions");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND question_type = 'SINGLE_CHOICE';")) == 105,
-                "AWS Cloud bank has 105 SINGLE_CHOICE questions");
+    /* Ngân hàng 6 (AWS Cloud - AWS-CLF-C02): 118 câu ACTIVE (104 SINGLE, 14 MULTI), đủ 4 domain, sạch ký tự đánh dấu */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND status = 'ACTIVE';")) == 118,
+                "AWS Cloud bank has 118 active questions");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND question_type = 'SINGLE_CHOICE';")) == 104,
+                "AWS Cloud bank has 104 SINGLE_CHOICE questions");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = 6 AND question_type = 'MULTIPLE_CHOICE';")) == 14,
                 "AWS Cloud bank has 14 MULTIPLE_CHOICE questions");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(DISTINCT topic) FROM questions WHERE bank_id = 6 AND status = 'ACTIVE';")) == 4,
