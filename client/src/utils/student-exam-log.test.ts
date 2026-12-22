@@ -86,7 +86,7 @@ describe('student-exam-log', () => {
     ])
   })
 
-  it('formats log lines in ISO UTC on disk and flattens newlines', () => {
+  it('formats log lines in UTC+7 on disk and flattens newlines', () => {
     const fixedDate = new Date(Date.UTC(2026, 11, 22, 8, 4, 9))
     const line = formatStudentExamLogLine({
       action: 'ANSWER_SUBMIT_ERROR',
@@ -95,7 +95,7 @@ describe('student-exam-log', () => {
       now: fixedDate,
     })
 
-    expect(line).toBe('[2026-12-22T08:04:09Z] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Từ chối: Attempt closed now')
+    expect(line).toBe('[2026-12-22 15:04:09] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Từ chối: Attempt closed now')
     expect(line.includes('\n')).toBe(false)
     expect(line.includes('\r')).toBe(false)
   })
@@ -156,7 +156,7 @@ describe('student-exam-log', () => {
       1,
       'student',
       'sv01_room-5_attempt-7_20261222T020001Z',
-      '[2026-12-22T02:00:01Z] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 | Thi giữa kỳ'
+      '[2026-12-22 09:00:01] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 | Thi giữa kỳ'
     )
 
     const lines = readStudentExamLogLines('sv01', 5, 7, startedAt)

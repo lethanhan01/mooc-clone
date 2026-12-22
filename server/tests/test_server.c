@@ -2491,8 +2491,10 @@ static void test_audit_logs_text_incremental_and_index(void) {
     json_decref(out);
     out = NULL;
 
-    /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata */
+    /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata, kiểm tra mốc giờ UTC+7 */
+    time_t log_before = time(NULL);
     log_activity(student_uid, "JOIN_ROOM", rid, 0, "10.0.0.1:1001", "step=1");
+    time_t log_after = time(NULL);
     log_activity(student_uid, "START_EXAM", rid, 0, "10.0.0.1:1001", "step=2");
     log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "q=1");
     log_activity(student_uid, "TAB_SWITCH", rid, 0, "10.0.0.1:1001", "count=1");
@@ -2508,6 +2510,21 @@ static void test_audit_logs_text_incremental_and_index(void) {
     int last_id_1 = jint(out, "lastId", 0);
     ASSERT_TRUE(last_id_1 > 0, "batch 1 lastId > 0");
     const char *text_1 = jstr(out, "text", "");
+    /* Khớp tiền tố [YYYY-MM-DD HH:MM:SS] theo múi giờ Việt Nam UTC+7 (không còn dạng T...Z) */
+    char vn_prefix_before[32];
+    char vn_prefix_after[32];
+    struct tm tm_vn_before;
+    struct tm tm_vn_after;
+    time_t t_vn_before = log_before + 7 * 3600;
+    time_t t_vn_after = log_after + 7 * 3600;
+    gmtime_r(&t_vn_before, &tm_vn_before);
+    gmtime_r(&t_vn_after, &tm_vn_after);
+    strftime(vn_prefix_before, sizeof(vn_prefix_before), "[%Y-%m-%d %H:%M:%S] ", &tm_vn_before);
+    strftime(vn_prefix_after, sizeof(vn_prefix_after), "[%Y-%m-%d %H:%M:%S] ", &tm_vn_after);
+    ASSERT_TRUE(strncmp(text_1, vn_prefix_before, strlen(vn_prefix_before)) == 0 ||
+                strncmp(text_1, vn_prefix_after, strlen(vn_prefix_after)) == 0,
+                "batch 1 uses fixed UTC+7 [YYYY-MM-DD HH:MM:SS] prefix");
+    ASSERT_TRUE(strstr(text_1, "Z] [") == NULL, "batch 1 no longer writes UTC Z suffix");
     ASSERT_TRUE(strchr(text_1, '\r') == NULL, "batch 1 has no CR");
     ASSERT_TRUE(strstr(text_1, "[JOIN_ROOM]") != NULL, "batch 1 has JOIN_ROOM");
     ASSERT_TRUE(strstr(text_1, "[START_EXAM]") != NULL, "batch 1 has START_EXAM");

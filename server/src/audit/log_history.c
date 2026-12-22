@@ -3,7 +3,7 @@
 /* Tầng: Audit & History (Ghi nhật ký thuần tệp và đọc lịch sử làm bài thi)  */
 /* Mục đích:                                                                 */
 /*   - Ghi nhật ký theo từng phòng vào <log_dir>/room_<roomId>.log (hoặc     */
-/*     <log_dir>/server.log nếu room_id <= 0) theo chuẩn ISO UTC 1 dòng.     */
+/*     <log_dir>/server.log nếu room_id <= 0) theo giờ Việt Nam (UTC+7).     */
 /*   - Chống trùng event_id bằng ring-buffer RAM dưới khóa g_db_mutex.       */
 /*   - Ghi sự kiện ONLINE khi sinh viên quay lại phòng EXAM sau OFFLINE.     */
 /*   - Đọc tăng dần nhật ký phòng từ tệp theo byte offset (afterId/lastId).  */
@@ -27,6 +27,7 @@
 #define AUDIT_DEDUP_RING_SIZE 256
 #define AUDIT_DEDUP_ID_MAX 96
 #define AUDIT_LOG_LINE_BUF_SZ 1536
+#define AUDIT_VN_OFFSET_SEC (7 * 3600)
 
 /* Thư mục gốc lưu tệp log (mặc định "logs"; unit test đổi sang /tmp/...) */
 static char g_log_dir[256] = "logs";
@@ -155,6 +156,17 @@ static int build_log_file_path(int room_id, char *path, size_t path_sz) {
     return (written > 0 && (size_t)written < path_sz) ? 1 : 0;
 }
 
+/* Định dạng mốc thời gian sang giờ Việt Nam (UTC+7) độc lập biến môi trường TZ */
+static void format_vn_log_timestamp(time_t t, char *buf, size_t sz) {
+    time_t vn_t = t + AUDIT_VN_OFFSET_SEC;
+    struct tm tm_vn;
+    if (gmtime_r(&vn_t, &tm_vn) == NULL) {
+        buf[0] = '\0';
+        return;
+    }
+    strftime(buf, sz, "%Y-%m-%d %H:%M:%S", &tm_vn);
+}
+
 int log_activity_idemp(int actor_user_id, const char *action, int room_id,
                        int attempt_id, const char *ip_address,
                        const char *metadata_text, const char *event_id) {
@@ -166,8 +178,8 @@ int log_activity_idemp(int actor_user_id, const char *action, int room_id,
         return -1;
     }
 
-    char now_iso[32];
-    now_iso_utc(now_iso, sizeof(now_iso));
+    char now_vn[32];
+    format_vn_log_timestamp(time(NULL), now_vn, sizeof(now_vn));
 
     char actor_clean[128];
     resolve_actor_display_name(actor_user_id, actor_clean, sizeof(actor_clean));
@@ -190,7 +202,7 @@ int log_activity_idemp(int actor_user_id, const char *action, int room_id,
         return 0;
     }
     int ok = fprintf(fp, "[%s] [%s] %s | %s | %s\n",
-                     now_iso, act_clean, actor_clean, ip_clean, meta_clean);
+                     now_vn, act_clean, actor_clean, ip_clean, meta_clean);
     fclose(fp);
     if (ok <= 0) {
         return 0;
