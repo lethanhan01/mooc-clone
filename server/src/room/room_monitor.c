@@ -366,40 +366,7 @@ void auto_finish_expired_rooms(void) {
     }
 
     /* Bước 4: Quét thí sinh mất heartbeat (> HEARTBEAT_TIMEOUT_SEC) trong phòng EXAM RUNNING */
-    sqlite3_stmt *st_hb = db_prepare(
-        "SELECT p.room_id, p.user_id "
-        "FROM room_client_presence p "
-        "JOIN exam_rooms r ON r.id = p.room_id "
-        "WHERE p.connection_status = 'ONLINE' AND r.mode = 'EXAM' "
-        "  AND r.status = 'RUNNING' AND p.last_seen_epoch > 0 "
-        "  AND p.last_seen_epoch + ? < ? LIMIT 64;");
-    db_set_int(st_hb, 1, HEARTBEAT_TIMEOUT_SEC);
-    db_set_int(st_hb, 2, now_t);
-    while (db_next_row(st_hb) && hb_cnt < 64) {
-        hb_rids[hb_cnt] = db_read_int(st_hb, 0);
-        hb_uids[hb_cnt] = db_read_int(st_hb, 1);
-        hb_cnt++;
-    }
-    db_close_stmt(st_hb);
-    for (int i = 0; i < hb_cnt; i++) {
-        sqlite3_stmt *upd = db_prepare(
-            "UPDATE room_client_presence SET connection_status = 'OFFLINE' "
-            "WHERE room_id = ? AND user_id = ?;");
-        db_set_int(upd, 1, hb_rids[i]);
-        db_set_int(upd, 2, hb_uids[i]);
-        db_run_and_close(upd);
-
-        sqlite3_stmt *att_q = db_prepare(
-            "SELECT id FROM exam_attempts WHERE room_id = ? AND user_id = ? "
-            "AND status = 'IN_PROGRESS' ORDER BY id DESC LIMIT 1;");
-        db_set_int(att_q, 1, hb_rids[i]);
-        db_set_int(att_q, 2, hb_uids[i]);
-        int att_id = db_get_int_and_close(att_q);
-
-        char meta[128];
-        snprintf(meta, sizeof(meta), "roomId=%d timeoutSec=%d", hb_rids[i], HEARTBEAT_TIMEOUT_SEC);
-        log_activity(hb_uids[i], "HEARTBEAT_TIMEOUT", hb_rids[i], att_id, "127.0.0.1", meta);
-    }
+    hb_cnt = presence_expire_stale(now_t, HEARTBEAT_TIMEOUT_SEC, hb_rids, hb_uids, 64);
 
     /* Mở khóa DB trước khi gửi mạng để không giữ lock khi send() chờ socket */
     pthread_mutex_unlock(&g_db_mutex);

@@ -1,12 +1,12 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v4)
--- Gồm 12 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v5)
+-- Gồm 11 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
 --   Tầng 2: subjects
 --   Tầng 3: question_banks
 --   Tầng 4: questions, exam_rooms
 --   Tầng 5: question_options, room_members, exam_attempts
---   Tầng 6: attempt_answers, room_client_presence
+--   Tầng 6: attempt_answers
 --   Tầng 7: attempt_answer_options
 -- ============================================================================
 -- Bắt buộc bật kiểm tra khóa ngoại trên kết nối SQLite3 (mặc định SQLite tắt FK).
@@ -274,18 +274,6 @@ CREATE TABLE IF NOT EXISTS attempt_answer_options (
         REFERENCES question_options(id, question_id) ON DELETE RESTRICT
 );
 
--- ============================================================================
--- TẦNG 6: Bảng room_client_presence — Trạng thái kết nối Online/Offline theo phòng thi
--- ============================================================================
-CREATE TABLE IF NOT EXISTS room_client_presence (
-    room_id           INTEGER NOT NULL REFERENCES exam_rooms(id) ON DELETE CASCADE,
-    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    connection_status TEXT NOT NULL DEFAULT 'ONLINE' CHECK (connection_status IN ('ONLINE', 'OFFLINE')),
-    last_seen_epoch   INTEGER NOT NULL DEFAULT 0,
-    last_seen_at      TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (room_id, user_id)
-);
-
 -- Chỉ mục cho các truy vấn nóng và khóa ngoại
 -- Hỗ trợ lọc môn học theo học kỳ (JOIN subjects ON semester_id)
 CREATE INDEX IF NOT EXISTS ix_subjects_semester ON subjects (semester_id);
@@ -305,8 +293,6 @@ CREATE INDEX IF NOT EXISTS ix_exam_attempts_room_status ON exam_attempts (room_i
 CREATE INDEX IF NOT EXISTS ix_exam_attempts_user_id ON exam_attempts (user_id, id DESC);
 -- Hỗ trợ kiểm tra khóa ngoại RESTRICT khi xóa option_id khỏi question_options
 CREATE INDEX IF NOT EXISTS ix_attempt_answer_options_opt ON attempt_answer_options (option_id);
--- Tăng tốc quét heartbeat timeout mỗi 1 giây theo phòng và trạng thái
-CREATE INDEX IF NOT EXISTS ix_presence_room_status ON room_client_presence (room_id, connection_status);
 
 -- Chặn thi quá 1 lần trong phòng chế độ EXAM ở tầng CSDL
 -- Ràng buộc toàn vẹn nghiệp vụ ở mức CSDL: chặn tuyệt đối thi lần 2 trong phòng EXAM
@@ -326,6 +312,6 @@ END;
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 4 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Đánh dấu phiên bản schema = 5 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
 -- Khi server khởi động, db_init() kiểm tra PRAGMA user_version và từ chối DB lệch version.
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

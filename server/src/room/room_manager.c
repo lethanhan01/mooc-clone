@@ -150,8 +150,8 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u) {
 /*   Thay vì vòng lặp N user x 3-4 truy vấn phụ (O(N) round-trip), hàm gom vào  */
 /*   2 CTE: participants (UNION room_members & exam_attempts) và latest_att     */
 /*   (chọn lượt thi mới nhất MAX(id) của mỗi thí sinh), kết hợp LEFT JOIN.      */
-/* Thứ tự bind dấu ?: 1=room_members, 2=exam_attempts, 3&4=latest_att,          */
-/*   5=room_client_presence (đọc tab_switch_count trực tiếp từ exam_attempts).  */
+/* Thứ tự bind dấu ?: 1=room_members, 2=exam_attempts, 3&4=latest_att.          */
+/* Trạng thái kết nối ONLINE/OFFLINE đọc trực tiếp từ RAM qua presence_get().   */
 /* Ánh xạ cột SELECT: 0=u.id, 1=username, 2=display_name, 3=attemptStatus,      */
 /*   4=answeredCount, 5=totalQuestions, 6=score10, 7=tabSwitchCount.            */
 /* ---------------------------------------------------------------------------- */
@@ -175,30 +175,30 @@ static json_t *build_monitor_rows(int room_id) {
         "       COALESCE((SELECT COUNT(DISTINCT aao.question_id) FROM attempt_answer_options aao WHERE aao.attempt_id = la.id), 0), "
         "       COALESCE(la.total_questions, (SELECT COUNT(*) FROM attempt_answers aa WHERE aa.attempt_id = la.id), 0), "
         "       COALESCE(la.score10, 0.0), "
-        "       COALESCE(la.tab_switch_count, 0), "
-        "       COALESCE(rcp.connection_status, ''), "
-        "       rcp.last_seen_at "
+        "       COALESCE(la.tab_switch_count, 0) "
         "FROM participants p "
         "JOIN users u ON u.id = p.user_id "
         "LEFT JOIN latest_att la ON la.user_id = u.id "
-        "LEFT JOIN room_client_presence rcp ON rcp.room_id = ? AND rcp.user_id = u.id "
         "ORDER BY u.id ASC;");
     db_set_int(st, 1, room_id);
     db_set_int(st, 2, room_id);
     db_set_int(st, 3, room_id);
     db_set_int(st, 4, room_id);
-    db_set_int(st, 5, room_id);
 
     while (db_next_row(st)) {
+        int uid = db_read_int(st, 0);
         const char *astatus = db_read_text(st, 3);
         /* Bảo mật: chỉ hiện điểm score10 khi lượt thi đã SUBMITTED/AUTO_SUBMITTED/ABANDONED */
         int is_finished = (strcmp(astatus, "SUBMITTED") == 0 ||
                            strcmp(astatus, "AUTO_SUBMITTED") == 0 ||
                            strcmp(astatus, "ABANDONED") == 0);
         double score10 = is_finished ? db_read_double(st, 6) : 0.0;
+        char conn_status[16];
+        char last_seen[32];
+        presence_get(room_id, uid, conn_status, (int)sizeof(conn_status), last_seen, (int)sizeof(last_seen));
 
         json_t *row = json_object();
-        jset_int(row, "userId", db_read_int(st, 0));
+        jset_int(row, "userId", uid);
         jset_str(row, "username", db_read_text(st, 1));
         jset_str(row, "displayName", db_read_text(st, 2));
         jset_str(row, "attemptStatus", astatus);
@@ -206,8 +206,8 @@ static json_t *build_monitor_rows(int room_id) {
         jset_int(row, "totalQuestions", db_read_int(st, 5));
         jset_real(row, "score10", score10);
         jset_int(row, "tabSwitchCount", db_read_int(st, 7));
-        jset_str(row, "connectionStatus", db_read_text(st, 8));
-        jset_str(row, "lastSeenAt", db_is_null(st, 9) ? NULL : db_read_text(st, 9));
+        jset_str(row, "connectionStatus", conn_status);
+        jset_str(row, "lastSeenAt", last_seen[0] ? last_seen : NULL);
         json_array_append_new(rows, row);
     }
     db_close_stmt(st);

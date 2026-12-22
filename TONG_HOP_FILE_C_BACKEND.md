@@ -2,7 +2,7 @@
 
 Tài liệu này tổng hợp **toàn bộ mã nguồn viết bằng ngôn ngữ C11** của dự án ở cả hai đầu kết nối TCP (commit `0789dbc`, **100% không dùng HTTP**; khung gói tin `[4 byte độ dài Big-Endian][JSON UTF-8]` dùng **Jansson `-ljansson`**):
 
-- **`server/` (16 file `.c`, 7.269 dòng + 5 file `.h`, 1.273 dòng):** xử lý nghiệp vụ, phân quyền, đồng bộ lịch trình & timer 1 giây, chấm điểm `SINGLE_CHOICE`/`MULTIPLE_CHOICE` bằng so khớp tập hợp chính xác, giám sát `room_client_presence` (heartbeat timeout `35s`), nhật ký thuần tệp theo giờ Việt Nam `UTC+7` (`logs/room_<roomId>.log`, `logs/server.log`, đã bỏ bảng `audit_logs`), băm mật khẩu bằng OpenSSL `SHA256()`, và truy vấn SQLite3 WAL **schema v4** (12 bảng, 10 index, 1 trigger). Liên kết `-lsqlite3 -ljansson -lcrypto -pthread`.
+- **`server/` (16 file `.c` + 5 file `.h`):** xử lý nghiệp vụ, phân quyền, đồng bộ lịch trình & timer 1 giây, chấm điểm `SINGLE_CHOICE`/`MULTIPLE_CHOICE` bằng so khớp tập hợp chính xác, giám sát hiện diện trong RAM `g_presence[1024]` (heartbeat timeout `35s`), nhật ký thuần tệp theo giờ Việt Nam `UTC+7` (`logs/room_<roomId>.log`, `logs/server.log`, đã bỏ bảng `audit_logs`), băm mật khẩu bằng OpenSSL `SHA256()`, và truy vấn SQLite3 WAL **schema v5** (11 bảng, 9 index, 1 trigger). Liên kết `-lsqlite3 -ljansson -lcrypto -pthread`.
 - **`client/native/` (2 file `.c`, 591 dòng + 1 file `.h`, 159 dòng):** cầu nối đơn luồng dùng **`select()`** (không dùng `pthread`), kết nối cố định `127.0.0.1:8080` (tự reconnect mỗi 2 giây), nhận lệnh `RPC` từ Electron qua `stdin`, đóng gói TCP sang Server C và trả `READY`/`RES`/`PUSH` qua `stdout`. Liên kết `-ljansson`.
 
 ---
@@ -21,7 +21,7 @@ mooc-clone/
 |   |   |-- auth.h                   # [HƯNG] (61 dòng)   auth_random_hex, auth_hash_password, auth_verify_password
 |   |   |-- handlers.h               # [KIÊN] (537 dòng)  Khai báo toàn bộ handler & helper điều phối
 |   |-- sql/                         # [AN]
-|   |   |-- schema.sql               # (331 dòng)   12 bảng SQLite3 (v4), 10 index, 1 trigger, user admin
+|   |   |-- schema.sql               # 11 bảng SQLite3 (v5), 9 index, 1 trigger, user admin
 |   |   |-- seed.sql                 # (843 dòng)   6 user demo, 4 học kỳ, 6 môn/bank 1-1, 144 câu hỏi ACTIVE
 |   |-- src/                         # 16 file .c chia 6 nhóm domain (7.269 dòng)
 |   |   |-- core/                    # (5 file .c, 1.406 dòng — đã phân riêng từng người, không còn file chung)
@@ -67,7 +67,7 @@ mooc-clone/
 1. **[HƯNG] [server/src/core/main.c](server/src/core/main.c) (283 dòng):**
    - `srand(time(NULL))`, bỏ qua `SIGPIPE`, khởi tạo `g_clients[256]` (mỗi ô có `send_lock`), mở `data/exam_system.db` với `sql/schema.sql`, bind `0.0.0.0:8080` (`SO_REUSEADDR`, backlog `64`, đổi port qua `argv[1]`).
    - `timer_thread_fn()` (detached): mỗi `1 giây` gọi `auto_finish_expired_rooms()`.
-   - `client_thread_fn()` (detached): gọi `server_handle_client()`. Khi `STUDENT` ngắt kết nối: khóa `g_db_mutex`, ghi log `OFFLINE` nếu đang có bài `EXAM` `IN_PROGRESS`, chuyển các phòng `ONLINE` sang `OFFLINE` trong `room_client_presence`, mở khóa rồi mới broadcast `PRESENCE_UPDATED`; cuối cùng đóng `fd` và gọi `reset_client_slot()`.
+   - `client_thread_fn()` (detached): gọi `server_handle_client()`. Khi `STUDENT` ngắt kết nối: khóa `g_db_mutex`, ghi log `OFFLINE` nếu đang có bài `EXAM` `IN_PROGRESS`, chuyển các phòng `ONLINE` sang `OFFLINE` trong RAM `g_presence` qua `presence_mark_user_offline()`, mở khóa rồi mới broadcast `PRESENCE_UPDATED`; cuối cùng đóng `fd` và gọi `reset_client_slot()`.
 2. **[KIÊN] [server/src/core/protocol.c](server/src/core/protocol.c) (168 dòng) & [server/include/protocol.h](server/include/protocol.h) (148 dòng):**
    - Đóng khung `[4 byte độ dài Big-Endian][JSON UTF-8]`, `MAX_FRAME_SIZE = 4 MiB`.
    - `send_all()` (`MSG_NOSIGNAL`, retry `EINTR`), `recv_all()` (phân biệt `0` EOF sạch và `-1` lỗi/cụt gói), `send_frame()` (giữ `send_lock` trọn header + payload), `recv_frame()` (cấp phát heap `len + 1` có `'\0'`, caller phải `free()`), `format_client_addr()` (`"a.b.c.d:port"`).
@@ -102,7 +102,7 @@ mooc-clone/
 - `sanitize_log_field()` thay ký tự điều khiển `< 0x20` bằng khoảng trắng và lùi khỏi byte UTF-8 cắt dở để `json_string()` luôn hợp lệ.
 - `log_activity_idemp()` kiểm tra chống trùng `event_id` trên ring-buffer RAM `g_dedup_ring[256][96]` (chỉ ghi vào ring-buffer sau khi ghi file thành công; trả `1` mới ghi, `-1` trùng, `0` lỗi/thiếu action).
 - `log_set_dir()` & `log_reset_dedup_cache()` phục vụ cô lập log trong unit test.
-- `presence_touch()` cập nhật `room_client_presence` và chỉ ghi `ONLINE` đúng 1 lần khi chuyển `OFFLINE -> ONLINE` trong phòng `EXAM` `RUNNING`.
+- `presence_touch()` cập nhật mảng RAM `g_presence[1024]` và chỉ ghi `ONLINE` đúng 1 lần khi chuyển `OFFLINE -> ONLINE` trong phòng `EXAM` `RUNNING`.
 - `handle_ping()` xử lý `OP_PING` (`0xFE`), trả `status`/`serverNow` và broadcast `PRESENCE_UPDATED` nếu sinh viên đổi trạng thái kết nối.
 - `handle_get_audit_logs()` yêu cầu quyền giáo viên, đọc file tăng dần theo **byte offset** `afterId` (`limit` `1..10000`, ngắt lô `1 MiB`), trả `{ text, lastId, count, hasMore }`.
 - `handle_get_my_attempts()` đồng bộ trước phòng/bài quá hạn của sinh viên rồi trả `{ items: [...] }` bằng 1 câu SQL (tránh N+1; ẩn điểm nếu bài chưa chốt).

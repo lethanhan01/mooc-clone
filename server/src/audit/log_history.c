@@ -233,6 +233,142 @@ static void log_online_for_active_attempt(int room_id, int user_id, const char *
     log_activity(user_id, "ONLINE", room_id, attempt_id, ip_address, meta);
 }
 
+/* shortcut: fixed 1024-slot presence array, evicts oldest OFFLINE entry when full; upgrade if >1024 active (room,user) pairs */
+#define PRESENCE_MAX_ENTRIES 1024
+
+typedef struct {
+    int room_id; /* 0 = slot trống */
+    int user_id;
+    int is_online; /* 1 = ONLINE, 0 = OFFLINE */
+    long last_seen_epoch;
+} PresenceEntry;
+
+static PresenceEntry g_presence[PRESENCE_MAX_ENTRIES];
+
+static PresenceEntry *presence_find(int room_id, int user_id) {
+    for (int i = 0; i < PRESENCE_MAX_ENTRIES; i++) {
+        if (g_presence[i].room_id == room_id && g_presence[i].user_id == user_id) {
+            return &g_presence[i];
+        }
+    }
+    return NULL;
+}
+
+static PresenceEntry *presence_alloc(int room_id, int user_id) {
+    int offline_victim = -1;
+    int oldest_victim = 0;
+    for (int i = 0; i < PRESENCE_MAX_ENTRIES; i++) {
+        if (g_presence[i].room_id == 0) {
+            g_presence[i].room_id = room_id;
+            g_presence[i].user_id = user_id;
+            return &g_presence[i];
+        }
+        if (g_presence[i].last_seen_epoch < g_presence[oldest_victim].last_seen_epoch) {
+            oldest_victim = i;
+        }
+        if (!g_presence[i].is_online &&
+            (offline_victim < 0 ||
+             g_presence[i].last_seen_epoch < g_presence[offline_victim].last_seen_epoch)) {
+            offline_victim = i;
+        }
+    }
+    int idx = (offline_victim >= 0) ? offline_victim : oldest_victim;
+    g_presence[idx].room_id = room_id;
+    g_presence[idx].user_id = user_id;
+    return &g_presence[idx];
+}
+
+void presence_reset_all(void) {
+    memset(g_presence, 0, sizeof(g_presence));
+}
+
+int presence_set_last_seen_for_test(int room_id, int user_id, long epoch) {
+    PresenceEntry *e = presence_find(room_id, user_id);
+    if (e == NULL) {
+        return 0;
+    }
+    e->last_seen_epoch = epoch;
+    return 1;
+}
+
+int presence_get(int room_id, int user_id, char *status_out, int status_sz,
+                 char *last_seen_out, int last_seen_sz) {
+    if (status_out != NULL && status_sz > 0) {
+        status_out[0] = '\0';
+    }
+    if (last_seen_out != NULL && last_seen_sz > 0) {
+        last_seen_out[0] = '\0';
+    }
+    PresenceEntry *e = presence_find(room_id, user_id);
+    if (e == NULL) {
+        return 0;
+    }
+    if (status_out != NULL && status_sz > 0) {
+        snprintf(status_out, (size_t)status_sz, "%s", e->is_online ? "ONLINE" : "OFFLINE");
+    }
+    if (last_seen_out != NULL && last_seen_sz > 0 && e->last_seen_epoch > 0) {
+        format_iso_utc((time_t)e->last_seen_epoch, last_seen_out, (size_t)last_seen_sz);
+    }
+    return 1;
+}
+
+int presence_mark_user_offline(int user_id, int skip_room_id, int *out_room_ids, int max_count) {
+    if (user_id <= 0) {
+        return 0;
+    }
+    long now_ep = (long)time(NULL);
+    int recorded = 0;
+    for (int i = 0; i < PRESENCE_MAX_ENTRIES; i++) {
+        if (g_presence[i].room_id > 0 && g_presence[i].user_id == user_id &&
+            g_presence[i].is_online && g_presence[i].room_id != skip_room_id) {
+            g_presence[i].is_online = 0;
+            g_presence[i].last_seen_epoch = now_ep;
+            if (out_room_ids != NULL && recorded < max_count) {
+                out_room_ids[recorded++] = g_presence[i].room_id;
+            }
+        }
+    }
+    return recorded;
+}
+
+int presence_expire_stale(long now_epoch, int timeout_sec, int *out_rids, int *out_uids, int max_count) {
+    int cnt = 0;
+    for (int i = 0; i < PRESENCE_MAX_ENTRIES && cnt < max_count; i++) {
+        PresenceEntry *e = &g_presence[i];
+        if (e->room_id <= 0 || !e->is_online || e->last_seen_epoch <= 0 ||
+            e->last_seen_epoch + timeout_sec >= now_epoch) {
+            continue;
+        }
+        sqlite3_stmt *chk = db_prepare(
+            "SELECT 1 FROM exam_rooms WHERE id = ? AND mode = 'EXAM' AND status = 'RUNNING' LIMIT 1;");
+        db_set_int(chk, 1, e->room_id);
+        if (!db_get_int_and_close(chk)) {
+            continue;
+        }
+        e->is_online = 0;
+
+        sqlite3_stmt *att_q = db_prepare(
+            "SELECT id FROM exam_attempts WHERE room_id = ? AND user_id = ? "
+            "AND status = 'IN_PROGRESS' ORDER BY id DESC LIMIT 1;");
+        db_set_int(att_q, 1, e->room_id);
+        db_set_int(att_q, 2, e->user_id);
+        int att_id = db_get_int_and_close(att_q);
+
+        char meta[128];
+        snprintf(meta, sizeof(meta), "roomId=%d timeoutSec=%d", e->room_id, timeout_sec);
+        log_activity(e->user_id, "HEARTBEAT_TIMEOUT", e->room_id, att_id, "127.0.0.1", meta);
+
+        if (out_rids != NULL) {
+            out_rids[cnt] = e->room_id;
+        }
+        if (out_uids != NULL) {
+            out_uids[cnt] = e->user_id;
+        }
+        cnt++;
+    }
+    return cnt;
+}
+
 int presence_touch(int room_id, int user_id, const char *status, const char *ip_address) {
     if (room_id <= 0 || user_id <= 0 || status == NULL || status[0] == '\0') {
         return 0;
@@ -253,42 +389,22 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
         return 0;
     }
 
-    char old_status[16] = {0};
-    int existed = 0;
-    sqlite3_stmt *pst = db_prepare(
-        "SELECT connection_status FROM room_client_presence WHERE room_id = ? AND user_id = ? LIMIT 1;");
-    db_set_int(pst, 1, room_id);
-    db_set_int(pst, 2, user_id);
-    if (db_next_row(pst)) {
-        existed = 1;
-        snprintf(old_status, sizeof(old_status), "%s", db_read_text(pst, 0));
+    int new_online = (strcmp(status, "ONLINE") == 0) ? 1 : 0;
+    PresenceEntry *e = presence_find(room_id, user_id);
+    int existed = (e != NULL);
+    int old_online = existed ? e->is_online : 0;
+    if (!existed) {
+        e = presence_alloc(room_id, user_id);
     }
-    db_close_stmt(pst);
-
-    long now_ep = (long)time(NULL);
-    char now_iso[32];
-    format_iso_utc((time_t)now_ep, now_iso, sizeof(now_iso));
-
-    sqlite3_stmt *upd = db_prepare(
-        "INSERT INTO room_client_presence (room_id, user_id, connection_status, last_seen_epoch, last_seen_at) "
-        "VALUES (?, ?, ?, ?, ?) "
-        "ON CONFLICT(room_id, user_id) DO UPDATE SET "
-        "connection_status = excluded.connection_status, "
-        "last_seen_epoch = excluded.last_seen_epoch, "
-        "last_seen_at = excluded.last_seen_at;");
-    db_set_int(upd, 1, room_id);
-    db_set_int(upd, 2, user_id);
-    db_set_text(upd, 3, status);
-    db_set_int(upd, 4, now_ep);
-    db_set_text(upd, 5, now_iso);
-    db_run_and_close(upd);
+    e->is_online = new_online;
+    e->last_seen_epoch = (long)time(NULL);
 
     /* Ghi ONLINE đúng 1 lần khi chuyển trạng thái từ OFFLINE sang ONLINE trong phòng EXAM RUNNING */
-    if (existed && strcmp(old_status, "OFFLINE") == 0 && strcmp(status, "ONLINE") == 0 &&
+    if (existed && !old_online && new_online &&
         strcmp(mode, "EXAM") == 0 && strcmp(rstatus, "RUNNING") == 0) {
         log_online_for_active_attempt(room_id, user_id, ip_address);
     }
-    return (!existed || strcmp(old_status, status) != 0) ? 1 : 0;
+    return (!existed || old_online != new_online) ? 1 : 0;
 }
 
 int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
@@ -330,25 +446,20 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
         return;
     }
 
-    /* Tìm lượt thi EXAM đang chạy để đối chiếu trạng thái kết nối trong room_client_presence */
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.room_id, COALESCE(p.connection_status, '') "
+        "SELECT ea.room_id "
         "FROM exam_attempts ea "
         "JOIN exam_rooms r ON r.id = ea.room_id "
-        "LEFT JOIN room_client_presence p ON p.room_id = ea.room_id AND p.user_id = ea.user_id "
         "WHERE ea.user_id = ? AND r.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
         "ORDER BY ea.id DESC LIMIT 1;");
     db_set_int(st, 1, user_id);
-    int room_id = 0;
-    int was_offline = 0;
-    if (db_next_row(st)) {
-        room_id = db_read_int(st, 0);
-        was_offline = (strcmp(db_read_text(st, 1), "OFFLINE") == 0);
-    }
-    db_close_stmt(st);
+    int room_id = db_get_int_and_close(st);
 
-    if (room_id > 0 && was_offline) {
-        (void)presence_touch(room_id, user_id, "ONLINE", ip_address);
+    if (room_id > 0) {
+        PresenceEntry *e = presence_find(room_id, user_id);
+        if (e != NULL && !e->is_online) {
+            (void)presence_touch(room_id, user_id, "ONLINE", ip_address);
+        }
     }
 }
 

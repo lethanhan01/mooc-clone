@@ -141,11 +141,45 @@ void log_set_dir(const char *dir_path);
 void log_reset_dedup_cache(void);
 
 /**
- * @brief Cập nhật trạng thái kết nối (`ONLINE`/`OFFLINE`) vào `room_client_presence`.
+ * @brief Cập nhật trạng thái kết nối (`ONLINE`/`OFFLINE`) trong bảng RAM `g_presence`.
  *
  * @return `1` nếu trạng thái kết nối vừa thay đổi (để caller broadcast nếu cần); `0` nếu giữ nguyên.
  */
 int presence_touch(int room_id, int user_id, const char *status, const char *ip_address);
+
+/**
+ * @brief Đọc trạng thái kết nối và mốc `last_seen_at` (ISO UTC) từ bảng RAM `g_presence`.
+ *
+ * @return `1` nếu có bản ghi; `0` nếu chưa có (các buffer đầu ra được gán rỗng).
+ */
+int presence_get(int room_id, int user_id, char *status_out, int status_sz,
+                 char *last_seen_out, int last_seen_sz);
+
+/**
+ * @brief Chuyển toàn bộ phòng đang `ONLINE` của `user_id` sang `OFFLINE` (bỏ qua `skip_room_id`).
+ *
+ * @return Số `room_id` đã ghi vào `out_room_ids` (tối đa `max_count`).
+ */
+int presence_mark_user_offline(int user_id, int skip_room_id, int *out_room_ids, int max_count);
+
+/**
+ * @brief Quét thí sinh quá hạn heartbeat trong phòng `EXAM` `RUNNING`, đánh dấu `OFFLINE` và ghi `HEARTBEAT_TIMEOUT`.
+ *
+ * @return Số cặp `(room_id, user_id)` đã ghi vào `out_rids`/`out_uids` (tối đa `max_count`).
+ */
+int presence_expire_stale(long now_epoch, int timeout_sec, int *out_rids, int *out_uids, int max_count);
+
+/**
+ * @brief Xóa trắng bảng trạng thái `g_presence` trong RAM (dùng cho unit test).
+ */
+void presence_reset_all(void);
+
+/**
+ * @brief Đặt lại `last_seen_epoch` trong RAM cho cặp `(room_id, user_id)` (dùng cho unit test timeout).
+ *
+ * @return `1` nếu tìm thấy bản ghi; `0` nếu không.
+ */
+int presence_set_last_seen_for_test(int room_id, int user_id, long epoch);
 
 /**
  * @brief Xử lý `OP_PING` (`0xFE`): trả giờ server và cập nhật heartbeat nếu kèm `roomId`.
@@ -153,7 +187,7 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
 int handle_ping(ClientSession *cli, const json_t *req, json_t **out);
 
 /**
- * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) có trạng thái `OFFLINE` trong `room_client_presence`.
+ * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) đang `OFFLINE` trong RAM `g_presence`.
  *
  * Chỉ chuyển trạng thái `OFFLINE -> ONLINE` đúng 1 lần qua `presence_touch()` để tránh phát sinh nhiều dòng
  * `ONLINE` trùng lặp. Phải gọi khi giữ `g_db_mutex`.

@@ -96,12 +96,12 @@ $(OBJ_DIR)/%.o: %.c
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
-# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v4 + dữ liệu nền sạch
+# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v5 + dữ liệu nền sạch
 # Cảnh báo: lệnh này làm mất dữ liệu hiện có trong server/data/exam_system.db
 #   1. Tạo thư mục data/ nếu chưa có
 #   2. Xóa tệp .db, .db-wal, .db-shm để tránh lệch dữ liệu journal cũ
 #   3. Bật chế độ WAL (cho phép đọc/ghi đồng thời) và kiểm tra khóa ngoại
-#   4. Nạp sql/schema.sql (12 bảng, 10 index, trigger, user_version = 4; đã bỏ audit_logs)
+#   4. Nạp sql/schema.sql (11 bảng, 9 index, trigger, user_version = 5; đã bỏ audit_logs và chuyển presence sang RAM)
 #   5. Nạp sql/seed.sql (tài khoản demo, 3 học kỳ, 5 môn/bank 1-1, 25 câu hỏi sạch)
 #      (ưu tiên CLI sqlite3; tự fallback sang python3 tích hợp sẵn nếu chưa cài sqlite3 CLI)
 seed:

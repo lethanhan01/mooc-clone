@@ -87,11 +87,12 @@ static void *client_thread_fn(void *arg) {
     server_handle_client(cli);
 
     /* Bước 2: Nếu sinh viên rớt mạng khi đang thi chính thức (EXAM) thì ghi OFFLINE */
-    /* và đánh dấu OFFLINE trong bảng room_client_presence.                     */
+    /* và đánh dấu OFFLINE trong bảng RAM g_presence.                                */
     int off_rids[16];
     int off_cnt = 0;
     if (cli->user_id > 0 && strcmp(cli->role, "STUDENT") == 0) {
         pthread_mutex_lock(&g_db_mutex);
+        int active_exam_rid = 0;
         sqlite3_stmt *st = db_prepare(
             "SELECT ea.id, ea.room_id "
             "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
@@ -101,28 +102,19 @@ static void *client_thread_fn(void *arg) {
         if (db_next_row(st)) {
             int att_id = (int)db_read_int(st, 0);
             int r_id = (int)db_read_int(st, 1);
+            active_exam_rid = r_id;
             char meta[128];
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", r_id, att_id);
             log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
-            /* Đồng bộ OFFLINE vào room_client_presence và giữ r_id trong danh sách broadcast */
+            /* Đồng bộ OFFLINE vào RAM g_presence và giữ r_id trong danh sách broadcast */
             if (presence_touch(r_id, cli->user_id, "OFFLINE", cli->ip_address) && off_cnt < 16) {
                 off_rids[off_cnt++] = r_id;
             }
         }
         db_close_stmt(st);
 
-        int extra_start = off_cnt;
-        sqlite3_stmt *pst = db_prepare(
-            "SELECT room_id FROM room_client_presence "
-            "WHERE user_id = ? AND connection_status = 'ONLINE' LIMIT 16;");
-        db_set_int(pst, 1, cli->user_id);
-        while (db_next_row(pst) && off_cnt < 16) {
-            off_rids[off_cnt++] = db_read_int(pst, 0);
-        }
-        db_close_stmt(pst);
-        for (int i = extra_start; i < off_cnt; i++) {
-            presence_touch(off_rids[i], cli->user_id, "OFFLINE", cli->ip_address);
-        }
+        off_cnt += presence_mark_user_offline(cli->user_id, active_exam_rid,
+                                              off_rids + off_cnt, 16 - off_cnt);
         pthread_mutex_unlock(&g_db_mutex);
 
         /* Đẩy sự kiện PRESENCE_UPDATED sau khi đã mở khóa g_db_mutex */

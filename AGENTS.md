@@ -4,13 +4,13 @@
 
 `mooc-clone` vận hành theo luồng 3 tầng qua TCP Socket tự thiết kế (**4 byte độ dài Big-Endian + payload JSON UTF-8 xử lý bằng Jansson `-ljansson`**, không HTTP; tối đa `MAX_FRAME_SIZE = 4 MiB`):
 
-- **Server C11 (`server/`):** đa luồng `pthread` (thread-per-client detached + timer thread 1 giây), lưu trữ SQLite3 WAL **schema v4** (12 bảng, 10 index, 1 trigger, `PRAGMA user_version = 4`), nhật ký thuần tệp (`logs/room_<roomId>.log` hoặc `logs/server.log` theo giờ Việt Nam `UTC+7`, dedup `event_id` bằng ring-buffer RAM 256 phần tử), băm mật khẩu OpenSSL `SHA256()`. Liên kết `-lsqlite3 -ljansson -lcrypto -pthread`, biên dịch `-Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L`. Luôn chạy từ thư mục `server/` (`cd server && make run`).
+- **Server C11 (`server/`):** đa luồng `pthread` (thread-per-client detached + timer thread 1 giây), lưu trữ SQLite3 WAL **schema v5** (11 bảng, 9 index, 1 trigger, `PRAGMA user_version = 5`), trạng thái hiện diện `ONLINE`/`OFFLINE` trong RAM (`g_presence[1024]`), nhật ký thuần tệp (`logs/room_<roomId>.log` hoặc `logs/server.log` theo giờ Việt Nam `UTC+7`, dedup `event_id` bằng ring-buffer RAM 256 phần tử), băm mật khẩu OpenSSL `SHA256()`. Liên kết `-lsqlite3 -ljansson -lcrypto -pthread`, biên dịch `-Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L`. Luôn chạy từ thư mục `server/` (`cd server && make run`).
 - **Client Native C11 (`client/native/`):** đơn luồng `select()` (không `pthread`), liên kết `-ljansson`, kết nối cố định `127.0.0.1:8080` (tự reconnect mỗi 2 giây khi rớt mạng), giao tiếp với Electron qua pipe `stdin`/`stdout` (`RPC <id> <msg_type> <byteLen>\n<json>` <-> `READY\n`, `RES <id> <1|0> <byteLen>\n<body>`, `PUSH <byteLen>\n<json>`).
 - **Desktop Client (`client/`):** Electron 45 (`.cjs`, `contextIsolation: true`, `nodeIntegration: false`) + React 19 + TypeScript 5 (`strict: true`) + Vite 5 + Tailwind CSS v4 + TanStack Query v5 + Zustand (`teacher` / `student`). Cầu nối `window.gatewayApi` dùng các kênh IPC `gateway:request`, `gateway:push`, `exam-session:{read,write,delete}` (`client/data/active_exam_session.json`) và `role-log:{append,write,read}` (`client/data/logs/{student,teacher}/*.txt`).
 
 ## Bản đồ Quy chuẩn (Context Pointers)
 
-- **Mã nguồn C11 (`.c`, `.h`):** tham chiếu `R1`–`R5` tại [CONVENTIONS.md](CONVENTIONS.md) (lưu ý: `CONVENTIONS.md` và một số snippet mẫu cũ còn nhắc `MsgBuf`/`ensure_column_exists()`; thực tế dự án hiện tại dùng Jansson JSON, `PRAGMA user_version = 4` và nhật ký thuần tệp).
+- **Mã nguồn C11 (`.c`, `.h`):** tham chiếu `R1`–`R5` tại [CONVENTIONS.md](CONVENTIONS.md) (lưu ý: `CONVENTIONS.md` và một số snippet mẫu cũ còn nhắc `MsgBuf`/`ensure_column_exists()`; thực tế dự án hiện tại dùng Jansson JSON, `PRAGMA user_version = 5` và nhật ký thuần tệp).
 - **Cài đặt và khởi chạy (Windows/WSL/Linux/LAN):** xem [README.md](README.md), [server/README.md](server/README.md), [client/README.md](client/README.md).
 - **Phân công & tổng hợp mã nguồn C:** xem [PHAN_CONG_CONG_VIEC.md](PHAN_CONG_CONG_VIEC.md) và [TONG_HOP_FILE_C_BACKEND.md](TONG_HOP_FILE_C_BACKEND.md).
 

@@ -14,7 +14,7 @@
 #include <time.h>
 
 /** Phiên bản schema SQLite yêu cầu; phải khớp với `PRAGMA user_version` trong `sql/schema.sql`. */
-#define DB_SCHEMA_VERSION 4
+#define DB_SCHEMA_VERSION 5
 
 /** Con trỏ kết nối SQLite toàn cục; mọi truy cập đa luồng phải giữ `g_db_mutex`. */
 extern sqlite3 *g_db;

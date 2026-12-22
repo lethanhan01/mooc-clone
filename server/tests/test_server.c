@@ -48,6 +48,7 @@ static void reset_test_log_dir(void) {
     }
     log_set_dir(TEST_LOG_DIR);
     log_reset_dedup_cache();
+    presence_reset_all();
 }
 
 /* Đếm số dòng chứa chuỗi needle trong tệp log phòng (room_id > 0) hoặc server.log (<= 0) */
@@ -985,10 +986,10 @@ static void test_db_schema_v2_constraints_and_version(void) {
     ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES (1, 1, 20);") != 0, "composite FK blocks option from another question");
     ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES (1, 1, 10);") == 0, "composite FK allows valid option");
 
-    /* Version mismatch check (user_version = 1) */
-    ASSERT_TRUE(db_run_sql("PRAGMA user_version = 1;") == 0, "downgrade version to 1");
+    /* Version mismatch check (user_version = 4 rejected by schema v5) */
+    ASSERT_TRUE(db_run_sql("PRAGMA user_version = 4;") == 0, "downgrade version to 4");
     db_close();
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == -1, "db_init rejects user_version = 1");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == -1, "db_init rejects user_version = 4");
     ASSERT_TRUE(g_db == NULL, "db_init closes g_db on mismatch");
     cleanup_tmp_db(tmp_db);
 
@@ -1447,12 +1448,8 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
                 "s1 connectionStatus ONLINE after ping");
     json_decref(req); json_decref(out); out = NULL;
 
-    sqlite3_stmt *hb_st = db_prepare(
-        "UPDATE room_client_presence SET last_seen_epoch = ? WHERE room_id = ? AND user_id = ?;");
-    db_set_int(hb_st, 1, (long long)(time(NULL) - 45));
-    db_set_int(hb_st, 2, rid);
-    db_set_int(hb_st, 3, s[1].user_id);
-    ASSERT_TRUE(db_run_and_close(hb_st) == 1, "backdate s1 heartbeat");
+    ASSERT_TRUE(presence_set_last_seen_for_test(rid, s[1].user_id, (long)(time(NULL) - 45)) == 1,
+                "backdate s1 heartbeat");
     auto_finish_expired_rooms();
 
     req = json_pack("{s:i}", "roomId", rid);
@@ -2373,7 +2370,7 @@ static void test_seed_sql_integrity(void) {
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answers;")) == 0, "0 seeded attempt_answers");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answer_options;")) == 0, "0 seeded attempt_answer_options");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='audit_logs';")) == 0, "audit_logs removed in v4");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_client_presence;")) == 0, "0 seeded presence");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='room_client_presence';")) == 0, "room_client_presence removed in v5");
 
     db_close();
     cleanup_tmp_db(tmp_db);
