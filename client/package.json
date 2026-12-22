@@ -10,7 +10,8 @@
     "desktop:open": "electron .",
     "type-check": "tsc --noEmit",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "generate:templates": "node scripts/generate-templates.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.35.1",

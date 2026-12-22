@@ -478,17 +478,93 @@ export async function downloadExcelFile(
 }
 
 /**
- * Tải xuống file Excel mẫu dùng cho nghiệp vụ nhập danh sách sinh viên.
+ * Đặc tả nguồn duy nhất (Single Source of Truth) cho một tệp Excel mẫu (`.xlsx`) trong hệ thống.
+ */
+export interface ExcelTemplateSpec {
+  filename: string
+  sheetName: string
+  headers: string[]
+  rows: string[][]
+  colWidths: number[]
+}
+
+/**
+ * Khóa định danh 3 bộ tệp mẫu tương ứng 1-1 với 3 nút tải mẫu trên giao diện.
+ */
+export type ExcelTemplateKey = 'students' | 'roomAssign' | 'questions'
+
+/**
+ * Bộ định nghĩa dữ liệu mẫu chuẩn dùng chung cho cả nút tải trên UI và script sinh `templates/*.xlsx`.
+ */
+export const EXCEL_TEMPLATES: Record<ExcelTemplateKey, ExcelTemplateSpec> = {
+  students: {
+    filename: 'mau-nhap-sinh-vien.xlsx',
+    sheetName: 'SinhVien',
+    headers: ['MSSV / Tên đăng nhập', 'Họ và tên', 'Email'],
+    rows: [
+      ['20236001', 'Lê Văn Cường', 'cuong.lv236001@sis.hust.edu.vn'],
+      ['20236002', 'Phạm Thị Dung', 'dung.pt236002@sis.hust.edu.vn'],
+      ['20236003', 'Hoàng Minh Đức', 'duc.hm236003@sis.hust.edu.vn'],
+      ['20236004', 'Vũ Ngọc Hà', 'ha.vn236004@sis.hust.edu.vn'],
+      ['20236005', 'Đặng Quốc Khánh', 'khanh.dq236005@sis.hust.edu.vn'],
+    ],
+    colWidths: [24, 28, 34],
+  },
+  roomAssign: {
+    filename: 'mau-phan-cong-sinh-vien.xlsx',
+    sheetName: 'PhanCongSinhVien',
+    headers: ['MSSV / Tên đăng nhập', 'Họ và tên', 'Email'],
+    rows: [
+      ['20235760', 'Nguyễn Văn A', 'a.nv235760@sis.hust.edu.vn'],
+      ['20235761', 'Trần Thị B', 'b.tt235761@sis.hust.edu.vn'],
+      ['20236006', 'Bùi Thị Lan', 'lan.bt236006@sis.hust.edu.vn'],
+      ['20236007', 'Ngô Tiến Minh', 'minh.nt236007@sis.hust.edu.vn'],
+      ['20236008', 'Đỗ Hải Nam', 'nam.dh236008@sis.hust.edu.vn'],
+    ],
+    colWidths: [24, 28, 34],
+  },
+  questions: {
+    filename: 'mau-nhap-cau-hoi.xlsx',
+    sheetName: 'CauHoi',
+    headers: ['Nội dung câu hỏi', 'Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D', 'Đáp án đúng', 'Độ khó', 'Chủ đề'],
+    rows: [
+      ['Giao thức nào hoạt động ở tầng Giao vận (Transport) đảm bảo truyền dữ liệu tin cậy?', 'TCP', 'UDP', 'IP', 'ICMP', 'A', 'EASY', 'Tầng Giao vận'],
+      ['Những giao thức nào sau đây thuộc tầng Ứng dụng (Application) trong mô hình TCP/IP?', 'HTTP', 'ARP', 'DNS', 'ICMP', 'A,C', 'MEDIUM', 'Tầng Ứng dụng'],
+      ['Cơ chế nào giúp TCP kiểm soát tắc nghẽn mạng (Congestion Control)?', 'Slow Start & AIMD', 'CSMA/CD', 'Token Ring', 'ARP Broadcast', 'A', 'HARD', 'Tầng Giao vận'],
+      ['Giao thức UDP có thiết lập kết nối bắt tay 3 bước trước khi gửi dữ liệu không?', 'Đúng', 'Sai', '', '', 'B', 'EASY', 'Tầng Giao vận'],
+      ['Các đặc điểm nào đúng với giao thức TCP?', 'Hướng kết nối', 'Đảm bảo thứ tự gói tin', 'Không có kiểm soát luồng', 'Có cơ chế truyền lại gói tin mất', 'A,B,D', 'Trung bình', 'Tầng Giao vận'],
+    ],
+    colWidths: [44, 24, 24, 24, 24, 16, 14, 20],
+  },
+}
+
+/**
+ * Tải xuống tệp Excel mẫu theo đặc tả `ExcelTemplateSpec`.
+ */
+function downloadTemplateSpec(spec: ExcelTemplateSpec, filename?: string): Promise<void> {
+  return downloadExcelFile(filename ?? spec.filename, spec.headers, spec.rows, {
+    sheetName: spec.sheetName,
+    colWidths: spec.colWidths,
+  })
+}
+
+/**
+ * Tải xuống file Excel mẫu dùng cho nghiệp vụ nhập danh sách sinh viên mới.
  *
  * @param filename - Tên file mẫu (mặc định `'mau-nhap-sinh-vien.xlsx'`).
  */
-export function downloadStudentSampleExcel(filename = 'mau-nhap-sinh-vien.xlsx'): Promise<void> {
-  return downloadExcelFile(
-    filename,
-    ['MSSV / Tên đăng nhập', 'Họ và tên', 'Email'],
-    [['SV001', 'Nguyễn Văn A', 'sv001@example.com']],
-    { sheetName: 'SinhVien', colWidths: [24, 28, 34] }
-  )
+export function downloadStudentSampleExcel(filename = EXCEL_TEMPLATES.students.filename): Promise<void> {
+  return downloadTemplateSpec(EXCEL_TEMPLATES.students, filename)
+}
+
+/**
+ * Tải xuống file Excel mẫu dùng cho nghiệp vụ phân công sinh viên vào phòng thi
+ * (trộn tài khoản đã có trong seed và tài khoản mới).
+ *
+ * @param filename - Tên file mẫu (mặc định `'mau-phan-cong-sinh-vien.xlsx'`).
+ */
+export function downloadRoomAssignSampleExcel(filename = EXCEL_TEMPLATES.roomAssign.filename): Promise<void> {
+  return downloadTemplateSpec(EXCEL_TEMPLATES.roomAssign, filename)
 }
 
 /**
@@ -497,17 +573,6 @@ export function downloadStudentSampleExcel(filename = 'mau-nhap-sinh-vien.xlsx')
  *
  * @param filename - Tên file mẫu (mặc định `'mau-nhap-cau-hoi.xlsx'`).
  */
-export function downloadQuestionSampleExcel(filename = 'mau-nhap-cau-hoi.xlsx'): Promise<void> {
-  return downloadExcelFile(
-    filename,
-    ['Nội dung câu hỏi', 'Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D', 'Đáp án đúng', 'Độ khó', 'Chủ đề'],
-    [
-      ['Giao thức nào hoạt động ở tầng Giao vận (Transport) đảm bảo truyền dữ liệu tin cậy?', 'TCP', 'UDP', 'IP', 'ICMP', 'A', 'EASY', 'Tầng Giao vận'],
-      ['Những giao thức nào sau đây thuộc tầng Ứng dụng (Application) trong mô hình TCP/IP?', 'HTTP', 'ARP', 'DNS', 'ICMP', 'A,C', 'MEDIUM', 'Tầng Ứng dụng'],
-      ['Cơ chế nào giúp TCP kiểm soát tắc nghẽn mạng (Congestion Control)?', 'Slow Start & AIMD', 'CSMA/CD', 'Token Ring', 'ARP Broadcast', 'A', 'HARD', 'Tầng Giao vận'],
-      ['Giao thức UDP có thiết lập kết nối bắt tay 3 bước trước khi gửi dữ liệu không?', 'Đúng', 'Sai', '', '', 'B', 'EASY', 'Tầng Giao vận'],
-      ['Các đặc điểm nào đúng với giao thức TCP?', 'Hướng kết nối', 'Đảm bảo thứ tự gói tin', 'Không có kiểm soát luồng', 'Có cơ chế truyền lại gói tin mất', 'A,B,D', 'Trung bình', 'Tầng Giao vận'],
-    ],
-    { sheetName: 'CauHoi', colWidths: [44, 24, 24, 24, 24, 16, 14, 20] }
-  )
+export function downloadQuestionSampleExcel(filename = EXCEL_TEMPLATES.questions.filename): Promise<void> {
+  return downloadTemplateSpec(EXCEL_TEMPLATES.questions, filename)
 }

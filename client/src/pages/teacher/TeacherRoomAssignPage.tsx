@@ -29,7 +29,7 @@ import { ExcelFileUpload } from '@/components/shared/ExcelFileUpload'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { SearchFilterBar } from '@/components/shared/SearchFilterBar'
 import { useAssignRoomStudentsMutation, useDeleteStudentMutation, useImportAssignRoomMutation, useRoomDetailQuery, useStudentsListQuery } from '@/api'
-import { downloadStudentSampleExcel, parseStudentExcelFile } from '@/utils/excel'
+import { downloadRoomAssignSampleExcel, parseStudentExcelFile } from '@/utils/excel'
 import { toast } from '@/utils/toast'
 import type { StudentExcelRow } from '@/types'
 
@@ -197,7 +197,7 @@ export default function TeacherRoomAssignPage() {
           hint="Cột: MSSV / Tên đăng nhập, Họ và tên, Email (không chấp nhận CSV). Tài khoản đã có sẽ gắn vào phòng; chưa có sẽ tạo mới."
           selectedFileName={fileName}
           fileError={fileError}
-          onDownloadTemplate={() => downloadStudentSampleExcel('mau-phan-cong-sinh-vien.xlsx')}
+          onDownloadTemplate={() => downloadRoomAssignSampleExcel()}
           onFileLoaded={handleExcelFile}
           onClearError={() => setFileError(null)}
           onError={(msg) => { setExcelRows([]); setFileName(''); setFileError(msg) }}
