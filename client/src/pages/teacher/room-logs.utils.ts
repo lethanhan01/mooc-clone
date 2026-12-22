@@ -86,15 +86,4 @@ export function filterLogLines(lines: string[], group: LogFilterGroup, query: st
   })
 }
 
-/**
- * Tải nội dung log dạng tệp văn bản thuần `.txt` trực tiếp từ trình duyệt/Electron mà không cần thư viện ngoài.
- */
-export function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.click()
-  URL.revokeObjectURL(url)
-}
+export { downloadTextFile } from '@/utils/student-exam-log'

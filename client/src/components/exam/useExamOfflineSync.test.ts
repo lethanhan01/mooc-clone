@@ -10,10 +10,11 @@
  * - Mock `@/utils/toast` để xác minh thông báo hiển thị đúng nội dung và đúng số lần.
  * - Sử dụng `useExamStore` THẬT (được reset ở `beforeEach`) để kiểm chứng thay đổi thực tế trong hàng đợi Zustand.
  */
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isOfflineConnectError, useExamOfflineSync } from './useExamOfflineSync'
-import { useExamStore } from '@/store'
+import { useAuthStore, useExamStore } from '@/store'
+import { readStudentExamLogLines } from '@/utils/student-exam-log'
 
 // Tập hàm giả (spy/mock) và biến giữ listener broadcast hiện tại để chủ động phát sự kiện trong test
 const mockNavigate = vi.fn()
@@ -260,5 +261,99 @@ describe('useExamOfflineSync', () => {
 
     expect(mockReportTabSwitch).toHaveBeenCalledWith(42, 'ts-42-evt1')
     expect(useExamStore.getState().pendingEvents).toEqual([])
+  })
+
+  it('logs NETWORK_DISCONNECTED, NETWORK_RECONNECTED, and SYNC_ANSWER_OK when enableClientLog is true', async () => {
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { userId: '10', username: 'sv01', email: 'sv01@hust.edu.vn', fullName: 'SV 01', roles: ['student'] },
+      isAuthenticated: true,
+      hasHydrated: true,
+    })
+    mockSubmitAnswer.mockResolvedValueOnce({ ok: true })
+
+    renderHook(() =>
+      useExamOfflineSync({
+        attemptId: 42,
+        resultUrlForAttempt: (id) => `/result/${id}`,
+        enableClientLog: true,
+      })
+    )
+
+    act(() => {
+      useExamStore.getState().queuePendingAnswer({ questionId: 12, selectedOptionId: 101 })
+      broadcastListener?.({ eventType: 'SERVER_DISCONNECTED', message: 'Mất kết nối TCP' })
+      broadcastListener?.({ eventType: 'SERVER_RECONNECTED' })
+    })
+
+    await waitFor(() => {
+      expect(mockSubmitAnswer).toHaveBeenCalledWith(42, { questionId: 12, selectedOptionId: 101 })
+    })
+
+    const lines = readStudentExamLogLines('sv01', 42)
+    expect(lines.some((l) => l.includes('] [NETWORK_DISCONNECTED] '))).toBe(true)
+    expect(lines.some((l) => l.includes('] [NETWORK_RECONNECTED] '))).toBe(true)
+    expect(lines.some((l) => l.includes('] [SYNC_ANSWER_OK] ') && l.includes('Q#12'))).toBe(true)
+  })
+
+  it('logs SYNC_ANSWER_FAIL and keeps pending answer when offline sync fails with network error', async () => {
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { userId: '10', username: 'sv01', email: 'sv01@hust.edu.vn', fullName: 'SV 01', roles: ['student'] },
+      isAuthenticated: true,
+      hasHydrated: true,
+    })
+    mockSubmitAnswer.mockRejectedValueOnce(new Error('Không thể kết nối đến server'))
+
+    renderHook(() =>
+      useExamOfflineSync({
+        attemptId: 42,
+        resultUrlForAttempt: (id) => `/result/${id}`,
+        enableClientLog: true,
+      })
+    )
+
+    act(() => {
+      useExamStore.getState().queuePendingAnswer({ questionId: 15, selectedOptionIds: [201, 202] })
+      broadcastListener?.({ eventType: 'SERVER_RECONNECTED' })
+    })
+
+    await waitFor(() => {
+      expect(mockSubmitAnswer).toHaveBeenCalledTimes(1)
+    })
+
+    const lines = readStudentExamLogLines('sv01', 42)
+    expect(lines.some((l) => l.includes('] [SYNC_ANSWER_FAIL] ') && l.includes('Q#15'))).toBe(true)
+    expect(useExamStore.getState().pendingSyncAnswers[15]).toEqual({ questionId: 15, selectedOptionIds: [201, 202] })
+  })
+
+  it('does not write any client log when enableClientLog is false (PRACTICE mode)', async () => {
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { userId: '10', username: 'sv01', email: 'sv01@hust.edu.vn', fullName: 'SV 01', roles: ['student'] },
+      isAuthenticated: true,
+      hasHydrated: true,
+    })
+    mockSubmitAnswer.mockResolvedValueOnce({ ok: true })
+
+    renderHook(() =>
+      useExamOfflineSync({
+        attemptId: 42,
+        resultUrlForAttempt: (id) => `/result/${id}`,
+        enableClientLog: false,
+      })
+    )
+
+    act(() => {
+      useExamStore.getState().queuePendingAnswer({ questionId: 12, selectedOptionId: 101 })
+      broadcastListener?.({ eventType: 'SERVER_DISCONNECTED', message: 'Mất kết nối' })
+      broadcastListener?.({ eventType: 'SERVER_RECONNECTED' })
+    })
+
+    await waitFor(() => {
+      expect(mockSubmitAnswer).toHaveBeenCalledTimes(1)
+    })
+
+    expect(readStudentExamLogLines('sv01', 42)).toEqual([])
   })
 })

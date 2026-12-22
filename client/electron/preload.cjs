@@ -74,4 +74,21 @@ contextBridge.exposeInMainWorld('gatewayApi', {
    * @returns {boolean} `true` nếu xóa thành công (hoặc file không tồn tại), `false` nếu lỗi.
    */
   deleteSessionFile: () => ipcRenderer.sendSync('exam-session:delete'),
+
+  /**
+   * Nối đồng bộ 1 dòng log bài làm vào tệp `.txt` cục bộ (`client/data/exam_logs/<logKey>.txt`).
+   *
+   * @param {string} logKey Khóa tệp hợp lệ (chỉ gồm `[a-zA-Z0-9._-]`).
+   * @param {string} line Dòng log văn bản thuần.
+   * @returns {boolean} `true` nếu ghi thành công, `false` nếu khóa không hợp lệ hoặc lỗi I/O.
+   */
+  appendExamLog: (logKey, line) => ipcRenderer.sendSync('exam-log:append', logKey, line),
+
+  /**
+   * Đọc đồng bộ nội dung tệp `.txt` nhật ký bài làm của một lượt thi.
+   *
+   * @param {string} logKey Khóa tệp hợp lệ.
+   * @returns {string | null} Nội dung tệp log hoặc `null` nếu chưa tồn tại.
+   */
+  readExamLog: (logKey) => ipcRenderer.sendSync('exam-log:read', logKey),
 })

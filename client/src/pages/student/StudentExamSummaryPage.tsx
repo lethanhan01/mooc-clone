@@ -20,6 +20,7 @@ import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading } from '@/components/ui/Typography'
 import { AutoGradedScoreCard, InfoRow, useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
+import { StudentAttemptLogPanel } from '@/components/exam/StudentAttemptLogPanel'
 import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
 import { useExamStore, useAuthStore } from '@/store'
 import { formatDateTime } from '@/utils/date'
@@ -34,7 +35,7 @@ import { formatDateTime } from '@/utils/date'
 export default function StudentExamSummaryPage() {
   // Lấy `roomId` từ URL (`:roomId` có thể là số ID phòng hoặc chuỗi `'PRACTICE'`)
   const { roomId = '' } = useParams()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   // Lấy `activeAttemptId` và `clearSession` từ Zustand `useExamStore`
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
@@ -53,11 +54,21 @@ export default function StudentExamSummaryPage() {
   useClearCompletedExamSession(result)
 
   // Kiểm tra chế độ luyện tập và tình trạng đóng phòng để quyết định hiện nút "Làm lại bài luyện tập"
-  const isPractice = result?.mode === 'PRACTICE' || room?.mode === 'PRACTICE'
+  const isPractice = result?.mode === 'PRACTICE' || room?.mode === 'PRACTICE' || roomId === 'PRACTICE'
   const isRoomClosed = room?.status?.toUpperCase() === 'ENDED' || room?.status?.toUpperCase() === 'CANCELLED'
   const title = room?.name ?? result?.roomName ?? 'Bài thi'
   // Ưu tiên hiển thị thời điểm nộp bài từ server; nếu chưa có thì hiển thị thời điểm hiện tại trên máy
   const reportAt = result?.submittedAt ? formatDateTime(new Date(result.submittedAt)) : formatDateTime(new Date())
+  const canViewClientLog = !isPractice && Boolean(numericAttempt)
+  const activeTab: 'summary' | 'logs' = canViewClientLog && searchParams.get('tab') === 'logs' ? 'logs' : 'summary'
+  const logUsername = result?.username ?? user?.username ?? ''
+
+  function switchTab(next: 'summary' | 'logs') {
+    const nextParams = new URLSearchParams(searchParams)
+    if (next === 'logs') nextParams.set('tab', 'logs')
+    else nextParams.delete('tab')
+    setSearchParams(nextParams, { replace: true })
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -76,27 +87,58 @@ export default function StudentExamSummaryPage() {
         </ButtonLink>
       </header>
 
-      {/* Bảng 1: Thông tin định danh thí sinh và tên bài thi */}
-      <Card as="section" className="overflow-hidden border border-line-subtle bg-surface-card p-0 shadow-none">
-        <Heading level={2} className="border-b border-line-subtle bg-surface-sunken px-3 py-2 text-sm font-bold text-action-primary">
-          Thông tin
-        </Heading>
-        <InfoRow label="Họ tên" value={result?.displayName ?? user?.fullName ?? '—'} />
-        <InfoRow label="Tên tài khoản" value={result?.username ?? user?.username ?? '—'} />
-        <InfoRow label="Email" value={user?.email || '—'} />
-        <InfoRow label="Bài thi" value={title} />
-      </Card>
+      {canViewClientLog ? (
+        <div role="tablist" aria-label="Chế độ xem số liệu bài làm" className="flex flex-wrap gap-2 border-b border-line-subtle pb-3">
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'summary'}
+            size="sm"
+            variant={activeTab === 'summary' ? 'primary' : 'outline'}
+            onClick={() => switchTab('summary')}
+          >
+            Số liệu
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'logs'}
+            size="sm"
+            variant={activeTab === 'logs' ? 'primary' : 'outline'}
+            onClick={() => switchTab('logs')}
+          >
+            Nhật ký bài làm
+          </Button>
+        </div>
+      ) : null}
 
-      {/* Bảng 2: Số liệu chấm tự động (hiển thị điểm thang 10, %, tổng câu, câu đã trả lời và câu đúng) */}
-      <AutoGradedScoreCard result={result} isLoading={isLoading} showScoreRow />
+      {activeTab === 'logs' && numericAttempt ? (
+        <StudentAttemptLogPanel username={logUsername} attemptId={numericAttempt} />
+      ) : (
+        <>
+          {/* Bảng 1: Thông tin định danh thí sinh và tên bài thi */}
+          <Card as="section" className="overflow-hidden border border-line-subtle bg-surface-card p-0 shadow-none">
+            <Heading level={2} className="border-b border-line-subtle bg-surface-sunken px-3 py-2 text-sm font-bold text-action-primary">
+              Thông tin
+            </Heading>
+            <InfoRow label="Họ tên" value={result?.displayName ?? user?.fullName ?? '—'} />
+            <InfoRow label="Tên tài khoản" value={result?.username ?? user?.username ?? '—'} />
+            <InfoRow label="Email" value={user?.email || '—'} />
+            <InfoRow label="Bài thi" value={title} />
+          </Card>
 
-      {/* Bảng 3: Thời điểm ghi nhận báo cáo (ưu tiên `result.submittedAt`) */}
-      <Card as="section" className="overflow-hidden border border-line-subtle bg-surface-card p-0 shadow-none">
-        <Heading level={2} className="border-b border-line-subtle bg-surface-sunken px-3 py-2 text-sm font-bold text-action-primary">
-          Ngày giờ báo cáo
-        </Heading>
-        <InfoRow label="Thời điểm" value={reportAt} />
-      </Card>
+          {/* Bảng 2: Số liệu chấm tự động (hiển thị điểm thang 10, %, tổng câu, câu đã trả lời và câu đúng) */}
+          <AutoGradedScoreCard result={result} isLoading={isLoading} showScoreRow />
+
+          {/* Bảng 3: Thời điểm ghi nhận báo cáo (ưu tiên `result.submittedAt`) */}
+          <Card as="section" className="overflow-hidden border border-line-subtle bg-surface-card p-0 shadow-none">
+            <Heading level={2} className="border-b border-line-subtle bg-surface-sunken px-3 py-2 text-sm font-bold text-action-primary">
+              Ngày giờ báo cáo
+            </Heading>
+            <InfoRow label="Thời điểm" value={reportAt} />
+          </Card>
+        </>
+      )}
 
       {/* Chân trang: nút xem chi tiết đáp án, làm lại bài luyện tập và quay về trang chủ học sinh */}
       <footer className="flex flex-wrap gap-3">

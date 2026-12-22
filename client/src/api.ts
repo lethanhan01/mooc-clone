@@ -68,6 +68,8 @@ export interface GatewayApi {
   readSessionFile: () => string | null
   writeSessionFile: (jsonText: string) => boolean
   deleteSessionFile: () => boolean
+  appendExamLog?: (logKey: string, line: string) => boolean
+  readExamLog?: (logKey: string) => string | null
 }
 
 // Mở rộng kiểu toàn cục `Window` để TypeScript hiểu `window.gatewayApi`

@@ -5,11 +5,7 @@
  * lọc trực tiếp trên mảng chuỗi và xuất `.txt` không cần component nặng cho từng dòng.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Search } from 'lucide-react'
-import { Button } from '@/components/ui/Button'
-import { Input } from '@/components/ui/Input'
-import { Select } from '@/components/ui/Select'
-import { Text } from '@/components/ui/Typography'
+import { PlainTextLogViewer } from '@/components/shared/PlainTextLogViewer'
 import { gatewayClient, roomService } from '@/api'
 import {
   downloadTextFile,
@@ -157,75 +153,26 @@ export function TeacherRoomLogsPanel({
   }
 
   return (
-    <section aria-label="Nhật ký phòng thi" className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="w-full sm:w-80">
-            <Input
-              id="room-logs-search"
-              aria-label="Lọc nhanh log theo từ khóa"
-              placeholder="Lọc theo tên SV, IP, sự kiện, chi tiết..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              leftIcon={<Search size={14} />}
-              className="h-9"
-            />
-          </div>
-          <div className="w-full sm:w-64">
-            <Select
-              ariaLabel="Lọc theo nhóm sự kiện"
-              size="sm"
-              value={group}
-              onValueChange={(v) => setGroup(v as LogFilterGroup)}
-              options={LOG_FILTER_OPTIONS}
-            />
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <Text size="xs" tone="muted" className="font-mono whitespace-nowrap">
-            {filteredLines.length}/{lines.length} dòng
-          </Text>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={filteredLines.length === 0}
-            leftIcon={<Download size={14} />}
-            onClick={handleDownloadTxt}
-          >
-            Tải .txt
-          </Button>
-        </div>
-      </div>
-
-      {errorMessage ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-status-danger-border bg-status-danger-bg px-3 py-2 text-xs text-status-danger-fg"
-        >
-          <span>{errorMessage}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => void syncLogs(roomId, runIdRef.current)}>
-            Thử lại
-          </Button>
-        </div>
-      ) : null}
-
-      {isInitialLoading && lines.length === 0 ? (
-        <Text size="sm" tone="muted" className="rounded-xl border border-line-subtle bg-surface-card p-4">
-          Đang tải nhật ký phòng thi...
-        </Text>
-      ) : filteredLines.length === 0 ? (
-        <Text size="sm" tone="muted" className="rounded-xl border border-line-subtle bg-surface-card p-4">
-          {lines.length === 0 ? 'Chưa có sự kiện nào được ghi nhận cho phòng thi này.' : 'Không có dòng log khớp bộ lọc.'}
-        </Text>
-      ) : (
-        <pre
-          data-testid="room-logs-pre"
-          className="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line-subtle bg-surface-card p-3 font-mono text-xs leading-5 text-fg-primary"
-        >
-          {filteredText}
-        </pre>
-      )}
-    </section>
+    <PlainTextLogViewer
+      sectionAriaLabel="Nhật ký phòng thi"
+      searchInputId="room-logs-search"
+      searchPlaceholder="Lọc theo tên SV, IP, sự kiện, chi tiết..."
+      query={query}
+      onQueryChange={setQuery}
+      filterGroup={group}
+      onFilterGroupChange={(v) => setGroup(v as LogFilterGroup)}
+      filterOptions={LOG_FILTER_OPTIONS}
+      totalCount={lines.length}
+      filteredCount={filteredLines.length}
+      filteredText={filteredText}
+      onDownload={handleDownloadTxt}
+      isLoading={isInitialLoading}
+      loadingMessage="Đang tải nhật ký phòng thi..."
+      errorMessage={errorMessage}
+      onRetry={() => void syncLogs(roomId, runIdRef.current)}
+      emptyMessage="Chưa có sự kiện nào được ghi nhận cho phòng thi này."
+      noMatchMessage="Không có dòng log khớp bộ lọc."
+      preTestId="room-logs-pre"
+    />
   )
 }

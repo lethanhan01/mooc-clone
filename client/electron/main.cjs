@@ -371,6 +371,57 @@ ipcMain.on('exam-session:delete', (ev) => {
   }
 })
 
+// Thư mục lưu tệp nhật ký bài làm cục bộ (.txt, append-only) cho từng lượt thi của sinh viên.
+const EXAM_LOGS_DIR = path.join(__dirname, '..', 'data', 'exam_logs')
+const SAFE_LOG_KEY_RE = /^[a-zA-Z0-9._-]{1,120}$/
+
+/**
+ * Kiểm tra whitelist khóa tệp log và trả đường dẫn `.txt` an toàn bên trong `client/data/exam_logs/`.
+ *
+ * @param {unknown} logKey Khóa tệp do Renderer truyền lên.
+ * @returns {string | null} Đường dẫn tuyệt đối hợp lệ hoặc `null` nếu khóa không an toàn.
+ */
+function resolveExamLogPath(logKey) {
+  if (typeof logKey !== 'string' || !SAFE_LOG_KEY_RE.test(logKey)) return null
+  return path.join(EXAM_LOGS_DIR, `${logKey}.txt`)
+}
+
+/**
+ * Handler IPC đồng bộ `exam-log:append`: nối 1 dòng nhật ký thuần vào tệp `.txt` của lượt thi.
+ * Không bị xóa khi nộp bài hay đăng xuất để phục vụ truy vết và đối chiếu điểm sau thi.
+ */
+ipcMain.on('exam-log:append', (ev, logKey, line) => {
+  try {
+    const filePath = resolveExamLogPath(logKey)
+    if (!filePath || typeof line !== 'string' || !line.trim()) {
+      ev.returnValue = false
+      return
+    }
+    fs.mkdirSync(EXAM_LOGS_DIR, { recursive: true })
+    const cleanLine = line.replace(/[\r\n]+/g, ' ').trim()
+    fs.appendFileSync(filePath, `${cleanLine}\n`, 'utf8')
+    ev.returnValue = true
+  } catch {
+    ev.returnValue = false
+  }
+})
+
+/**
+ * Handler IPC đồng bộ `exam-log:read`: đọc toàn bộ nội dung tệp `.txt` nhật ký lượt thi.
+ */
+ipcMain.on('exam-log:read', (ev, logKey) => {
+  try {
+    const filePath = resolveExamLogPath(logKey)
+    if (!filePath || !fs.existsSync(filePath)) {
+      ev.returnValue = null
+      return
+    }
+    ev.returnValue = fs.readFileSync(filePath, 'utf8')
+  } catch {
+    ev.returnValue = null
+  }
+})
+
 /**
  * Handler IPC bất đồng bộ `gateway:request`: cầu nối chuyển tiếp RPC từ Renderer
  * sang hàm `sendAgentRequest()` để nói chuyện với Client Native C và Server C.
