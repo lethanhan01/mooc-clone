@@ -28,7 +28,10 @@ describe('formatLogLineToVnTime', () => {
     ).toBe('[2026-12-23 03:30:05] [SUBMIT_EXAM] Tran B | 10.0.0.2 | ok=1')
   })
 
-  it('returns the original line safely when timestamp is invalid or missing brackets', () => {
+  it('returns already-VN lines and invalid lines safely without double shifting', () => {
+    expect(
+      formatLogLineToVnTime('[2026-12-22 15:15:30] [TAB_SWITCH] Nguyen Van A | 127.0.0.1 | roomId=42')
+    ).toBe('[2026-12-22 15:15:30] [TAB_SWITCH] Nguyen Van A | 127.0.0.1 | roomId=42')
     expect(formatLogLineToVnTime('[not-a-date] [TAB_SWITCH] A | 127.0.0.1 | -')).toBe(
       '[not-a-date] [TAB_SWITCH] A | 127.0.0.1 | -'
     )

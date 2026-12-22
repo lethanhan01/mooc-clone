@@ -1,8 +1,8 @@
 /**
  * @file student-exam-log.ts
- * @description Tiện ích ghi/đọc/lọc nhật ký bài làm sinh viên tại client theo chuẩn ISO UTC trên đĩa
- * (`[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <username> | CLIENT | <detail>`) và đổi sang giờ VN (`UTC+7`)
- * khi hiển thị trên UI. Lưu cục bộ tại `client/data/logs/student/` qua Electron IPC, fallback `localStorage`.
+ * @description Tiện ích ghi/đọc/lọc nhật ký bài làm sinh viên tại client theo giờ Việt Nam (`UTC+7`)
+ * (`[YYYY-MM-DD HH:mm:ss] [ACTION] <username> | CLIENT | <detail>`), đồng nhất với Server C11 và UI.
+ * Lưu cục bộ tại `client/data/logs/student/` qua Electron IPC, fallback `localStorage`.
  */
 import type { AttemptQuestionResponse, SubmitAnswerRequest } from '@/types'
 
@@ -88,15 +88,15 @@ export function buildStudentExamLogKey(
 }
 
 /**
- * Định dạng mốc thời gian chuẩn ISO-8601 UTC `YYYY-MM-DDTHH:mm:ssZ` đồng nhất với Server C11.
+ * Định dạng mốc thời gian theo giờ Việt Nam (`UTC+7`, `YYYY-MM-DD HH:mm:ss`) đồng nhất với Server C11.
  */
-export function formatUtcLogTimestamp(date: Date = new Date()): string {
-  return `${date.toISOString().slice(0, 19)}Z`
+export function formatVnLogTimestamp(date: Date = new Date()): string {
+  return new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ')
 }
 
 /**
- * Quy đổi tiền tố thời gian ISO UTC `[2026-12-22T08:15:30Z]` sang giờ Việt Nam `[2026-12-22 15:15:30]`.
- * Trả nguyên dòng nếu chuỗi không đúng định dạng ISO UTC để tránh crash UI.
+ * Quy đổi tiền tố thời gian ISO UTC cũ `[2026-12-22T08:15:30Z]` sang giờ Việt Nam `[2026-12-22 15:15:30]`.
+ * Trả nguyên dòng nếu đã là giờ VN `[YYYY-MM-DD HH:mm:ss]` hoặc không đúng định dạng ISO UTC.
  */
 export function formatLogLineToVnTime(line: string): string {
   if (!line.startsWith('[')) return line
@@ -111,8 +111,8 @@ export function formatLogLineToVnTime(line: string): string {
 }
 
 /**
- * Định dạng 1 dòng log text thuần chuẩn ISO UTC:
- * `[YYYY-MM-DDTHH:mm:ssZ] [ACTION] <username> | CLIENT | <detail>`.
+ * Định dạng 1 dòng log text thuần theo giờ Việt Nam (`UTC+7`):
+ * `[YYYY-MM-DD HH:mm:ss] [ACTION] <username> | CLIENT | <detail>`.
  */
 export function formatStudentExamLogLine(params: {
   action: StudentExamLogAction
@@ -122,7 +122,7 @@ export function formatStudentExamLogLine(params: {
 }): string {
   const actor = flattenSingleLine(params.username) || 'student'
   const detail = flattenSingleLine(params.detail) || '-'
-  return `[${formatUtcLogTimestamp(params.now)}] [${params.action}] ${actor} | CLIENT | ${detail}`
+  return `[${formatVnLogTimestamp(params.now)}] [${params.action}] ${actor} | CLIENT | ${detail}`
 }
 
 /**
