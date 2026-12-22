@@ -2171,6 +2171,110 @@ static void test_room_end_grading_all_cases(void) {
     printf("[PASS] test_room_end_grading_all_cases\n");
 }
 
+/* Kiểm tra toàn vẹn sql/seed.sql: FK, tài khoản đăng nhập thật, 1 kỳ hiện tại,
+ * bank 1-1 đủ SINGLE/MULTI & EASY/MEDIUM/HARD, và 0 dữ liệu phòng/lượt/log rác. */
+static void test_seed_sql_integrity(void) {
+    const char *tmp_db = "/tmp/mooc_test_seed_clean.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init for seed");
+
+    FILE *f = fopen("sql/seed.sql", "rb");
+    ASSERT_TRUE(f != NULL, "open sql/seed.sql");
+    ASSERT_TRUE(fseek(f, 0, SEEK_END) == 0, "fseek end seed.sql");
+    long fsz = ftell(f);
+    ASSERT_TRUE(fsz > 0, "seed.sql non-empty");
+    rewind(f);
+    char *sql = malloc((size_t)fsz + 1);
+    ASSERT_TRUE(sql != NULL, "malloc seed.sql");
+    size_t rd = fread(sql, 1, (size_t)fsz, f);
+    sql[rd] = '\0';
+    fclose(f);
+
+    int rc = db_run_sql(sql);
+    free(sql);
+    ASSERT_TRUE(rc == 0, "execute sql/seed.sql cleanly");
+
+    /* 1. Khóa ngoại và phiên bản schema */
+    ASSERT_TRUE(db_get_user_version() == DB_SCHEMA_VERSION, "seed DB schema v3");
+    sqlite3_stmt *fk = db_prepare("PRAGMA foreign_key_check;");
+    ASSERT_TRUE(db_next_row(fk) == 0, "0 foreign key violations in seed.sql");
+    db_close_stmt(fk);
+
+    /* 2. Tài khoản nền hợp lệ & đăng nhập thực tế qua handle_auth_login */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM users;")) == 7, "7 seeded users");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM semesters WHERE is_current = 1;")) == 1,
+                "exactly 1 current semester");
+
+    ClientSession cli;
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+    const char *creds[5][2] = {
+        { "admin", "admin" },
+        { "teacher_le", "password123" },
+        { "teacher", "123456" },
+        { "student_alice", "password123" },
+        { "20235760", "123456" },
+    };
+    for (int i = 0; i < 5; i++) {
+        init_client(&cli);
+        req = json_pack("{s:s, s:s}", "usernameOrEmail", creds[i][0], "password", creds[i][1]);
+        ASSERT_TRUE(handle_auth_login(&cli, req, &out, err, sizeof(err)) == 1, "seed user login succeeds");
+        json_decref(req);
+        json_decref(out);
+        out = NULL;
+    }
+
+    /* 3. Quan hệ 1-1 môn/ngân hàng & câu hỏi đúng môn, đủ loại và độ khó */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM subjects;")) == 5, "5 subjects");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM question_banks;")) == 5, "5 banks");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM questions WHERE status = 'ACTIVE' AND bank_id IS NOT NULL;")) == 25,
+                "25 active questions attached to banks");
+
+    /* Mỗi ngân hàng (1..5) đều có >= 4 câu, đủ EASY/MEDIUM/HARD và có >= 1 MULTIPLE_CHOICE */
+    for (int bid = 1; bid <= 5; bid++) {
+        sqlite3_stmt *qst = db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
+        db_set_int(qst, 1, bid);
+        ASSERT_TRUE(db_get_int_and_close(qst) >= 4, "each bank has >= 4 active questions");
+
+        qst = db_prepare("SELECT COUNT(DISTINCT difficulty) FROM questions WHERE bank_id = ? AND status = 'ACTIVE';");
+        db_set_int(qst, 1, bid);
+        ASSERT_TRUE(db_get_int_and_close(qst) == 3, "each bank covers EASY/MEDIUM/HARD");
+
+        qst = db_prepare("SELECT COUNT(*) FROM questions WHERE bank_id = ? AND question_type = 'MULTIPLE_CHOICE';");
+        db_set_int(qst, 1, bid);
+        ASSERT_TRUE(db_get_int_and_close(qst) >= 1, "each bank has >= 1 MULTIPLE_CHOICE question");
+    }
+
+    /* Mọi câu đều có 2..8 phương án; SINGLE đúng 1 đáp án đúng; MULTI >= 2 đáp án đúng */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions q WHERE "
+        "(SELECT COUNT(*) FROM question_options o WHERE o.question_id = q.id) NOT BETWEEN 2 AND 8;")) == 0,
+        "all questions have 2..8 options");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions q WHERE q.question_type = 'SINGLE_CHOICE' AND "
+        "(SELECT SUM(o.is_correct) FROM question_options o WHERE o.question_id = q.id) != 1;")) == 0,
+        "all SINGLE_CHOICE have exactly 1 correct option");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM questions q WHERE q.question_type = 'MULTIPLE_CHOICE' AND "
+        "(SELECT SUM(o.is_correct) FROM question_options o WHERE o.question_id = q.id) < 2;")) == 0,
+        "all MULTIPLE_CHOICE have >= 2 correct options");
+
+    /* 4. Dữ liệu giao dịch sạch hoàn toàn (0 phòng thi, 0 lượt thi, 0 log, 0 presence giả) */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_rooms;")) == 0, "0 seeded exam_rooms");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_members;")) == 0, "0 seeded room_members");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_attempts;")) == 0, "0 seeded exam_attempts");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answers;")) == 0, "0 seeded attempt_answers");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM attempt_answer_options;")) == 0, "0 seeded attempt_answer_options");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM audit_logs;")) == 0, "0 seeded audit_logs");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM room_client_presence;")) == 0, "0 seeded presence");
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_seed_sql_integrity\n");
+}
+
 /* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
 /* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ suite       */
@@ -2191,6 +2295,7 @@ int main(void) {
     test_business_modules_and_timer();
     test_per_question_grading_and_submit_modes();
     test_room_end_grading_all_cases();
+    test_seed_sql_integrity();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;
 }

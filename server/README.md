@@ -9,8 +9,8 @@ server/
 |-- Makefile                # Biên dịch tường minh -> server/build/
 |-- include/                # 5 file header (.h) giữ phẳng
 |-- sql/
-|   |-- schema.sql          # Khởi tạo 12 bảng SQLite3 (v1) và tài khoản admin
-|   `-- seed.sql            # Dữ liệu mẫu đã migrate sang schema v1
+|   |-- schema.sql          # Khởi tạo 13 bảng SQLite3 (v3) và tài khoản admin
+|   `-- seed.sql            # Dữ liệu nền sạch (tài khoản, học kỳ, môn/bank, 25 câu hỏi)
 |-- src/
 |   |-- core/               # main.c, protocol.c, db.c, session.c, router.c
 |   |-- auth/               # auth_crypto.c, auth_account.c, student_admin.c
@@ -37,8 +37,8 @@ Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `d
 
 ```bash
 make all                    # Biên dịch -> build/exam_server
-make test                   # Biên dịch và chạy 3/3 unit test -> build/unit_tests
-make seed                   # Tái tạo data/exam_system.db (schema v1 + dữ liệu mẫu)
+make test                   # Biên dịch và chạy toàn bộ unit test -> build/unit_tests
+make seed                   # Tái tạo data/exam_system.db (schema v3 + dữ liệu nền sạch)
 make run                    # Chạy server trên cổng 8080 (./build/exam_server 8080)
 ./build/exam_server 18080   # Chạy server trên cổng tùy chọn
 make clean                  # Xóa toàn bộ thư mục build/

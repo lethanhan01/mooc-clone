@@ -1,6 +1,6 @@
 # ============================================================================
 # Makefile cho máy chủ thi trực tuyến C11 (IT4062 - Lập trình mạng)
-# Chức năng chính: biên dịch exam_server, chạy unit test, seed DB v2 và dọn rác
+# Chức năng chính: biên dịch exam_server, chạy unit test, seed DB v3 và dọn rác
 # Luôn chạy từ thư mục server/, ví dụ: make all && make test, make seed, make run
 # ============================================================================
 
@@ -96,13 +96,13 @@ $(OBJ_DIR)/%.o: %.c
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
-# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v2 + dữ liệu mẫu
+# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v3 + dữ liệu nền sạch
 # Cảnh báo: lệnh này làm mất dữ liệu hiện có trong server/data/exam_system.db
 #   1. Tạo thư mục data/ nếu chưa có
 #   2. Xóa tệp .db, .db-wal, .db-shm để tránh lệch dữ liệu journal cũ
 #   3. Bật chế độ WAL (cho phép đọc/ghi đồng thời) và kiểm tra khóa ngoại
-#   4. Nạp sql/schema.sql (12 bảng, index, trigger, user_version = 2)
-#   5. Nạp sql/seed.sql (tài khoản demo, môn học, 20 câu hỏi, phòng thi, lượt thi mẫu)
+#   4. Nạp sql/schema.sql (13 bảng, index, trigger, user_version = 3)
+#   5. Nạp sql/seed.sql (tài khoản demo, 3 học kỳ, 5 môn/bank 1-1, 25 câu hỏi sạch)
 #      (ưu tiên CLI sqlite3; tự fallback sang python3 tích hợp sẵn nếu chưa cài sqlite3 CLI)
 seed:
 	@mkdir -p data
