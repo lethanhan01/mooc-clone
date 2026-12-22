@@ -13,6 +13,9 @@
  */
 import { readSheet } from 'read-excel-file/universal'
 import writeXlsxFile, { type Row, type Value } from 'write-excel-file/universal'
+import studentTemplateUrl from '../../templates/mau-nhap-sinh-vien.xlsx?url'
+import roomAssignTemplateUrl from '../../templates/mau-phan-cong-sinh-vien.xlsx?url'
+import questionTemplateUrl from '../../templates/mau-nhap-cau-hoi.xlsx?url'
 import type {
   CreateQuestionRequest,
   DifficultyLevel,
@@ -478,36 +481,40 @@ export async function downloadExcelFile(
 }
 
 /**
- * Tải xuống file Excel mẫu dùng cho nghiệp vụ nhập danh sách sinh viên.
- *
- * @param filename - Tên file mẫu (mặc định `'mau-nhap-sinh-vien.xlsx'`).
+ * Kích hoạt tải xuống trực tiếp một tệp tĩnh (`.xlsx`) được đóng gói cùng Client.
  */
-export function downloadStudentSampleExcel(filename = 'mau-nhap-sinh-vien.xlsx'): Promise<void> {
-  return downloadExcelFile(
-    filename,
-    ['MSSV / Tên đăng nhập', 'Họ và tên', 'Email'],
-    [['SV001', 'Nguyễn Văn A', 'sv001@example.com']],
-    { sheetName: 'SinhVien', colWidths: [24, 28, 34] }
-  )
+function downloadStaticFile(url: string, filename: string): void {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
 }
 
 /**
- * Tải xuống file Excel mẫu câu hỏi (gồm đầy đủ mẫu đơn lựa chọn, nhiều lựa chọn, câu Đúng/Sai 2 phương án
- * và độ khó tiếng Việt `'Trung bình'`).
+ * Tải xuống tệp Excel mẫu dùng cho nghiệp vụ nhập danh sách sinh viên mới.
  *
- * @param filename - Tên file mẫu (mặc định `'mau-nhap-cau-hoi.xlsx'`).
+ * @param filename - Tên file tải về (mặc định `'mau-nhap-sinh-vien.xlsx'`).
  */
-export function downloadQuestionSampleExcel(filename = 'mau-nhap-cau-hoi.xlsx'): Promise<void> {
-  return downloadExcelFile(
-    filename,
-    ['Nội dung câu hỏi', 'Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D', 'Đáp án đúng', 'Độ khó', 'Chủ đề'],
-    [
-      ['Giao thức nào hoạt động ở tầng Giao vận (Transport) đảm bảo truyền dữ liệu tin cậy?', 'TCP', 'UDP', 'IP', 'ICMP', 'A', 'EASY', 'Tầng Giao vận'],
-      ['Những giao thức nào sau đây thuộc tầng Ứng dụng (Application) trong mô hình TCP/IP?', 'HTTP', 'ARP', 'DNS', 'ICMP', 'A,C', 'MEDIUM', 'Tầng Ứng dụng'],
-      ['Cơ chế nào giúp TCP kiểm soát tắc nghẽn mạng (Congestion Control)?', 'Slow Start & AIMD', 'CSMA/CD', 'Token Ring', 'ARP Broadcast', 'A', 'HARD', 'Tầng Giao vận'],
-      ['Giao thức UDP có thiết lập kết nối bắt tay 3 bước trước khi gửi dữ liệu không?', 'Đúng', 'Sai', '', '', 'B', 'EASY', 'Tầng Giao vận'],
-      ['Các đặc điểm nào đúng với giao thức TCP?', 'Hướng kết nối', 'Đảm bảo thứ tự gói tin', 'Không có kiểm soát luồng', 'Có cơ chế truyền lại gói tin mất', 'A,B,D', 'Trung bình', 'Tầng Giao vận'],
-    ],
-    { sheetName: 'CauHoi', colWidths: [44, 24, 24, 24, 24, 16, 14, 20] }
-  )
+export function downloadStudentSampleExcel(filename = 'mau-nhap-sinh-vien.xlsx'): void {
+  downloadStaticFile(studentTemplateUrl, filename)
+}
+
+/**
+ * Tải xuống tệp Excel mẫu dùng cho nghiệp vụ phân công sinh viên vào phòng thi.
+ *
+ * @param filename - Tên file tải về (mặc định `'mau-phan-cong-sinh-vien.xlsx'`).
+ */
+export function downloadRoomAssignSampleExcel(filename = 'mau-phan-cong-sinh-vien.xlsx'): void {
+  downloadStaticFile(roomAssignTemplateUrl, filename)
+}
+
+/**
+ * Tải xuống tệp Excel mẫu dùng cho nghiệp vụ nhập câu hỏi vào ngân hàng.
+ *
+ * @param filename - Tên file tải về (mặc định `'mau-nhap-cau-hoi.xlsx'`).
+ */
+export function downloadQuestionSampleExcel(filename = 'mau-nhap-cau-hoi.xlsx'): void {
+  downloadStaticFile(questionTemplateUrl, filename)
 }

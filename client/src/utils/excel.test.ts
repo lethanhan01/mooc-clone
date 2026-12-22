@@ -9,7 +9,7 @@
  * 4. Báo lỗi rõ ràng thay vì tự điền dữ liệu rác khi thiếu MSSV/email, ít hơn 2 phương án, thiếu đáp án, sai độ khó hoặc trống chủ đề.
  * 5. Thu thập ĐẦY ĐỦ tất cả lỗi trên nhiều dòng và phát hiện đáp án đúng trỏ vào ô trống.
  * 6. Round-trip Export -> Import gồm cả câu hỏi 2 phương án và 6 phương án (`A..F`).
- * 7. Kiểm tra file mẫu thật `templates/mau-nhap-cau-hoi.xlsx` trên repo không có lỗi và đủ 5 câu mẫu.
+ * 7. Kiểm tra trực tiếp cả 3 tệp mẫu thật trong `client/templates/` không có lỗi và đúng dữ liệu nền.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -223,13 +223,51 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     expect(parsed.questions[1].options.filter((o) => o.isCorrect).map((o) => o.position)).toEqual([1, 2, 5])
   })
 
-  // Kiểm thử tích hợp trực tiếp với tệp Excel mẫu được đóng gói sẵn trong thư mục gốc `templates/`
-  it('validates the generated templates/mau-nhap-cau-hoi.xlsx file with 0 errors', async () => {
-    const templatePath = path.resolve(__dirname, '..', '..', '..', 'templates', 'mau-nhap-cau-hoi.xlsx')
-    const bytes = new Uint8Array(fs.readFileSync(templatePath))
-    const matrix = await readExcelMatrix(bytes)
-    const parsed = parseQuestionExcelMatrixDetailed(matrix, 1)
-    expect(parsed.errors).toEqual([])
-    expect(parsed.questions).toHaveLength(5)
+  // Kiểm thử tích hợp trực tiếp với cả 3 tệp Excel mẫu tĩnh trong `client/templates/`
+  it('validates all static client/templates/*.xlsx files with 0 errors', async () => {
+    const templatesDir = path.resolve(__dirname, '..', '..', 'templates')
+    const seededUsernames = new Set([
+      'admin',
+      'teacher_le',
+      'teacher',
+      'student_alice',
+      'student_bob',
+      '20235760',
+      '20235761',
+    ])
+
+    const readTemplateMatrix = async (filename: string) => {
+      const bytes = new Uint8Array(fs.readFileSync(path.join(templatesDir, filename)))
+      return readExcelMatrix(bytes)
+    }
+
+    const qMatrix = await readTemplateMatrix('mau-nhap-cau-hoi.xlsx')
+    const qParsed = parseQuestionExcelMatrixDetailed(qMatrix, 1)
+    expect(qParsed.errors).toEqual([])
+    expect(qParsed.questions).toHaveLength(5)
+
+    const sMatrix = await readTemplateMatrix('mau-nhap-sinh-vien.xlsx')
+    const sParsed = parseStudentExcelMatrix(sMatrix)
+    expect(sParsed).toHaveLength(5)
+    const studentUsernames = new Set(sParsed.map((s) => s.username ?? ''))
+    expect(studentUsernames.size).toBe(5)
+    for (const u of studentUsernames) {
+      expect(u).not.toBe('')
+      expect(seededUsernames.has(u)).toBe(false)
+    }
+
+    const aMatrix = await readTemplateMatrix('mau-phan-cong-sinh-vien.xlsx')
+    const aParsed = parseStudentExcelMatrix(aMatrix)
+    expect(aParsed).toHaveLength(5)
+    const assignUsernames = new Set(aParsed.map((s) => s.username ?? ''))
+    expect(assignUsernames.size).toBe(5)
+    expect(assignUsernames.has('20235760')).toBe(true)
+    expect(assignUsernames.has('20235761')).toBe(true)
+    for (const u of assignUsernames) {
+      expect(u).not.toBe('')
+      if (!seededUsernames.has(u)) {
+        expect(studentUsernames.has(u)).toBe(false)
+      }
+    }
   })
 })

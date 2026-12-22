@@ -122,6 +122,7 @@ mooc-clone/
     |-- package.json               # Script npm: desktop, desktop:open, build, dev, type-check
     |-- README.md                  # Hướng dẫn riêng cho client
     |-- electron/                  # main.cjs và preload.cjs (IPC + spawn exam_client)
+    |-- templates/                 # Bộ 3 tệp Excel mẫu (.xlsx) tải trực tiếp từ Client + README.md
     |-- src/                       # Giao diện React + TypeScript
     |-- data/                      # [ignored] active_exam_session.json (lưu tạm bài thi trên máy SV)
     |-- dist/                      # [ignored] Bản build Vite (dist/index.html)
