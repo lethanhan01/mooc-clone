@@ -104,9 +104,14 @@ static void *client_thread_fn(void *arg) {
             char meta[128];
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", r_id, att_id);
             log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
+            /* Đồng bộ OFFLINE vào room_client_presence và giữ r_id trong danh sách broadcast */
+            if (presence_touch(r_id, cli->user_id, "OFFLINE", cli->ip_address) && off_cnt < 16) {
+                off_rids[off_cnt++] = r_id;
+            }
         }
         db_close_stmt(st);
 
+        int extra_start = off_cnt;
         sqlite3_stmt *pst = db_prepare(
             "SELECT room_id FROM room_client_presence "
             "WHERE user_id = ? AND connection_status = 'ONLINE' LIMIT 16;");
@@ -115,7 +120,7 @@ static void *client_thread_fn(void *arg) {
             off_rids[off_cnt++] = db_read_int(pst, 0);
         }
         db_close_stmt(pst);
-        for (int i = 0; i < off_cnt; i++) {
+        for (int i = extra_start; i < off_cnt; i++) {
             presence_touch(off_rids[i], cli->user_id, "OFFLINE", cli->ip_address);
         }
         pthread_mutex_unlock(&g_db_mutex);

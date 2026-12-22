@@ -1,13 +1,15 @@
 /* ========================================================================= */
 /* Tệp: server/src/audit/log_history.c                                       */
-/* Tầng: Audit & History (Ghi nhật ký giám sát và đọc lịch sử làm bài thi)   */
+/* Tầng: Audit & History (Ghi nhật ký thuần tệp và đọc lịch sử làm bài thi)  */
 /* Mục đích:                                                                 */
-/*   - Ghi đồng thời audit log vào bảng audit_logs (SQLite) và logs/server.  */
+/*   - Ghi nhật ký theo từng phòng vào <log_dir>/room_<roomId>.log (hoặc     */
+/*     <log_dir>/server.log nếu room_id <= 0) theo chuẩn ISO UTC 1 dòng.     */
+/*   - Chống trùng event_id bằng ring-buffer RAM dưới khóa g_db_mutex.       */
 /*   - Ghi sự kiện ONLINE khi sinh viên quay lại phòng EXAM sau OFFLINE.     */
-/*   - Trả danh sách nhật ký theo roomId (Log phòng thi).                   */
+/*   - Đọc tăng dần nhật ký phòng từ tệp theo byte offset (afterId/lastId).  */
 /*   - Trả lịch sử thi/luyện tập của chính sinh viên trong 1 truy vấn SQL.   */
 /* Lưu ý đa luồng: Các hàm trong tệp phải được gọi khi giữ g_db_mutex.       */
-/* Phụ thuộc: db.h, handlers.h, server.h, <stdio.h>, <string.h>.             */
+/* Phụ thuộc: db.h, handlers.h, server.h, <stdio.h>, <string.h>, <sys/stat.h>*/
 /* ========================================================================= */
 #include "db.h"
 #include "handlers.h"
@@ -15,51 +17,185 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #define AUDIT_LOG_TEXT_DEFAULT_LIMIT 10000
 #define AUDIT_LOG_TEXT_MAX_BYTES (1024 * 1024)
 #define AUDIT_LOG_TEXT_HARD_CAP (2 * 1024 * 1024)
 #define AUDIT_LOG_TEXT_INIT_CAP 4096
+#define AUDIT_DEDUP_RING_SIZE 256
+#define AUDIT_DEDUP_ID_MAX 96
+#define AUDIT_LOG_LINE_BUF_SZ 1536
 
-/* ------------------------------------------------------------------------- */
-/* Hàm: log_activity_idemp                                                   */
-/* Mục đích: Ghi 1 sự kiện vào audit_logs kèm event_id chống trùng (nếu có). */
-/* Đầu vào: như log_activity(), thêm event_id (NULL/rỗng nếu server tự sinh).*/
-/* Đầu ra: 1 nếu chèn dòng mới thành công (kèm ghi server.log); 0 nếu trùng. */
-/* ------------------------------------------------------------------------- */
+/* Thư mục gốc lưu tệp log (mặc định "logs"; unit test đổi sang /tmp/...) */
+static char g_log_dir[256] = "logs";
+
+/* shortcut: ring-buffer 256 event_id trong RAM (reset khi server restart); persist nếu cần dedup qua restart */
+static char g_dedup_ring[AUDIT_DEDUP_RING_SIZE][AUDIT_DEDUP_ID_MAX];
+static int g_dedup_head = 0;
+static int g_dedup_count = 0;
+
+/* Sao chép trường log, thay ký tự điều khiển < 0x20 bằng khoảng trắng và không cắt giữa ký tự UTF-8 */
+static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const char *fallback) {
+    if (dst == NULL || dst_sz == 0) {
+        return;
+    }
+    const char *input = (src != NULL && src[0] != '\0') ? src : fallback;
+    if (input == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t i = 0;
+    size_t out_i = 0;
+    while (input[i] != '\0' && out_i + 1 < dst_sz) {
+        unsigned char uch = (unsigned char)input[i];
+        if (uch < 0x20U) {
+            dst[out_i] = ' ';
+        } else {
+            dst[out_i] = (char)uch;
+        }
+        out_i++;
+        i++;
+    }
+    /* Luôn lùi khỏi byte UTF-8 dang dở ở cuối chuỗi để json_string() không bao giờ lỗi encode */
+    if (out_i > 0) {
+        size_t lead = out_i - 1;
+        while (lead > 0 && ((unsigned char)dst[lead] & 0xC0U) == 0x80U) {
+            lead--;
+        }
+        unsigned char first = (unsigned char)dst[lead];
+        size_t expected_len = 1;
+        if ((first & 0xC0U) == 0x80U) {
+            out_i = lead;
+        } else {
+            if ((first & 0xE0U) == 0xC0U) {
+                expected_len = 2;
+            } else if ((first & 0xF0U) == 0xE0U) {
+                expected_len = 3;
+            } else if ((first & 0xF8U) == 0xF0U) {
+                expected_len = 4;
+            }
+            if (out_i - lead < expected_len) {
+                out_i = lead;
+            }
+        }
+    }
+    dst[out_i] = '\0';
+}
+
+/* Kiểm tra event_id đã tồn tại trong ring-buffer chưa (không ghi trước khi I/O thành công) */
+static int dedup_contains(const char *event_id) {
+    if (event_id == NULL || event_id[0] == '\0') {
+        return 0;
+    }
+    for (int i = 0; i < g_dedup_count; i++) {
+        if (strncmp(g_dedup_ring[i], event_id, AUDIT_DEDUP_ID_MAX - 1) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Lưu event_id vào ring-buffer sau khi đã ghi log thành công */
+static void dedup_record(const char *event_id) {
+    if (event_id == NULL || event_id[0] == '\0') {
+        return;
+    }
+    snprintf(g_dedup_ring[g_dedup_head], AUDIT_DEDUP_ID_MAX, "%s", event_id);
+    g_dedup_head = (g_dedup_head + 1) % AUDIT_DEDUP_RING_SIZE;
+    if (g_dedup_count < AUDIT_DEDUP_RING_SIZE) {
+        g_dedup_count++;
+    }
+}
+
+void log_set_dir(const char *dir_path) {
+    if (dir_path == NULL || dir_path[0] == '\0') {
+        snprintf(g_log_dir, sizeof(g_log_dir), "%s", "logs");
+    } else {
+        snprintf(g_log_dir, sizeof(g_log_dir), "%s", dir_path);
+    }
+    (void)mkdir(g_log_dir, 0755);
+}
+
+void log_reset_dedup_cache(void) {
+    memset(g_dedup_ring, 0, sizeof(g_dedup_ring));
+    g_dedup_head = 0;
+    g_dedup_count = 0;
+}
+
+/* Tra và làm sạch tên hiển thị của actor trực tiếp từ SQLite (tránh cắt cụt trung gian) */
+static void resolve_actor_display_name(int actor_user_id, char *dst, size_t dst_sz) {
+    if (actor_user_id <= 0 || g_db == NULL) {
+        sanitize_log_field(dst, dst_sz, NULL, "Hệ thống");
+        return;
+    }
+    sqlite3_stmt *st = db_prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1;");
+    if (st == NULL) {
+        sanitize_log_field(dst, dst_sz, NULL, "Hệ thống");
+        return;
+    }
+    db_set_int(st, 1, actor_user_id);
+    if (db_next_row(st)) {
+        sanitize_log_field(dst, dst_sz, db_read_text(st, 0), "Hệ thống");
+    } else {
+        sanitize_log_field(dst, dst_sz, NULL, "Hệ thống");
+    }
+    db_close_stmt(st);
+}
+
+/* Tạo đường dẫn tệp log đích theo room_id (> 0: room_<id>.log; <= 0: server.log) */
+static int build_log_file_path(int room_id, char *path, size_t path_sz) {
+    int written = 0;
+    if (room_id > 0) {
+        written = snprintf(path, path_sz, "%s/room_%d.log", g_log_dir, room_id);
+    } else {
+        written = snprintf(path, path_sz, "%s/server.log", g_log_dir);
+    }
+    return (written > 0 && (size_t)written < path_sz) ? 1 : 0;
+}
+
 int log_activity_idemp(int actor_user_id, const char *action, int room_id,
                        int attempt_id, const char *ip_address,
                        const char *metadata_text, const char *event_id) {
-    if (!action || !action[0]) return 0;
+    (void)attempt_id;
+    if (action == NULL || action[0] == '\0') {
+        return 0;
+    }
+    if (dedup_contains(event_id)) {
+        return -1;
+    }
+
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
-    const char *ip = (ip_address && ip_address[0]) ? ip_address : "127.0.0.1";
-    const char *meta = metadata_text ? metadata_text : "";
 
-    /* Kênh 1: Ghi vào SQLite với INSERT OR IGNORE để chống trùng event_id. */
-    sqlite3_stmt *st = db_prepare(
-        "INSERT OR IGNORE INTO audit_logs (actor_user_id, action, room_id, attempt_id, "
-        "ip_address, metadata, event_id, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);");
-    db_set_int_or_null(st, 1, actor_user_id);
-    db_set_text(st, 2, action);
-    db_set_int_or_null(st, 3, room_id);
-    db_set_int_or_null(st, 4, attempt_id);
-    db_set_text(st, 5, ip);
-    db_set_text(st, 6, meta);
-    if (event_id && event_id[0]) db_set_text(st, 7, event_id);
-    else sqlite3_bind_null(st, 7);
-    db_set_text(st, 8, now_iso);
-    int changes = db_run_and_close(st);
-    if (changes <= 0) return 0;
+    char actor_clean[128];
+    resolve_actor_display_name(actor_user_id, actor_clean, sizeof(actor_clean));
 
-    /* Kênh 2: Ghi nối thêm vào tệp logs/server.log khi bản ghi thực sự mới. */
-    FILE *f = fopen("logs/server.log", "a");
-    if (f) {
-        fprintf(f, "[%s] user=%d action=%s room=%d attempt=%d ip=%s meta=%s\n",
-                now_iso, actor_user_id, action, room_id, attempt_id, ip, meta);
-        fclose(f);
+    char act_clean[48];
+    char ip_clean[64];
+    char meta_clean[512];
+    sanitize_log_field(act_clean, sizeof(act_clean), action, "UNKNOWN");
+    sanitize_log_field(ip_clean, sizeof(ip_clean), ip_address, "127.0.0.1");
+    sanitize_log_field(meta_clean, sizeof(meta_clean), metadata_text, "-");
+
+    (void)mkdir(g_log_dir, 0755);
+    char path[320];
+    if (!build_log_file_path(room_id, path, sizeof(path))) {
+        return 0;
     }
+
+    FILE *fp = fopen(path, "a");
+    if (fp == NULL) {
+        return 0;
+    }
+    int ok = fprintf(fp, "[%s] [%s] %s | %s | %s\n",
+                     now_iso, act_clean, actor_clean, ip_clean, meta_clean);
+    fclose(fp);
+    if (ok <= 0) {
+        return 0;
+    }
+    dedup_record(event_id);
     return 1;
 }
 
@@ -68,13 +204,27 @@ void log_activity(int actor_user_id, const char *action, int room_id,
     (void)log_activity_idemp(actor_user_id, action, room_id, attempt_id, ip_address, metadata_text, NULL);
 }
 
-/* ------------------------------------------------------------------------- */
-/* Hàm: presence_touch                                                       */
-/* Mục đích: Cập nhật trạng thái ONLINE/OFFLINE và last_seen theo phòng thi. */
-/* Đầu ra: 1 nếu connection_status vừa đổi so với trước đó; 0 nếu giữ nguyên.*/
-/* ------------------------------------------------------------------------- */
+/* Ghi sự kiện ONLINE nếu sinh viên đang có lượt thi IN_PROGRESS trong phòng EXAM */
+static void log_online_for_active_attempt(int room_id, int user_id, const char *ip_address) {
+    sqlite3_stmt *st = db_prepare(
+        "SELECT id FROM exam_attempts "
+        "WHERE room_id = ? AND user_id = ? AND status = 'IN_PROGRESS' "
+        "ORDER BY id DESC LIMIT 1;");
+    db_set_int(st, 1, room_id);
+    db_set_int(st, 2, user_id);
+    int attempt_id = db_get_int_and_close(st);
+    if (attempt_id <= 0) {
+        return;
+    }
+    char meta[128];
+    snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
+    log_activity(user_id, "ONLINE", room_id, attempt_id, ip_address, meta);
+}
+
 int presence_touch(int room_id, int user_id, const char *status, const char *ip_address) {
-    if (room_id <= 0 || user_id <= 0 || !status || !status[0]) return 0;
+    if (room_id <= 0 || user_id <= 0 || status == NULL || status[0] == '\0') {
+        return 0;
+    }
 
     char mode[16] = {0};
     char rstatus[16] = {0};
@@ -87,7 +237,9 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
         snprintf(rstatus, sizeof(rstatus), "%s", db_read_text(rst, 1));
     }
     db_close_stmt(rst);
-    if (!has_room) return 0;
+    if (!has_room) {
+        return 0;
+    }
 
     char old_status[16] = {0};
     int existed = 0;
@@ -119,16 +271,14 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
     db_set_text(upd, 5, now_iso);
     db_run_and_close(upd);
 
-    if (strcmp(status, "ONLINE") == 0 && strcmp(mode, "EXAM") == 0 && strcmp(rstatus, "RUNNING") == 0) {
-        log_student_online_if_needed(user_id, ip_address);
+    /* Ghi ONLINE đúng 1 lần khi chuyển trạng thái từ OFFLINE sang ONLINE trong phòng EXAM RUNNING */
+    if (existed && strcmp(old_status, "OFFLINE") == 0 && strcmp(status, "ONLINE") == 0 &&
+        strcmp(mode, "EXAM") == 0 && strcmp(rstatus, "RUNNING") == 0) {
+        log_online_for_active_attempt(room_id, user_id, ip_address);
     }
     return (!existed || strcmp(old_status, status) != 0) ? 1 : 0;
 }
 
-/* ------------------------------------------------------------------------- */
-/* Hàm: handle_ping                                                          */
-/* Mục đích: Xử lý OP_PING (0xFE) dùng cho cả test kết nối lẫn heartbeat 15s.*/
-/* ------------------------------------------------------------------------- */
 int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
@@ -136,8 +286,10 @@ int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
     jset_str(*out, "status", "OK");
     jset_str(*out, "serverNow", now_iso);
 
-    int room_id = req ? jint(req, "roomId", 0) : 0;
-    if (room_id <= 0 || !*out) return *out != NULL;
+    int room_id = (req != NULL) ? jint(req, "roomId", 0) : 0;
+    if (room_id <= 0 || *out == NULL) {
+        return *out != NULL;
+    }
 
     int uid = 0;
     char role[16] = {0};
@@ -147,7 +299,7 @@ int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
         db_set_int(chk, 1, room_id);
         db_set_int(chk, 2, uid);
         if (db_get_int_and_close(chk)) {
-            const char *ip = cli ? cli->ip_address : "127.0.0.1";
+            const char *ip = (cli != NULL) ? cli->ip_address : "127.0.0.1";
             if (presence_touch(room_id, uid, "ONLINE", ip)) {
                 json_t *ev = json_object();
                 jset_str(ev, "eventType", "PRESENCE_UPDATED");
@@ -161,125 +313,31 @@ int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
     return 1;
 }
 
-/* ------------------------------------------------------------------------- */
-/* Hàm: log_student_online_if_needed                                         */
-/* Mục đích: Ghi nhận sự kiện ONLINE khi sinh viên kết nối lại trong lúc thi */
-/*   chính thức (mode='EXAM', status='IN_PROGRESS') sau khi bị OFFLINE.      */
-/* Đầu vào:                                                                  */
-/*   - user_id: ID sinh viên (<= 0 sẽ bỏ qua ngay).                          */
-/*   - ip_address: Địa chỉ IP hiện tại của sinh viên.                        */
-/* Đầu ra: Không (void).                                                     */
-/* Thuật toán:                                                               */
-/*   1. Tìm lượt thi EXAM IN_PROGRESS mới nhất: cột 0 = ea.id, 1 = ea.room_id*/
-/*   2. Đọc log mới nhất thuộc {'OFFLINE','ONLINE'} của (room_id, user_id)   */
-/*      (tận dụng index ix_audit_logs_room_actor_action; cột 0 = action).    */
-/*   3. Chỉ gọi log_activity("ONLINE", ...) nếu trạng thái gần nhất là       */
-/*      "OFFLINE", tránh sinh hàng loạt log ONLINE dư thừa.                  */
-/* ------------------------------------------------------------------------- */
 void log_student_online_if_needed(int user_id, const char *ip_address) {
     if (user_id <= 0) {
         return;
     }
 
-    /* Bước 1: Kiểm tra sinh viên có lượt thi EXAM nào đang diễn ra không. */
+    /* Tìm lượt thi EXAM đang chạy để đối chiếu trạng thái kết nối trong room_client_presence */
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.id, ea.room_id "
-        "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
+        "SELECT ea.room_id, COALESCE(p.connection_status, '') "
+        "FROM exam_attempts ea "
+        "JOIN exam_rooms r ON r.id = ea.room_id "
+        "LEFT JOIN room_client_presence p ON p.room_id = ea.room_id AND p.user_id = ea.user_id "
         "WHERE ea.user_id = ? AND r.mode = 'EXAM' AND ea.status = 'IN_PROGRESS' "
         "ORDER BY ea.id DESC LIMIT 1;");
     db_set_int(st, 1, user_id);
-    int attempt_id = 0;
     int room_id = 0;
-    if (db_next_row(st)) {
-        attempt_id = db_read_int(st, 0);
-        room_id = db_read_int(st, 1);
-    }
-    db_close_stmt(st);
-    if (attempt_id <= 0 || room_id <= 0) {
-        return;
-    }
-
-    /* Bước 2: Xem sự kiện mất/có mạng gần nhất (cột 0 = a.action). */
-    st = db_prepare(
-        "SELECT action FROM audit_logs "
-        "WHERE room_id = ? AND actor_user_id = ? AND action IN ('OFFLINE', 'HEARTBEAT_TIMEOUT', 'ONLINE') "
-        "ORDER BY id DESC LIMIT 1;");
-    db_set_int(st, 1, room_id);
-    db_set_int(st, 2, user_id);
     int was_offline = 0;
     if (db_next_row(st)) {
-        const char *last_act = db_read_text(st, 0);
-        was_offline = (strcmp(last_act, "OFFLINE") == 0 || strcmp(last_act, "HEARTBEAT_TIMEOUT") == 0);
+        room_id = db_read_int(st, 0);
+        was_offline = (strcmp(db_read_text(st, 1), "OFFLINE") == 0);
     }
     db_close_stmt(st);
 
-    /* Bước 3: Chỉ chuyển trạng thái OFFLINE -> ONLINE một lần. */
-    if (was_offline) {
-        char meta[128];
-        snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-        log_activity(user_id, "ONLINE", room_id, attempt_id, ip_address, meta);
+    if (room_id > 0 && was_offline) {
+        (void)presence_touch(room_id, user_id, "ONLINE", ip_address);
     }
-}
-
-/* ------------------------------------------------------------------------- */
-/* Hàm: handle_get_audit_logs                                                */
-/* Mục đích: Truy vấn danh sách nhật ký từ bảng audit_logs (LEFT JOIN users).*/
-/* Đầu vào JSON (req):                                                       */
-/*   - "roomId" (bắt buộc, > 0): lọc theo phòng (dùng ix_audit_logs_room_id),*/
-/*     tối đa 2000 dòng. Thiếu hoặc <= 0 sẽ trả ngay mảng rỗng [].           */
-/* Đầu ra: 1 kèm *out là mảng JSON các bản ghi log (router.c json_decref).   */
-/* Ánh xạ cột SELECT:                                                        */
-/*   0=id, 1=actor_user_id, 2=display_name, 3=action, 4=room_id,             */
-/*   5=attempt_id, 6=ip_address, 7=metadata, 8=occurred_at.                  */
-/* Lưu ý quyền: Hàm hiện không gọi require_uid/require_teacher; quyền gọi do */
-/*   phía UI/luồng nghiệp vụ kiểm soát.                                      */
-/* ------------------------------------------------------------------------- */
-/* Sao chép trường log, thay ký tự điều khiển < 0x20 bằng khoảng trắng và không cắt giữa ký tự UTF-8 */
-static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const char *fallback) {
-    if (dst == NULL || dst_sz == 0) {
-        return;
-    }
-    const char *input = (src != NULL && src[0] != '\0') ? src : fallback;
-    if (input == NULL) {
-        dst[0] = '\0';
-        return;
-    }
-    size_t i = 0;
-    size_t out_i = 0;
-    while (input[i] != '\0' && out_i + 1 < dst_sz) {
-        unsigned char uch = (unsigned char)input[i];
-        if (uch < 0x20U) {
-            dst[out_i] = ' ';
-        } else {
-            dst[out_i] = (char)uch;
-        }
-        out_i++;
-        i++;
-    }
-    /* Lùi khỏi byte UTF-8 dang dở khi cắt chuỗi để json_string() không lỗi encode */
-    if (input[i] != '\0' && out_i > 0) {
-        size_t lead = out_i - 1;
-        while (lead > 0 && ((unsigned char)dst[lead] & 0xC0U) == 0x80U) {
-            lead--;
-        }
-        unsigned char first = (unsigned char)dst[lead];
-        size_t expected_len = 1;
-        if ((first & 0xC0U) == 0x80U) {
-            out_i = lead;
-        } else {
-            if ((first & 0xE0U) == 0xC0U) {
-                expected_len = 2;
-            } else if ((first & 0xF0U) == 0xE0U) {
-                expected_len = 3;
-            } else if ((first & 0xF8U) == 0xF0U) {
-                expected_len = 4;
-            }
-            if (out_i - lead < expected_len) {
-                out_i = lead;
-            }
-        }
-    }
-    dst[out_i] = '\0';
 }
 
 /* Nối 1 dòng text vào buffer động, kiểm tra trần chống vượt khung TCP và tràn bộ nhớ */
@@ -319,73 +377,96 @@ static int append_text_line(char **buf, size_t *len, size_t *cap,
     return 1;
 }
 
-/* Truy vấn log phòng theo chiều tăng dần id > after_id và trả 1 chuỗi text thuần kèm cursor */
-static int build_audit_logs_text_response(int room_id, int after_id, int row_limit, json_t **out) {
+/* Tạo phản hồi text rỗng chuẩn cho build_audit_logs_text_response */
+static int make_empty_log_response(long last_offset, json_t **out) {
+    *out = json_object();
+    if (*out == NULL) {
+        return 0;
+    }
+    jset_str(*out, "text", "");
+    jset_int(*out, "lastId", (int)last_offset);
+    jset_int(*out, "count", 0);
+    jset_bool(*out, "hasMore", 0);
+    return 1;
+}
+
+/* Đọc log phòng tăng dần theo byte offset từ <log_dir>/room_<roomId>.log */
+static int build_audit_logs_text_response(int room_id, long after_offset, int row_limit, json_t **out) {
     if (room_id <= 0) {
-        *out = json_object();
-        if (*out == NULL) {
-            return 0;
-        }
-        jset_str(*out, "text", "");
-        jset_int(*out, "lastId", 0);
-        jset_int(*out, "count", 0);
-        jset_bool(*out, "hasMore", 0);
-        return 1;
+        return make_empty_log_response(0, out);
+    }
+
+    char path[320];
+    if (!build_log_file_path(room_id, path, sizeof(path))) {
+        return make_empty_log_response(0, out);
+    }
+
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return make_empty_log_response(0, out);
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return make_empty_log_response(0, out);
+    }
+    long file_size = ftell(fp);
+    if (file_size <= 0) {
+        fclose(fp);
+        return make_empty_log_response(0, out);
+    }
+    if (after_offset < 0) {
+        after_offset = 0;
+    }
+    if (after_offset >= file_size) {
+        fclose(fp);
+        return make_empty_log_response(file_size, out);
+    }
+    if (fseek(fp, after_offset, SEEK_SET) != 0) {
+        fclose(fp);
+        return make_empty_log_response(after_offset, out);
     }
 
     char *buf = malloc(AUDIT_LOG_TEXT_INIT_CAP);
     if (buf == NULL) {
+        fclose(fp);
         return 0;
     }
     buf[0] = '\0';
     size_t len = 0;
     size_t cap = AUDIT_LOG_TEXT_INIT_CAP;
-
-    sqlite3_stmt *st = db_prepare(
-        "SELECT a.id, u.display_name, a.action, a.ip_address, a.metadata, a.occurred_at "
-        "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
-        "WHERE a.room_id = ? AND a.id > ? "
-        "ORDER BY a.id ASC LIMIT ?;");
-    db_set_int(st, 1, room_id);
-    db_set_int(st, 2, after_id);
-    db_set_int(st, 3, row_limit + 1);
-
-    int last_id = after_id;
+    long last_offset = after_offset;
     int count = 0;
     int has_more = 0;
     int alloc_ok = 1;
+    char line[AUDIT_LOG_LINE_BUF_SZ];
 
-    while (db_next_row(st)) {
+    while (1) {
+        long line_start = ftell(fp);
+        if (line_start < 0 || fgets(line, sizeof(line), fp) == NULL) {
+            break;
+        }
+        long line_end = ftell(fp);
+        if (line_end < 0) {
+            break;
+        }
+        size_t line_len = strlen(line);
+        while (line_len > 0 && (line[line_len - 1] == '\n' || line[line_len - 1] == '\r')) {
+            line_len--;
+            line[line_len] = '\0';
+        }
+        if (line_len == 0) {
+            last_offset = line_end;
+            continue;
+        }
         if (count >= row_limit) {
+            last_offset = line_start;
             has_more = 1;
             break;
         }
-        int row_id = (int)db_read_int(st, 0);
-        char actor[128];
-        char action[48];
-        char ip[64];
-        char meta[512];
-        char occurred[40];
-        sanitize_log_field(actor, sizeof(actor), db_read_text(st, 1), "Hệ thống");
-        sanitize_log_field(action, sizeof(action), db_read_text(st, 2), "UNKNOWN");
-        sanitize_log_field(ip, sizeof(ip), db_read_text(st, 3), "127.0.0.1");
-        sanitize_log_field(meta, sizeof(meta), db_read_text(st, 4), "-");
-        sanitize_log_field(occurred, sizeof(occurred), db_read_text(st, 5), "");
-
-        char line[1024];
-        int written = snprintf(line, sizeof(line), "[%s] [%s] %s | %s | %s",
-                               occurred, action, actor, ip, meta);
-        if (written < 0) {
-            continue;
-        }
-        size_t line_len = (size_t)written;
-        if (line_len >= sizeof(line)) {
-            line_len = sizeof(line) - 1;
-        }
-
         size_t sep = (len > 0) ? 1 : 0;
         /* Dừng trước khi vượt ngưỡng 1 MiB/batch nhưng luôn nhận ít nhất 1 dòng để cursor tiến */
         if (count > 0 && len + sep + line_len > AUDIT_LOG_TEXT_MAX_BYTES) {
+            last_offset = line_start;
             has_more = 1;
             break;
         }
@@ -393,14 +474,17 @@ static int build_audit_logs_text_response(int room_id, int after_id, int row_lim
             alloc_ok = 0;
             break;
         }
-        last_id = row_id;
+        last_offset = line_end;
         count++;
     }
-    db_close_stmt(st);
+    fclose(fp);
 
     if (!alloc_ok) {
         free(buf);
         return 0;
+    }
+    if (!has_more && last_offset < file_size) {
+        has_more = 1;
     }
 
     *out = json_object();
@@ -408,7 +492,6 @@ static int build_audit_logs_text_response(int room_id, int after_id, int row_lim
         free(buf);
         return 0;
     }
-    /* Kiểm tra json_string() tường minh để không âm thầm thiếu khóa "text" nếu UTF-8 lỗi */
     json_t *text_val = json_string(buf);
     free(buf);
     if (text_val == NULL) {
@@ -417,7 +500,7 @@ static int build_audit_logs_text_response(int room_id, int after_id, int row_lim
         return 0;
     }
     json_object_set_new(*out, "text", text_val);
-    jset_int(*out, "lastId", last_id);
+    jset_int(*out, "lastId", (int)last_offset);
     jset_int(*out, "count", count);
     jset_bool(*out, "hasMore", has_more);
     return 1;
@@ -429,62 +512,19 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
         return 0;
     }
     int room_id = (req != NULL && jhas(req, "roomId")) ? jint(req, "roomId", 0) : 0;
-
-    /* Nhánh tối ưu: trả text thuần theo lô tăng dần afterId khi client yêu cầu format="text" */
-    if (req != NULL && strcmp(jstr(req, "format", ""), "text") == 0) {
-        int after_id = jhas(req, "afterId") ? jint(req, "afterId", 0) : 0;
-        if (after_id < 0) {
-            after_id = 0;
-        }
-        int row_limit = jhas(req, "limit") ? jint(req, "limit", AUDIT_LOG_TEXT_DEFAULT_LIMIT)
-                                           : AUDIT_LOG_TEXT_DEFAULT_LIMIT;
-        if (row_limit < 1) {
-            row_limit = 1;
-        } else if (row_limit > AUDIT_LOG_TEXT_DEFAULT_LIMIT) {
-            row_limit = AUDIT_LOG_TEXT_DEFAULT_LIMIT;
-        }
-        return build_audit_logs_text_response(room_id, after_id, row_limit, out);
+    long after_offset = (req != NULL && jhas(req, "afterId")) ? (long)jint(req, "afterId", 0) : 0L;
+    if (after_offset < 0) {
+        after_offset = 0;
     }
-
-    if (room_id <= 0) {
-        *out = json_array();
-        return *out != NULL;
+    int row_limit = (req != NULL && jhas(req, "limit"))
+                        ? jint(req, "limit", AUDIT_LOG_TEXT_DEFAULT_LIMIT)
+                        : AUDIT_LOG_TEXT_DEFAULT_LIMIT;
+    if (row_limit < 1) {
+        row_limit = 1;
+    } else if (row_limit > AUDIT_LOG_TEXT_DEFAULT_LIMIT) {
+        row_limit = AUDIT_LOG_TEXT_DEFAULT_LIMIT;
     }
-
-    /* Dùng LEFT JOIN users để vẫn giữ log khi actor_user_id NULL/đã xóa. */
-    sqlite3_stmt *st = db_prepare(
-        "SELECT a.id, a.actor_user_id, u.display_name, a.action, "
-        "       a.room_id, a.attempt_id, a.ip_address, a.metadata, a.occurred_at "
-        "FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id "
-        "WHERE a.room_id = ? "
-        "ORDER BY a.id DESC LIMIT 2000;");
-    db_set_int(st, 1, room_id);
-
-    json_t *arr = json_array();
-    while (db_next_row(st)) {
-        int rid = db_is_null(st, 4) ? 0 : (int)db_read_int(st, 4);
-        json_t *row = json_object();
-        jset_int(row, "id", db_read_int(st, 0));
-        if (db_is_null(st, 1)) jset_str(row, "actorUserId", NULL);
-        else jset_int(row, "actorUserId", db_read_int(st, 1));
-        jset_str(row, "actorDisplayName", db_read_text(st, 2));
-        jset_str(row, "action", db_read_text(st, 3));
-        /* Giữ tương thích AuditLogResponse: suy ra entityType/entityId từ room_id.*/
-        jset_str(row, "entityType", rid > 0 ? "EXAM_ROOM" : "");
-        if (rid > 0) jset_int(row, "entityId", rid);
-        else jset_str(row, "entityId", NULL);
-        if (rid > 0) jset_int(row, "roomId", rid);
-        else jset_str(row, "roomId", NULL);
-        if (db_is_null(st, 5)) jset_str(row, "attemptId", NULL);
-        else jset_int(row, "attemptId", db_read_int(st, 5));
-        jset_str(row, "ipAddress", db_read_text(st, 6));
-        jset_str(row, "metadata", db_read_text(st, 7));
-        jset_str(row, "occurredAt", db_read_text(st, 8));
-        json_array_append_new(arr, row);
-    }
-    db_close_stmt(st);
-    *out = arr;
-    return *out != NULL;
+    return build_audit_logs_text_response(room_id, after_offset, row_limit, out);
 }
 
 /* ------------------------------------------------------------------------- */

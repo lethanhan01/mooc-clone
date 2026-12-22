@@ -314,6 +314,12 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         }
         db_run_sql("COMMIT;");
 
+        const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+        char meta[192];
+        snprintf(meta, sizeof(meta), "roomId=%d mode=%s assigned=%d created=%d",
+                 room_id, action, assigned_cnt, created_cnt);
+        log_activity(teacher_id, "ROOM_ASSIGN", room_id, 0, ip, meta);
+
         *out = json_object();
         /* jset_obj chuyển quyền sở hữu assigned_ids sang *out. */
         jset_obj(*out, "assignedStudentIds", assigned_ids);

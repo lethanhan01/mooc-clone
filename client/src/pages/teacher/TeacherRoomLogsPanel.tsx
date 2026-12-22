@@ -11,18 +11,22 @@ import {
   downloadTextFile,
   filterLogLines,
   LOG_FILTER_OPTIONS,
+  persistTeacherRoomLogChunk,
   prependNewLogChunk,
   type LogFilterGroup,
 } from './room-logs.utils'
 
 /** Các sự kiện PUSH realtime của phòng thi kích hoạt kéo thêm log mới ngay lập tức. */
 const LOG_PUSH_EVENTS = new Set([
+  'ROOM_CREATED',
+  'ROOM_UPDATED',
   'PARTICIPANT_JOINED',
   'STUDENT_LEFT',
   'ANSWER_PROGRESS',
   'STUDENT_SUBMITTED',
   'TAB_SWITCH',
   'ROOM_STARTED',
+  'EXAM_STARTED',
   'EXAM_ENDED',
   'FORCE_SUBMIT',
   'PRESENCE_UPDATED',
@@ -70,6 +74,7 @@ export function TeacherRoomLogsPanel({
           throw new Error('Dữ liệu nhật ký từ máy chủ không hợp lệ')
         }
         if (res.count > 0) {
+          persistTeacherRoomLogChunk(targetRoomId, res.text, prevLastId === 0, res.lastId)
           lastIdRef.current = Math.max(prevLastId, res.lastId)
           setLines((prev) => prependNewLogChunk(prev, res.text))
         }

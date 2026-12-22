@@ -124,7 +124,9 @@ export interface UpdateSubjectRequest {
 export interface QuestionBankDto {
   id: number; subjectId: number; subjectCode: string; subjectName: string
   semesterId?: number; semesterCode?: string
-  description: string; updatedAt: string; questionCount: number; questions?: QuestionResponse[]
+  description: string; updatedAt: string; questionCount: number
+  easyCount?: number; mediumCount?: number; hardCount?: number
+  questions?: QuestionResponse[]
 }
 /** Payload tạo ngân hàng câu hỏi mới cho một môn học. */
 export interface CreateBankRequest { subjectId: number; description?: string }

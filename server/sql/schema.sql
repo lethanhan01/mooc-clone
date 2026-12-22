@@ -1,12 +1,12 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v2)
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v4)
 -- Gồm 12 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
 --   Tầng 2: subjects
 --   Tầng 3: question_banks
 --   Tầng 4: questions, exam_rooms
 --   Tầng 5: question_options, room_members, exam_attempts
---   Tầng 6: attempt_answers, audit_logs
+--   Tầng 6: attempt_answers, room_client_presence
 --   Tầng 7: attempt_answer_options
 -- ============================================================================
 -- Bắt buộc bật kiểm tra khóa ngoại trên kết nối SQLite3 (mặc định SQLite tắt FK).
@@ -226,9 +226,11 @@ CREATE TABLE IF NOT EXISTS exam_attempts (
     -- score10: snapshot điểm thang 10 làm tròn 2 chữ số thập phân (NULL khi chưa nộp)
     score10         REAL,
     -- correct_count: snapshot số câu trả lời đúng
-    correct_count   INTEGER,
+    correct_count    INTEGER,
     -- total_questions: snapshot tổng số câu trong đề của lượt thi
-    total_questions INTEGER
+    total_questions  INTEGER,
+    -- tab_switch_count: tổng số lần thí sinh rời cửa sổ/tab trong lượt thi EXAM
+    tab_switch_count INTEGER NOT NULL DEFAULT 0 CHECK (tab_switch_count >= 0)
 );
 
 -- ============================================================================
@@ -273,31 +275,6 @@ CREATE TABLE IF NOT EXISTS attempt_answer_options (
 );
 
 -- ============================================================================
--- TẦNG 6: Bảng audit_logs — Nhật ký giám sát hành vi thi chính thức (EXAM)
--- Các action thường gặp: START_EXAM, ANSWER_CHANGE, TAB_SWITCH, SUBMIT_EXAM, ONLINE/OFFLINE
--- ============================================================================
-CREATE TABLE IF NOT EXISTS audit_logs (
-    -- id: khóa chính tự tăng của bản ghi log
-    id            INTEGER PRIMARY KEY,
-    -- actor_user_id: người thực hiện hành vi; SET NULL nếu tài khoản bị xóa
-    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    -- action: mã sự kiện giám sát
-    action        TEXT NOT NULL,
-    -- shortcut: denormalized room_id để lọc log theo phòng qua index kể cả khi attempt_id NULL
-    room_id       INTEGER REFERENCES exam_rooms(id) ON DELETE SET NULL,
-    -- attempt_id: lượt thi liên quan (có thể NULL với sự kiện cấp phòng)
-    attempt_id    INTEGER REFERENCES exam_attempts(id) ON DELETE SET NULL,
-    -- ip_address: địa chỉ IPv4/IPv6 client từ socket TCP
-    ip_address    TEXT NOT NULL DEFAULT '127.0.0.1',
-    -- metadata: chuỗi cặp key=value mô tả chi tiết (roomId=.. attemptId=.. answer=..)
-    metadata      TEXT NOT NULL DEFAULT '',
-    -- event_id: khóa duy nhất chống ghi trùng khi client gửi lại sự kiện (NULL nếu server tự sinh)
-    event_id      TEXT UNIQUE,
-    -- occurred_at: thời điểm xảy ra sự kiện (UTC ISO)
-    occurred_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-);
-
--- ============================================================================
 -- TẦNG 6: Bảng room_client_presence — Trạng thái kết nối Online/Offline theo phòng thi
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS room_client_presence (
@@ -328,10 +305,6 @@ CREATE INDEX IF NOT EXISTS ix_exam_attempts_room_status ON exam_attempts (room_i
 CREATE INDEX IF NOT EXISTS ix_exam_attempts_user_id ON exam_attempts (user_id, id DESC);
 -- Hỗ trợ kiểm tra khóa ngoại RESTRICT khi xóa option_id khỏi question_options
 CREATE INDEX IF NOT EXISTS ix_attempt_answer_options_opt ON attempt_answer_options (option_id);
--- Tăng tốc truy vấn log theo phòng (ORDER BY id DESC) — kiểm chứng trong EXPLAIN QUERY PLAN
-CREATE INDEX IF NOT EXISTS ix_audit_logs_room_id ON audit_logs (room_id, id DESC);
--- Tăng tốc đếm số lần TAB_SWITCH của từng thí sinh trong build_monitor_rows()
-CREATE INDEX IF NOT EXISTS ix_audit_logs_room_actor_action ON audit_logs (room_id, actor_user_id, action);
 -- Tăng tốc quét heartbeat timeout mỗi 1 giây theo phòng và trạng thái
 CREATE INDEX IF NOT EXISTS ix_presence_room_status ON room_client_presence (room_id, connection_status);
 
@@ -353,6 +326,6 @@ END;
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 3 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Đánh dấu phiên bản schema = 4 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
 -- Khi server khởi động, db_init() kiểm tra PRAGMA user_version và từ chối DB lệch version.
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;

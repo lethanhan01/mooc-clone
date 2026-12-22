@@ -137,6 +137,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   // Mảng questionId vừa gửi thành công lên server để hiển thị chữ "Đã gửi" trong 2 giây
   const [sentNoticeIds, setSentNoticeIds] = useState<number[]>([])
   const sentTimersRef = useRef<Record<number, number>>({})
+  const loggedSessionAttemptRef = useRef<number | null>(null)
   // Mảng questionId đang bật hiển thị đáp án đúng trong chế độ luyện tập
   const [revealedIds, setRevealedIds] = useState<number[]>([])
 
@@ -170,23 +171,28 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   }, [])
 
   // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
+  const resolvedRoomId = attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0
   const { flushPendingSync } = useExamOfflineSync({
+    roomId: resolvedRoomId,
     attemptId,
+    startedAt: attemptData?.startedAt,
     resultUrlForAttempt,
-    enableClientLog: !unlimitedTime,
+    enableClientLog: true,
   })
 
   const logExamEvent = useCallback(
     (targetAttemptId: number | null, action: StudentExamLogAction, detail: string) => {
-      if (unlimitedTime || !targetAttemptId) return
+      if (!targetAttemptId) return
       appendStudentExamLog({
         username: user?.username,
+        roomId: attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0,
         attemptId: targetAttemptId,
+        startedAt: attemptData?.startedAt ?? useExamStore.getState().cachedAttempt?.startedAt,
         action,
         detail,
       })
     },
-    [unlimitedTime, user?.username]
+    [roomId, user?.username, attemptData?.roomId, attemptData?.startedAt]
   )
 
   /**
@@ -266,16 +272,24 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       cachedAttempt: attemptData,
       ...extractInitialAnswersFromAttempt(attemptData),
     })
-    if (!unlimitedTime) {
-      const sessionAction = hasStudentExamLog(user?.username, attemptData.attemptId) ? 'SESSION_RESUME' : 'SESSION_START'
-      logExamEvent(
-        attemptData.attemptId,
-        sessionAction,
-        `roomId=${attemptData.roomId ?? roomId ?? 0} attemptId=${attemptData.attemptId} | ${title}`
-      )
-    }
     hydratedRef.current = attemptData.attemptId
-  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef, unlimitedTime, user?.username, logExamEvent, title])
+  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef])
+
+  // Effect 1b: Ghi SESSION_START/SESSION_RESUME độc lập với hydratedRef (tránh bị bỏ qua khi trang cha hydrate sẵn)
+  useEffect(() => {
+    if (!attemptData || attemptData.status !== 'IN_PROGRESS') return
+    if (loggedSessionAttemptRef.current === attemptData.attemptId) return
+    const targetRoomId = attemptData.roomId ?? roomId ?? 0
+    const sessionAction = hasStudentExamLog(user?.username, targetRoomId, attemptData.attemptId, attemptData.startedAt)
+      ? 'SESSION_RESUME'
+      : 'SESSION_START'
+    logExamEvent(
+      attemptData.attemptId,
+      sessionAction,
+      `roomId=${targetRoomId} attemptId=${attemptData.attemptId} | ${title}`
+    )
+    loggedSessionAttemptRef.current = attemptData.attemptId
+  }, [attemptData, roomId, user?.username, logExamEvent, title])
 
   // Effect 2: Nhịp đồng hồ đếm ngược 1 giây (tắt khi chế độ không giới hạn thời gian).
   // Trong store, `decrementTimer()` tính lại từ `endsAtMs - (Date.now() + clockOffsetMs)`

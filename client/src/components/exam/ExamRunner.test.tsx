@@ -3,7 +3,8 @@ import type { RefObject } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExamRunner } from './ExamRunner'
-import { useExamStore } from '@/store'
+import { useAuthStore, useExamStore } from '@/store'
+import { readStudentExamLogLines } from '@/utils/student-exam-log'
 import type { AttemptResultResponse } from '@/types'
 
 const mockNavigate = vi.fn()
@@ -99,8 +100,8 @@ const SAMPLE_ATTEMPT: AttemptResultResponse = {
   ],
 }
 
-function renderRunner(forceEnded = false) {
-  const hydratedRef: RefObject<number | null> = { current: null }
+function renderRunner(forceEnded = false, opts?: { preHydrated?: boolean; unlimitedTime?: boolean }) {
+  const hydratedRef: RefObject<number | null> = { current: opts?.preHydrated ? SAMPLE_ATTEMPT.attemptId : null }
   const autoSubmittedRef: RefObject<boolean> = { current: false }
   return render(
     <ExamRunner
@@ -109,6 +110,7 @@ function renderRunner(forceEnded = false) {
       isLoading={false}
       roomId={12}
       fallbackDurationSeconds={1800}
+      unlimitedTime={opts?.unlimitedTime}
       title="Kiểm tra giữa kỳ"
       badgeLabel="Thi chính thức"
       badgeTone="accent"
@@ -198,5 +200,20 @@ describe('ExamRunner per-question submit & autoSubmit contract', () => {
       expect(mockSubmitExamMutateAsync).toHaveBeenCalledWith({ attemptId: 99, autoSubmit: true })
     })
     expect(mockSubmitAnswerMutate).not.toHaveBeenCalled()
+  })
+
+  it('writes [SESSION_START] even when parent pre-hydrated hydratedRef and in PRACTICE unlimitedTime mode', () => {
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { userId: '5', username: 'sv01', email: 'sv01@mooc.local', fullName: 'Sinh viên 01', roles: ['student'] },
+      isAuthenticated: true,
+      hasHydrated: true,
+    })
+
+    renderRunner(false, { preHydrated: true, unlimitedTime: true })
+
+    const lines = readStudentExamLogLines('sv01', 12, 99, SAMPLE_ATTEMPT.startedAt)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('[SESSION_START] sv01 | CLIENT | roomId=12 attemptId=99')
   })
 })

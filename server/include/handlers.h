@@ -88,16 +88,17 @@ json_t *topic_stats_to_json(const TopicStat *stats, int cnt);
 /* ==== Nhóm 3: Nhật ký hoạt động, xác thực, quản trị sinh viên & lịch sử thi ==== */
 
 /**
- * @brief Ghi đồng thời một sự kiện vào bảng `audit_logs` và tệp `logs/server.log`.
+ * @brief Ghi một sự kiện nhật ký ra tệp văn bản theo chuẩn ISO UTC.
  *
- * Phải được gọi khi đang giữ `g_db_mutex`.
+ * Khi `room_id > 0` sẽ ghi vào `<log_dir>/room_<room_id>.log`, ngược lại ghi vào
+ * `<log_dir>/server.log`. Phải được gọi khi đang giữ `g_db_mutex`.
  *
- * @param[in] actor_user_id ID người thực hiện (`<= 0` sẽ lưu SQL `NULL`).
- * @param[in] action        Mã hành động bắt buộc (ví dụ `"OFFLINE"`, `"ONLINE"`); NULL/rỗng bỏ qua.
- * @param[in] room_id       ID phòng thi liên quan (`<= 0` sẽ lưu SQL `NULL`).
- * @param[in] attempt_id    ID lượt làm bài liên quan (`<= 0` sẽ lưu SQL `NULL`).
+ * @param[in] actor_user_id ID người thực hiện (`<= 0` hiển thị `"Hệ thống"`).
+ * @param[in] action        Mã hành động bắt buộc (ví dụ `"ROOM_CREATE"`, `"OFFLINE"`); NULL/rỗng bỏ qua.
+ * @param[in] room_id       ID phòng thi liên quan (`<= 0` ghi vào `server.log`).
+ * @param[in] attempt_id    ID lượt làm bài liên quan (thông tin phụ, không bắt buộc).
  * @param[in] ip_address    Địa chỉ IP client; NULL/rỗng mặc định thành `"127.0.0.1"`.
- * @param[in] metadata_text Chuỗi mô tả bổ sung; NULL đổi thành `""`.
+ * @param[in] metadata_text Chuỗi mô tả bổ sung; NULL đổi thành `"-"`.
  * @return Không trả giá trị (void).
  */
 void log_activity(int actor_user_id, const char *action, int room_id,
@@ -106,13 +107,38 @@ void log_activity(int actor_user_id, const char *action, int room_id,
 /**
  * @brief Ghi nhật ký kèm `event_id` duy nhất để chống ghi trùng khi client retry.
  *
- * Dùng `INSERT OR IGNORE`: nếu `event_id` đã tồn tại thì bỏ qua log file và trả `0`.
+ * Kiểm tra `event_id` trên ring-buffer RAM (256 phần tử gần nhất dưới khóa `g_db_mutex`):
+ * nếu trùng sẽ bỏ qua ghi file và trả `0`.
  *
- * @return `1` nếu ghi dòng mới thành công; `0` nếu trùng `event_id` hoặc lỗi/thiếu action.
+ * @param[in] actor_user_id ID người thực hiện (`<= 0` hiển thị `"Hệ thống"`).
+ * @param[in] action        Mã hành động bắt buộc; NULL/rỗng bỏ qua và trả `0`.
+ * @param[in] room_id       ID phòng thi liên quan (`> 0` -> `room_<room_id>.log`).
+ * @param[in] attempt_id    ID lượt làm bài liên quan.
+ * @param[in] ip_address    Địa chỉ IP client.
+ * @param[in] metadata_text Chuỗi mô tả bổ sung.
+ * @param[in] event_id      Khóa chống trùng tùy chọn (NULL/rỗng nếu server tự sinh).
+ * @return `1` nếu ghi dòng mới thành công; `-1` nếu trùng `event_id`; `0` nếu thiếu action hoặc lỗi I/O.
  */
 int log_activity_idemp(int actor_user_id, const char *action, int room_id,
                        int attempt_id, const char *ip_address,
                        const char *metadata_text, const char *event_id);
+
+/**
+ * @brief Đặt thư mục gốc lưu tệp log server (mặc định `"logs"`).
+ *
+ * Dùng trong unit test để cô lập log vào thư mục tạm (ví dụ `"/tmp/mooc_test_logs"`).
+ *
+ * @param[in] dir_path Đường dẫn thư mục đích (NULL/rỗng sẽ đặt lại về `"logs"`).
+ * @return Không trả giá trị (void).
+ */
+void log_set_dir(const char *dir_path);
+
+/**
+ * @brief Xóa trắng bộ đệm chống trùng `event_id` trong RAM (dùng cho unit test).
+ *
+ * @return Không trả giá trị (void).
+ */
+void log_reset_dedup_cache(void);
 
 /**
  * @brief Cập nhật trạng thái kết nối (`ONLINE`/`OFFLINE`) vào `room_client_presence`.
@@ -127,10 +153,10 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
 int handle_ping(ClientSession *cli, const json_t *req, json_t **out);
 
 /**
- * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) vừa mất kết nối trước đó.
+ * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) có trạng thái `OFFLINE` trong `room_client_presence`.
  *
- * Chỉ ghi khi log gần nhất thuộc nhóm `('OFFLINE', 'ONLINE')` trong cùng phòng là `'OFFLINE'`
- * để tránh phát sinh nhiều dòng `ONLINE` trùng lặp. Phải gọi khi giữ `g_db_mutex`.
+ * Chỉ chuyển trạng thái `OFFLINE -> ONLINE` đúng 1 lần qua `presence_touch()` để tránh phát sinh nhiều dòng
+ * `ONLINE` trùng lặp. Phải gọi khi giữ `g_db_mutex`.
  *
  * @param[in] user_id    ID sinh viên (`<= 0` sẽ bỏ qua).
  * @param[in] ip_address Địa chỉ IP client hiện tại.
@@ -175,17 +201,15 @@ int handle_auth_register(ClientSession *cli, const json_t *req, json_t **out, ch
 int handle_student_admin(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
- * @brief Truy vấn nhật ký hoạt động của một phòng thi từ bảng `audit_logs`.
+ * @brief Đọc nhật ký hoạt động của một phòng thi trực tiếp từ tệp `<log_dir>/room_<roomId>.log`.
  *
- * Hỗ trợ 2 chế độ phản hồi (yêu cầu quyền giáo viên):
- * - Mặc định (không truyền `format: "text"`): trả mảng JSON tối đa 2000 dòng mới nhất (`[]` nếu `roomId <= 0`).
- * - Chế độ tối ưu (`format: "text"`): truy vấn tăng dần theo `id > afterId` (mặc định `0`, `limit` trong
- *   `[1, 10000]`, ngắt lô theo ngưỡng 1 MiB) và trả object `{ text, lastId, count, hasMore }` để tải nhanh
- *   toàn bộ log của phòng thi không vượt `MAX_FRAME_SIZE`.
+ * Yêu cầu quyền giáo viên; đọc tăng dần theo byte offset `afterId` (mặc định `0`,
+ * `limit` trong `[1, 10000]`, ngắt lô theo ngưỡng 1 MiB) và trả object
+ * `{ text, lastId, count, hasMore }` để đồng bộ nhanh không vượt `MAX_FRAME_SIZE`.
  *
  * @param[in]  cli    Phiên client hiện tại (dùng để kiểm tra quyền giáo viên).
- * @param[in]  req    Payload JSON chứa `roomId` và tùy chọn `format`, `afterId`, `limit`.
- * @param[out] out    Nhận mảng JSON hoặc object text `{ text, lastId, count, hasMore }` (`router.c` giải phóng).
+ * @param[in]  req    Payload JSON chứa `roomId` và tùy chọn `afterId` (byte offset), `limit`.
+ * @param[out] out    Nhận object JSON `{ text, lastId, count, hasMore }` (`router.c` giải phóng).
  * @param[out] err    Buffer ghi lỗi tiếng Việt nếu không đủ quyền.
  * @param[in]  err_sz Dung lượng buffer `err` (byte).
  * @return `1` nếu thành công; `0` nếu không đủ quyền hoặc cấp phát bộ nhớ thất bại.

@@ -371,35 +371,54 @@ ipcMain.on('exam-session:delete', (ev) => {
   }
 })
 
-// Thư mục lưu tệp nhật ký bài làm cục bộ (.txt, append-only) cho từng lượt thi của sinh viên.
-const EXAM_LOGS_DIR = path.join(__dirname, '..', 'data', 'exam_logs')
-const SAFE_LOG_KEY_RE = /^[a-zA-Z0-9._-]{1,120}$/
+// Thư mục gốc lưu tệp nhật ký cục bộ (.txt) tách theo 2 vai trò: client/data/logs/{student,teacher}/.
+const LOGS_ROOT_DIR = path.join(__dirname, '..', 'data', 'logs')
+const ALLOWED_LOG_ROLES = new Set(['student', 'teacher'])
+const SAFE_LOG_KEY_RE = /^[a-zA-Z0-9._-]{1,160}$/
 
 /**
- * Kiểm tra whitelist khóa tệp log và trả đường dẫn `.txt` an toàn bên trong `client/data/exam_logs/`.
+ * Kiểm tra whitelist vai trò (`student` | `teacher`) và khóa tệp log để trả đường dẫn `.txt` an toàn.
  *
+ * @param {unknown} role Vai trò sở hữu nhật ký (`'student'` hoặc `'teacher'`).
  * @param {unknown} logKey Khóa tệp do Renderer truyền lên.
- * @returns {string | null} Đường dẫn tuyệt đối hợp lệ hoặc `null` nếu khóa không an toàn.
+ * @returns {string | null} Đường dẫn tuyệt đối hợp lệ hoặc `null` nếu tham số không an toàn.
  */
-function resolveExamLogPath(logKey) {
+function resolveRoleLogPath(role, logKey) {
+  if (typeof role !== 'string' || !ALLOWED_LOG_ROLES.has(role)) return null
   if (typeof logKey !== 'string' || !SAFE_LOG_KEY_RE.test(logKey)) return null
-  return path.join(EXAM_LOGS_DIR, `${logKey}.txt`)
+  return path.join(LOGS_ROOT_DIR, role, `${logKey}.txt`)
 }
 
 /**
- * Handler IPC đồng bộ `exam-log:append`: nối 1 dòng nhật ký thuần vào tệp `.txt` của lượt thi.
- * Không bị xóa khi nộp bài hay đăng xuất để phục vụ truy vết và đối chiếu điểm sau thi.
+ * Chuẩn hóa nội dung văn bản nhiều dòng (loại bỏ `\r`, lọc dòng rỗng) trước khi ghi xuống tệp `.txt`.
+ *
+ * @param {unknown} content Chuỗi 1 dòng hoặc nhiều dòng cần ghi.
+ * @returns {string} Nội dung đã chuẩn hóa (không chứa `\n` thừa ở cuối).
  */
-ipcMain.on('exam-log:append', (ev, logKey, line) => {
+function normalizeLogContent(content) {
+  if (typeof content !== 'string') return ''
+  return content
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join('\n')
+}
+
+/**
+ * Handler IPC đồng bộ `role-log:append`: nối 1 hoặc nhiều dòng nhật ký vào tệp `.txt` theo role.
+ */
+ipcMain.on('role-log:append', (ev, role, logKey, content) => {
   try {
-    const filePath = resolveExamLogPath(logKey)
-    if (!filePath || typeof line !== 'string' || !line.trim()) {
+    const filePath = resolveRoleLogPath(role, logKey)
+    const normalized = normalizeLogContent(content)
+    if (!filePath || !normalized) {
       ev.returnValue = false
       return
     }
-    fs.mkdirSync(EXAM_LOGS_DIR, { recursive: true })
-    const cleanLine = line.replace(/[\r\n]+/g, ' ').trim()
-    fs.appendFileSync(filePath, `${cleanLine}\n`, 'utf8')
+    fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    fs.appendFileSync(filePath, `${normalized}\n`, 'utf8')
     ev.returnValue = true
   } catch {
     ev.returnValue = false
@@ -407,11 +426,31 @@ ipcMain.on('exam-log:append', (ev, logKey, line) => {
 })
 
 /**
- * Handler IPC đồng bộ `exam-log:read`: đọc toàn bộ nội dung tệp `.txt` nhật ký lượt thi.
+ * Handler IPC đồng bộ `role-log:write`: ghi đè sạch toàn bộ nội dung tệp `.txt` theo role
+ * (dùng cho Teacher khi đồng bộ lại từ offset 0 để tránh trùng dòng tuyệt đối).
  */
-ipcMain.on('exam-log:read', (ev, logKey) => {
+ipcMain.on('role-log:write', (ev, role, logKey, content) => {
   try {
-    const filePath = resolveExamLogPath(logKey)
+    const filePath = resolveRoleLogPath(role, logKey)
+    if (!filePath || typeof content !== 'string') {
+      ev.returnValue = false
+      return
+    }
+    const normalized = normalizeLogContent(content)
+    fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    fs.writeFileSync(filePath, normalized ? `${normalized}\n` : '', 'utf8')
+    ev.returnValue = true
+  } catch {
+    ev.returnValue = false
+  }
+})
+
+/**
+ * Handler IPC đồng bộ `role-log:read`: đọc toàn bộ nội dung tệp `.txt` theo role.
+ */
+ipcMain.on('role-log:read', (ev, role, logKey) => {
+  try {
+    const filePath = resolveRoleLogPath(role, logKey)
     if (!filePath || !fs.existsSync(filePath)) {
       ev.returnValue = null
       return

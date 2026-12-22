@@ -17,6 +17,10 @@
  */
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { AUTH_STORAGE_KEY, useAuthStore } from '@/store'
+import {
+  beginTeacherRoomSnapshot,
+  commitTeacherRoomSnapshot,
+} from '@/pages/teacher/room-logs.utils'
 import type {
   AcademicCatalogResponse,
   AttemptHistoryResponse,
@@ -68,8 +72,9 @@ export interface GatewayApi {
   readSessionFile: () => string | null
   writeSessionFile: (jsonText: string) => boolean
   deleteSessionFile: () => boolean
-  appendExamLog?: (logKey: string, line: string) => boolean
-  readExamLog?: (logKey: string) => string | null
+  appendRoleLog?: (role: 'student' | 'teacher', logKey: string, content: string) => boolean
+  writeRoleLog?: (role: 'student' | 'teacher', logKey: string, content: string) => boolean
+  readRoleLog?: (role: 'student' | 'teacher', logKey: string) => string | null
 }
 
 // Mở rộng kiểu toàn cục `Window` để TypeScript hiểu `window.gatewayApi`
@@ -253,23 +258,76 @@ export const authService = {
 }
 
 /** Dịch vụ quản lý phòng thi, tham gia/rời phòng, giám sát, kết quả và phân công thí sinh. */
+/**
+ * Kéo trọn bộ nhật ký chuẩn ISO UTC của một phòng từ Server và đồng bộ xuống tệp cục bộ
+ * `client/data/logs/teacher/room-<roomId>.txt` ngay sau các thao tác quản trị phòng của giáo viên.
+ * Chạy nền không chặn UI và bỏ qua lỗi mạng phụ để không ảnh hưởng kết quả mutation chính.
+ */
+async function syncTeacherRoomLogSnapshot(roomId: number): Promise<void> {
+  if (!Number.isInteger(roomId) || roomId <= 0) return
+  if (!useAuthStore.getState().user?.roles?.includes('teacher')) return
+  const gen = beginTeacherRoomSnapshot(roomId)
+  try {
+    let cursor = 0
+    const chunks: string[] = []
+    for (let batch = 0; batch < 20; batch++) {
+      const res = await gatewayClient.request<RoomLogsTextResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
+        action: 'logs',
+        roomId,
+        format: 'text',
+        afterId: cursor,
+      })
+      if (!res || typeof res.text !== 'string') break
+      if (res.count > 0 && res.text.length > 0) {
+        chunks.push(res.text)
+      }
+      if (!res.hasMore || res.lastId <= cursor) {
+        cursor = Math.max(cursor, res.lastId ?? cursor)
+        break
+      }
+      cursor = res.lastId
+    }
+    if (chunks.length > 0) {
+      commitTeacherRoomSnapshot(roomId, gen, chunks.join('\n'), cursor)
+    }
+  } catch {
+    /* Bỏ qua lỗi đồng bộ nền để không ảnh hưởng thao tác chính */
+  }
+}
+
 export const roomService = {
   /** Lấy danh sách tất cả phòng thi hiển thị được cho người dùng hiện tại. */
   getRooms: () => gatewayClient.request<RoomSummaryDto[]>(GATEWAY_OPCODES.ROOM_LIST_REQ),
   /** Lấy chi tiết đầy đủ một phòng thi (kèm bảng giám sát và danh sách sinh viên được gán). */
   getRoomDetail: (roomId: number | string) => gatewayClient.request<RoomDetailResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { roomId: Number(roomId), detail: true }),
   /** Tạo phòng thi mới. */
-  createRoom: (p: CreateRoomRequest) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, p),
+  createRoom: async (p: CreateRoomRequest) => {
+    const room = await gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, p)
+    if (room?.id) void syncTeacherRoomLogSnapshot(room.id)
+    return room
+  },
   /** Cập nhật cấu hình phòng thi theo `id`. */
-  updateRoom: (id: number, p: UpdateRoomRequest) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, ...p }),
+  updateRoom: async (id: number, p: UpdateRoomRequest) => {
+    const room = await gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, ...p })
+    void syncTeacherRoomLogSnapshot(id)
+    return room
+  },
   /** Xóa phòng thi theo `id`. */
-  deleteRoom: (id: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, action: 'delete' }),
+  deleteRoom: async (id: number) => {
+    const res = await gatewayClient.request(GATEWAY_OPCODES.ROOM_CREATE_REQ, { id, action: 'delete' })
+    void syncTeacherRoomLogSnapshot(id)
+    return res
+  },
   /** Sinh viên tham gia phòng thi (vào phòng chờ / ghi nhận tham gia). */
   joinRoom: (roomId: number) => gatewayClient.request<RoomSummaryDto>(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId }),
   /** Sinh viên rời phòng thi. */
   leaveRoom: (roomId: number) => gatewayClient.request(GATEWAY_OPCODES.ROOM_JOIN_REQ, { roomId, action: 'leave' }),
   /** Giảng viên kết thúc phòng thi sớm và chốt chấm điểm các bài chưa nộp. */
-  finishRoom: (roomId: number) => gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId }),
+  finishRoom: async (roomId: number) => {
+    const res = await gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId })
+    void syncTeacherRoomLogSnapshot(roomId)
+    return res
+  },
   /** Lấy bảng điểm và thống kê tổng hợp của một phòng thi. */
   getRoomResults: (roomId: number | string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomId: Number(roomId) }),
   /** Lấy nhật ký phòng thi dạng text thuần tăng dần theo `afterId` (tối ưu tốc độ tải & hiển thị). */
@@ -281,11 +339,23 @@ export const roomService = {
       afterId,
     }),
   /** Gán danh sách sinh viên đã có tài khoản vào phòng thi riêng tư. */
-  assignStudentsToRoom: (roomId: number, studentIds: number[]) =>
-    gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomId, studentIds }),
+  assignStudentsToRoom: async (roomId: number, studentIds: number[]) => {
+    const res = await gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(
+      GATEWAY_OPCODES.ROOM_ADMIN_REQ,
+      { action: 'assign', roomId, studentIds }
+    )
+    void syncTeacherRoomLogSnapshot(roomId)
+    return res
+  },
   /** Nhập từ Excel và gán thẳng vào phòng thi (tự tạo tài khoản mới nếu sinh viên chưa tồn tại). */
-  importAssignStudentsToRoom: (roomId: number, students: StudentExcelRow[]) =>
-    gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'import-assign', roomId, students }),
+  importAssignStudentsToRoom: async (roomId: number, students: StudentExcelRow[]) => {
+    const res = await gatewayClient.request<{ assignedCount: number; createdCount: number; assignedStudentIds: number[] }>(
+      GATEWAY_OPCODES.ROOM_ADMIN_REQ,
+      { action: 'import-assign', roomId, students }
+    )
+    void syncTeacherRoomLogSnapshot(roomId)
+    return res
+  },
   /** Gửi heartbeat TCP (OP_PING) cập nhật trạng thái online theo phòng thi. */
   heartbeat: (roomId?: number) =>
     gatewayClient.request<{ status: string; serverNow?: string }>(GATEWAY_OPCODES.PING, roomId ? { roomId } : {}),
