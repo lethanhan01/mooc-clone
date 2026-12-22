@@ -134,41 +134,9 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   // Mảng questionId đang có request submitAnswer bay lên server (khóa nút Submit của riêng câu đó)
   const [submittingIds, setSubmittingIds] = useState<number[]>([])
-  // Mảng questionId vừa gửi thành công lên server để hiển thị chữ "Đã gửi" trong 2 giây
-  const [sentNoticeIds, setSentNoticeIds] = useState<number[]>([])
-  const sentTimersRef = useRef<Record<number, number>>({})
   const loggedSessionAttemptRef = useRef<number | null>(null)
   // Mảng questionId đang bật hiển thị đáp án đúng trong chế độ luyện tập
   const [revealedIds, setRevealedIds] = useState<number[]>([])
-
-  const hideSentNotice = useCallback((questionId: number) => {
-    const timer = sentTimersRef.current[questionId]
-    if (timer !== undefined) {
-      window.clearTimeout(timer)
-      delete sentTimersRef.current[questionId]
-    }
-    setSentNoticeIds((prev) => (prev.includes(questionId) ? prev.filter((id) => id !== questionId) : prev))
-  }, [])
-
-  const showSentNotice = useCallback((questionId: number) => {
-    const prevTimer = sentTimersRef.current[questionId]
-    if (prevTimer !== undefined) {
-      window.clearTimeout(prevTimer)
-    }
-    setSentNoticeIds((prev) => (prev.includes(questionId) ? prev : [...prev, questionId]))
-    sentTimersRef.current[questionId] = window.setTimeout(() => {
-      delete sentTimersRef.current[questionId]
-      setSentNoticeIds((prev) => prev.filter((id) => id !== questionId))
-    }, 1000)
-  }, [])
-
-  // Hủy toàn bộ timer thông báo "Đã gửi" đang chạy khi rời màn hình làm bài
-  useEffect(() => {
-    const timers = sentTimersRef.current
-    return () => {
-      Object.values(timers).forEach((t) => window.clearTimeout(t))
-    }
-  }, [])
 
   // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
   const resolvedRoomId = attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0
@@ -364,7 +332,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     const baseDetail = `Câu ${questionNumber} (Q#${question.id}) | Đáp án: ${formatSelectedAnswerDetail(question, payload)}`
 
     setSubmittingIds((prev) => (prev.includes(question.id) ? prev : [...prev, question.id]))
-    hideSentNotice(question.id)
     // Đưa vào hàng đợi trước khi gọi mạng để đảm bảo an toàn dữ liệu khi rớt mạng/sập app
     store.queuePendingAnswer(payload)
     store.markSubmittedAnswer(question.id, sig)
@@ -375,7 +342,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         onSuccess: () => {
           store.clearPendingAnswer(question.id)
           logExamEvent(attemptId, 'ANSWER_SUBMIT_OK', baseDetail)
-          showSentNotice(question.id)
         },
         onError: (err) => {
           const errMsg = err instanceof Error ? err.message : 'Không thể gửi câu trả lời lên máy chủ'
@@ -475,17 +441,14 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
               selectedOptionIds={multiAnswers[question.id] ?? []}
               canSubmit={canSubmit}
               isSubmitting={submittingIds.includes(question.id)}
-              justSent={sentNoticeIds.includes(question.id)}
               isFlagged={flaggedQuestionIds.includes(question.id)}
               isPendingOffline={Boolean(pendingSyncAnswers[question.id])}
               allowRevealAnswer={allowRevealAnswer}
               isAnswerRevealed={Boolean(allowRevealAnswer && revealedIds.includes(question.id))}
               onSelectSingle={(optionId) => {
-                hideSentNotice(question.id)
                 store.selectAnswer(question.id, optionId)
               }}
               onToggleMulti={(optionId) => {
-                hideSentNotice(question.id)
                 store.toggleMultiAnswer(question.id, optionId)
               }}
               onSubmitQuestion={() => handleSubmitQuestion(question)}

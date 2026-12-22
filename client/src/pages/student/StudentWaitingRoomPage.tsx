@@ -23,7 +23,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CalendarClock, Clock, ListChecks, Shield } from 'lucide-react'
+import { ArrowLeft, CalendarClock, Clock, Shield } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Button, ButtonLink } from '@/components/ui/Button'
@@ -291,23 +291,12 @@ export default function StudentWaitingRoomPage() {
         ) : (
           <InfoNoticeBanner title="Sinh viên đọc kỹ trước khi làm bài thi">
             <Text size="sm" className="block space-y-2">
-              <span className="block">1. Chọn đáp án rồi đợi thông báo <strong>Đã đồng bộ đáp án lên server</strong>.</span>
+              <span className="block">1. Chọn đáp án rồi bấm <strong>Submit</strong> để lưu đáp án từng câu.</span>
               <span className="block">2. Chỉ được vào thi mới trong nửa đầu thời lượng bài thi tính từ giờ mở phòng để đảm bảo đủ trọn thời gian làm bài.</span>
               <span className="block">3. Nộp bài trước khi hết giờ. Hệ thống tự thu bài khi hết thời lượng cá nhân hoặc khi đóng phòng.</span>
             </Text>
           </InfoNoticeBanner>
         )}
-
-        {/* Khối lối tắt xem thống kê bài làm của phòng hiện tại */}
-        <Card as="section" className="border border-line-subtle bg-surface-sunken p-4 shadow-none">
-          <Button type="button" variant="ghost" className="h-auto w-full justify-between px-0 py-1 text-left text-sm font-semibold">
-            {room.name}
-            <ListChecks size={16} aria-hidden />
-          </Button>
-          <ul className="mt-3 m-0 list-none space-y-2 p-0">
-            <li><ButtonLink to={`/student/rooms/${room.id}/summary`} variant="ghost" size="sm">Thống kê bài làm</ButtonLink></li>
-          </ul>
-        </Card>
       </section>
 
       {/* Cột phụ (phải): tóm tắt chế độ, thời lượng, giờ mở/đóng, hạn vào muộn và badge trạng thái */}

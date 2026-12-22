@@ -37,8 +37,6 @@ export interface QuestionRendererProps {
   canSubmit: boolean
   /** `true` khi request gửi câu trả lời của riêng câu hỏi này đang chạy. */
   isSubmitting: boolean
-  /** `true` trong 2 giây sau khi câu trả lời vừa được gửi thành công lên server. */
-  justSent?: boolean
   /** `true` nếu câu hỏi đang được thí sinh gắn cờ xem lại. */
   isFlagged: boolean
   /** `true` nếu đáp án đã lưu vào hàng đợi cục bộ do mất kết nối server, đang chờ đồng bộ. */
@@ -74,7 +72,6 @@ export function QuestionRenderer({
   selectedOptionIds = [],
   canSubmit,
   isSubmitting,
-  justSent = false,
   isFlagged,
   isPendingOffline = false,
   allowRevealAnswer = false,
@@ -198,13 +195,6 @@ export function QuestionRenderer({
           >
             {isAnswerRevealed ? 'Ẩn đáp án' : 'Xem đáp án'}
           </Button>
-        ) : null}
-
-        {/* Thông báo ngắn "Đã gửi" trong 2 giây sau khi server xác nhận lưu câu trả lời */}
-        {justSent && !isPendingOffline ? (
-          <span role="status" className="text-sm font-semibold text-amber-700">
-            Đã gửi
-          </span>
         ) : null}
 
         {/* Nhắc người dùng biết đáp án đã được đưa vào hàng đợi offline cục bộ */}

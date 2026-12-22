@@ -159,6 +159,7 @@ describe('ExamRunner per-question submit & autoSubmit contract', () => {
       { attemptId: 99, payload: { questionId: 10, selectedOptionId: 101 } },
       expect.any(Object)
     )
+    expect(screen.queryByText('Đã gửi')).toBeNull()
 
     // Chọn nháp câu 2 nhưng KHÔNG bấm Submit
     fireEvent.click(screen.getByLabelText('Đáp án A2'))

@@ -143,8 +143,67 @@ describe('StudentExamSummaryPage tabs', () => {
 
     renderPage('/student/rooms/9/summary?attemptId=55')
 
+    expect(screen.getByText('Thông tin')).toBeTruthy()
+    expect(screen.getByText('Ngày giờ báo cáo')).toBeTruthy()
     const logTab = screen.getByRole('tab', { name: 'Nhật ký bài làm' })
     fireEvent.click(logTab)
     expect(screen.getByTestId('student-logs-pre').textContent).toContain('[SESSION_START]')
+  })
+
+  it('hides Ngày giờ báo cáo card when there is no submitted result', () => {
+    mockRoom = {
+      id: 9,
+      name: 'Luyện tập - Cơ sở dữ liệu (IT3090)',
+      mode: 'PRACTICE',
+      status: 'RUNNING',
+      durationSeconds: 0,
+      easyCount: 5,
+      mediumCount: 0,
+      hardCount: 0,
+    } as RoomDetailResponse
+    mockResult = undefined
+
+    renderPage('/student/rooms/9/summary')
+
+    expect(screen.getByText('Thông tin')).toBeTruthy()
+    expect(screen.getByText('Chưa có dữ liệu kết quả cho lượt thi này.')).toBeTruthy()
+    expect(screen.queryByText('Ngày giờ báo cáo')).toBeNull()
+  })
+
+  it('hides Ngày giờ báo cáo card when submittedAt is null', () => {
+    mockRoom = {
+      id: 9,
+      name: 'Luyện tập - Cơ sở dữ liệu (IT3090)',
+      mode: 'PRACTICE',
+      status: 'RUNNING',
+      durationSeconds: 0,
+      easyCount: 5,
+      mediumCount: 0,
+      hardCount: 0,
+    } as RoomDetailResponse
+    mockResult = {
+      attemptId: 56,
+      userId: 10,
+      username: 'sv01',
+      displayName: 'Nguyễn Văn A',
+      roomId: 9,
+      roomName: 'Luyện tập - Cơ sở dữ liệu (IT3090)',
+      mode: 'PRACTICE',
+      status: 'IN_PROGRESS',
+      startedAt: '2026-12-22T08:00:00Z',
+      submittedAt: null,
+      totalQuestions: 5,
+      answeredCount: 1,
+      correctCount: 0,
+      wrongCount: 0,
+      unansweredCount: 4,
+      score10: 0,
+      correctPercent: 0,
+      answers: [],
+    }
+
+    renderPage('/student/rooms/9/summary?attemptId=56')
+
+    expect(screen.queryByText('Ngày giờ báo cáo')).toBeNull()
   })
 })

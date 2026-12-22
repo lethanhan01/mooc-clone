@@ -15,9 +15,9 @@
  *   `useExamStore` nếu lượt thi đã nộp xong.
  * - Sự kiện realtime: trang này không đăng ký broadcast/push nào.
  */
-import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
+import { useSearchParams, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
-import { Button, ButtonLink } from '@/components/ui/Button'
+import { ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
 import { useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
@@ -30,16 +30,14 @@ import { useExamStore } from '@/store'
  *
  * @returns Danh sách có thứ tự từng câu hỏi kèm màu sắc/nhãn đánh giá (`Đúng` / `Sai` / `Bỏ trống`),
  * danh sách phương án `A.`, `B.`, `C.`... đánh dấu đáp án chuẩn và lựa chọn sai của học sinh,
- * cùng footer điều hướng (làm lại luyện tập nếu đủ điều kiện, về trang kết quả, về dashboard).
+ * cùng footer điều hướng về trang kết quả và về dashboard.
  */
 export default function StudentExamReviewPage() {
   // Lấy `roomId` từ path param (có thể là số hoặc `'PRACTICE'`)
   const { roomId = '' } = useParams()
   const [searchParams] = useSearchParams()
-  const navigate = useNavigate()
-  // Đọc `activeAttemptId` và hàm `clearSession` từ Zustand `useExamStore`
+  // Đọc `activeAttemptId` từ Zustand `useExamStore`
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
-  const clearSession = useExamStore((s) => s.clearSession)
   // Ưu tiên `attemptId` trên URL query string; nếu không có thì fallback về phiên gần nhất trong store
   const attemptId = searchParams.get('attemptId') || storeAttemptId
 
@@ -76,10 +74,6 @@ export default function StudentExamReviewPage() {
   // Đưa mảng câu trả lời về `Map<questionId, answer>` để tra cứu O(1) khi duyệt từng câu hỏi
   const answersMap = new Map(result.answers.map((ans) => [ans.questionId, ans]))
   const questions = result.questions ?? []
-  // Xác định chế độ luyện tập từ kết quả lượt làm hoặc thông tin phòng
-  const isPractice = result.mode === 'PRACTICE' || room?.mode === 'PRACTICE'
-  // Phòng đã kết thúc hoặc bị hủy thì không cho bấm làm lại luyện tập
-  const isRoomClosed = room?.status?.toUpperCase() === 'ENDED' || room?.status?.toUpperCase() === 'CANCELLED'
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 pb-2">
@@ -120,20 +114,6 @@ export default function StudentExamReviewPage() {
 
       {/* Thanh nút điều hướng cuối trang */}
       <footer className="flex flex-wrap gap-2">
-        {/* Chỉ hiện nút làm lại khi là phòng luyện tập có ID số cụ thể và phòng chưa đóng */}
-        {isPractice && roomId !== 'PRACTICE' && !isRoomClosed ? (
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => {
-              // Xóa phiên cũ để `StudentLiveExamPage` tạo lượt luyện tập mới thay vì resume bài đã nộp
-              clearSession()
-              navigate(`/student/rooms/${roomId}/exam`)
-            }}
-          >
-            Làm lại bài luyện tập
-          </Button>
-        ) : null}
         <ButtonLink to={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`} variant="outline">
           Về trang kết quả
         </ButtonLink>

@@ -327,7 +327,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
   - Nếu sinh viên tải lại trang hoặc thoát nhầm rồi mở lại (khi đã có mạng), hệ thống tự khôi phục đúng đề thi và đáp án cũ.
 - **Sự khác biệt giữa phòng Thi chính thức và phòng Luyện tập:**
   - **Phòng Thi chính thức:** giới hạn thời gian theo phút của phòng, tính vi phạm rời cửa sổ thi, ẩn đáp án đúng trong lúc thi, ghi nhật ký chi tiết (`START_EXAM`, `ANSWER_CHANGE`, `TAB_SWITCH`, `OFFLINE`, `ONLINE`, `SUBMIT_EXAM`), và **chỉ được làm 1 lần** (nộp xong vào lại sẽ chuyển thẳng sang trang kết quả).
-  - **Phòng Luyện tập:** sinh viên không tự tạo phiên luyện tập tự do ngoài phòng mà tham gia phòng Luyện tập do giáo viên tạo/thêm vào; **không giới hạn thời gian**, không tính lỗi chuyển tab, **không ghi log hành vi sinh viên phía server** (vẫn lưu log cục bộ theo từng lượt tại `client/data/logs/student/`), được bấm nút `Xem đáp án` ngay trong khi làm bài, và sau khi nộp xong có thể quay lại hoặc bấm **Làm lại bài luyện tập** để làm **vô số lần**.
+  - **Phòng Luyện tập:** sinh viên không tự tạo phiên luyện tập tự do ngoài phòng mà tham gia phòng Luyện tập do giáo viên tạo/thêm vào; **không giới hạn thời gian**, không tính lỗi chuyển tab, **không ghi log hành vi sinh viên phía server** (vẫn lưu log cục bộ theo từng lượt tại `client/data/logs/student/`), được bấm nút `Xem đáp án` ngay trong khi làm bài, và sau khi nộp xong có thể quay lại phòng chờ để làm **vô số lần**.
 - **Đồng hồ đếm ngược chuẩn theo máy chủ:** thời gian còn lại tính dựa trên mốc giờ máy chủ, tránh sai lệch do đồng hồ máy cá nhân thí sinh.
 - **Thao tác trong khi làm bài:**
   - Hỗ trợ 3 loại câu hỏi: **Một đáp án** (chọn A/B/C/D, có thể đổi trước khi nộp), **Nhiều đáp án** (tích chọn/bỏ tích nhiều phương án), **Điền đáp án** (nhập câu trả lời ngắn, bấm **Lưu đáp án** hoặc chuyển câu để tự lưu).
@@ -353,7 +353,7 @@ Toàn bộ nghiệp vụ hệ thống được chia cho **3 thành viên** theo 
 
 - Sinh viên không tự tạo bài luyện tập riêng mà luyện tập trực tiếp trong các phòng chế độ **Luyện tập** do Giáo viên tạo và mở/phân công vào phòng.
 - **Không giới hạn thời gian:** đồng hồ hiển thị _Không giới hạn_, hệ thống không tự thu bài vì hết giờ (trừ khi Giáo viên chủ động đóng phòng).
-- **Làm lại vô số lần:** mỗi lần nộp bài xong, trên trang _Số liệu bài làm_ và _Xem lại đáp án_ đều có nút **Làm lại bài luyện tập** (hoặc quay lại phòng chờ bấm _Vào luyện tập_) để tạo lượt mới hoàn toàn.
+- **Làm lại vô số lần:** mỗi lần nộp bài xong, sinh viên có thể quay lại phòng chờ bấm _Vào luyện tập_ để tạo lượt mới hoàn toàn.
 - **Được xem đáp án và lưu log cục bộ theo từng lượt làm bài:** được xem đáp án ngay lúc làm qua nút **Xem đáp án**, đồng thời xem lại chi tiết sau khi nộp. Mọi lượt nộp đều lưu vào **Lịch sử làm bài** và ghi tệp nhật ký cục bộ riêng tại `client/data/logs/student/` (xem được ở tab **Nhật ký bài làm**); phía Server không ghi nhật ký hành vi sinh viên của phòng `PRACTICE` vào `server/logs/room_<roomId>.log`.
 
 #### 6. Lịch sử làm bài
