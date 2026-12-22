@@ -5,7 +5,7 @@
  * Vai trò nghiệp vụ:
  * - Hiển thị thẻ tóm tắt cho một phòng thi/luyện tập (`RoomSummaryDto`) theo schema v2:
  *   sử dụng `room.id`, khung giờ `startsAt` – `endsAt`, chế độ `EXAM`/`PRACTICE`, số câu và số thí sinh.
- * - Điều hướng nhanh tới các màn hình nghiệp vụ tùy trạng thái phòng (`monitor`, `results`, `edit`, `logs`).
+ * - Điều hướng nhanh tới các màn hình nghiệp vụ tùy trạng thái phòng (`monitor`, `results`, `edit`).
  *
  * API / TanStack Query / Mutation sử dụng:
  * - Không gọi API trực tiếp (component trình bày thuần — presentational component nhận prop `room`).
@@ -32,7 +32,7 @@ import { getRoomMonitorAction } from './room-monitor.utils'
  * Thuật toán:
  * 1. Xác định nút điều hướng duy nhất qua `getRoomMonitorAction(room.status)`:
  *    ẩn khi `WAITING`/`CANCELLED`, hiện "Giám sát" khi `RUNNING`, chuyển thành "Xem kết quả" khi `ENDED`.
- * 2. Luôn hiển thị 2 liên kết "Chỉnh sửa" (`/teacher/rooms/:id/edit`) và "Log" (`/teacher/rooms/:id/logs`).
+ * 2. Luôn hiển thị liên kết "Chỉnh sửa" (`/teacher/rooms/:id/edit`); nhật ký phòng được tích hợp trong tab Log của `/monitor`.
  */
 export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>) {
   const monitorAction = getRoomMonitorAction(room.status)
@@ -63,7 +63,6 @@ export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>)
             </ButtonLink>
           ) : null}
           <ButtonLink to={`/teacher/rooms/${room.id}/edit`} size="sm" variant="ghost">Chỉnh sửa</ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.id}/logs`} size="sm" variant="ghost">Log</ButtonLink>
         </Flex>
       </Flex>
     </Card>

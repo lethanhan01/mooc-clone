@@ -11,7 +11,7 @@
  * - Đồng bộ realtime qua polling thích ứng (`useRoomDetailQuery` + `useRoomResultsQuery`) kết hợp TCP PUSH `MONITOR_EVENTS`.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import {
   Activity,
   AlertTriangle,
@@ -35,6 +35,7 @@ import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
 import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
+import { TeacherRoomLogsPanel } from './TeacherRoomLogsPanel'
 import { TeacherRoomMonitorTable } from './TeacherRoomMonitorTable'
 import {
   buildRoomResultsExcelRows,
@@ -60,8 +61,11 @@ const MONITOR_EVENTS = new Set([
 
 export default function TeacherRoomMonitorPage() {
   const { roomId = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab: 'students' | 'logs' = searchParams.get('tab') === 'logs' ? 'logs' : 'students'
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<MonitorFilterKey>('all')
+  const [logRefreshSignal, setLogRefreshSignal] = useState(0)
 
   const { data: room, isLoading: isRoomLoading, isError: isRoomError, refetch: refetchRoom } = useRoomDetailQuery(roomId)
   const {
@@ -137,6 +141,13 @@ export default function TeacherRoomMonitorPage() {
   function handleRefresh() {
     void refetchRoom()
     void refetchResults()
+    if (activeTab === 'logs') {
+      setLogRefreshSignal((n) => n + 1)
+    }
+  }
+
+  function switchTab(next: 'students' | 'logs') {
+    setSearchParams(next === 'logs' ? { tab: 'logs' } : {}, { replace: true })
   }
 
   async function exportExcel() {
@@ -219,15 +230,42 @@ export default function TeacherRoomMonitorPage() {
         </section>
       )}
 
-      <TeacherRoomMonitorTable
-        roomId={room.id}
-        rows={filteredRows}
-        totalCount={mergedRows.length}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
-        query={query}
-        onQueryChange={setQuery}
-      />
+      <div role="tablist" aria-label="Chế độ xem giám sát" className="flex flex-wrap gap-2 border-b border-line-subtle pb-3">
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'students'}
+          size="sm"
+          variant={activeTab === 'students' ? 'primary' : 'outline'}
+          onClick={() => switchTab('students')}
+        >
+          Thí sinh & Điểm
+        </Button>
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'logs'}
+          size="sm"
+          variant={activeTab === 'logs' ? 'primary' : 'outline'}
+          onClick={() => switchTab('logs')}
+        >
+          Log
+        </Button>
+      </div>
+
+      {activeTab === 'logs' ? (
+        <TeacherRoomLogsPanel roomId={room.id} isEnded={isEnded} refreshSignal={logRefreshSignal} />
+      ) : (
+        <TeacherRoomMonitorTable
+          roomId={room.id}
+          rows={filteredRows}
+          totalCount={mergedRows.length}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+          query={query}
+          onQueryChange={setQuery}
+        />
+      )}
     </div>
   )
 }

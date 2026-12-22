@@ -21,7 +21,6 @@ import type {
   AcademicCatalogResponse,
   AttemptHistoryResponse,
   AttemptResultResponse,
-  AuditLogResponse,
   AuthResponse,
   ChangePasswordRequest,
   CreateBankRequest,
@@ -36,6 +35,7 @@ import type {
   QuestionResponse,
   RegisterRequest,
   RoomDetailResponse,
+  RoomLogsTextResponse,
   RoomResultsResponse,
   RoomStatus,
   RoomSummaryDto,
@@ -179,7 +179,6 @@ export const queryKeys = {
     list: () => ['rooms', 'list'] as const,
     detail: (id: number | string) => ['rooms', 'detail', String(id)] as const,
     results: (roomId: number | string) => ['rooms', 'results', String(roomId)] as const,
-    logs: (roomId: number | string) => ['rooms', 'logs', String(roomId)] as const,
   },
   academic: { all: ['academic'] as const, catalog: () => ['academic', 'catalog'] as const },
   banks: {
@@ -271,8 +270,14 @@ export const roomService = {
   finishRoom: (roomId: number) => gatewayClient.request<Record<string, number>>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { roomId }),
   /** Lấy bảng điểm và thống kê tổng hợp của một phòng thi. */
   getRoomResults: (roomId: number | string) => gatewayClient.request<RoomResultsResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'results', roomId: Number(roomId) }),
-  /** Lấy nhật ký audit riêng của một phòng thi. */
-  getRoomLogs: (roomId: number | string) => gatewayClient.request<AuditLogResponse[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'logs', roomId: Number(roomId) }),
+  /** Lấy nhật ký phòng thi dạng text thuần tăng dần theo `afterId` (tối ưu tốc độ tải & hiển thị). */
+  getRoomLogsText: (roomId: number | string, afterId = 0) =>
+    gatewayClient.request<RoomLogsTextResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
+      action: 'logs',
+      roomId: Number(roomId),
+      format: 'text',
+      afterId,
+    }),
   /** Gán danh sách sinh viên đã có tài khoản vào phòng thi riêng tư. */
   assignStudentsToRoom: (roomId: number, studentIds: number[]) =>
     gatewayClient.request<{ assignedCount: number; assignedStudentIds: number[] }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'assign', roomId, studentIds }),
@@ -424,12 +429,6 @@ export const useRoomResultsQuery = (roomId: number | string, options?: { polling
     refetchInterval: options?.pollingStatus ? computeAdaptiveRoomPollingInterval(options.pollingStatus) : false,
     refetchIntervalInBackground: false,
   })
-}
-
-/** Lấy nhật ký kiểm toán của phòng thi (tùy chọn polling 3000ms khi theo dõi trực tiếp). */
-export const useRoomLogsQuery = (roomId: number | string, options?: { polling?: boolean }) => {
-  const numId = Number(roomId)
-  return useQuery({ queryKey: queryKeys.rooms.logs(roomId), queryFn: () => roomService.getRoomLogs(numId), enabled: Number.isInteger(numId) && numId > 0, refetchInterval: options?.polling ? 3000 : false, refetchIntervalInBackground: false })
 }
 
 // Nhóm mutation phòng thi — tự invalidate `queryKeys.rooms.all` sau mỗi thao tác thành công

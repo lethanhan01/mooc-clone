@@ -2275,6 +2275,254 @@ static void test_seed_sql_integrity(void) {
     printf("[PASS] test_seed_sql_integrity\n");
 }
 
+/* Kiểm thử nhánh format="text", tải tăng dần afterId, sanitize xuống dòng và dùng index */
+static void test_audit_logs_text_incremental_and_index(void) {
+    const char *tmp_db = "/tmp/mooc_test_logs_text.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init logs text");
+
+    ClientSession tcli;
+    ClientSession scli;
+    init_client(&tcli);
+    init_client(&scli);
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:s}",
+                    "username", "sv_log1", "email", "sv_log1@mooc.local",
+                    "password", "pass123", "displayName", "Nguyen\nVan\rA");
+    ASSERT_TRUE(handle_auth_register(&scli, req, &out, err, sizeof(err)) == 1, "register student");
+    int student_uid = jint(out, "id", 0);
+    ASSERT_TRUE(student_uid > 0, "student uid > 0");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "LT1", "name", "Log Text");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create subject");
+    int bid = jint(out, "bankId", 0);
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "T", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create q1");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    char s_iso[32];
+    char e_iso[32];
+    make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:i, s:i, s:i, s:[i], s:s, s:s}",
+                    "name", "Log Text Room", "bankId", bid, "totalQuestions", 1,
+                    "durationSeconds", 600, "assignedStudentIds", student_uid,
+                    "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room");
+    int rid = jint(out, "id", 0);
+    ASSERT_TRUE(rid > 0, "room id > 0");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 1. Sinh viên bị chặn khi yêu cầu format="text" */
+    req = json_pack("{s:s, s:i, s:s}", "action", "logs", "roomId", rid, "format", "text");
+    ASSERT_TRUE(handle_get_audit_logs(&scli, req, &out, err, sizeof(err)) == 0, "student blocked text logs");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 2. roomId <= 0 trả object rỗng chuẩn */
+    req = json_pack("{s:s, s:i, s:s}", "action", "logs", "roomId", 0, "format", "text");
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "empty text logs when roomId<=0");
+    ASSERT_TRUE(json_is_object(out), "text logs returns JSON object");
+    ASSERT_TRUE(strcmp(jstr(out, "text", "x"), "") == 0, "empty text string");
+    ASSERT_TRUE(jint(out, "lastId", -1) == 0, "lastId == 0");
+    ASSERT_TRUE(jint(out, "count", -1) == 0, "count == 0");
+    ASSERT_TRUE(jint(out, "hasMore", 1) == 0, "hasMore == false");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata */
+    log_activity(student_uid, "JOIN_ROOM", rid, 0, "10.0.0.1:1001", "step=1");
+    log_activity(student_uid, "START_EXAM", rid, 0, "10.0.0.1:1001", "step=2");
+    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "q=1");
+    log_activity(student_uid, "TAB_SWITCH", rid, 0, "10.0.0.1:1001", "count=1");
+    log_activity(student_uid, "SUBMIT_EXAM", rid, 0, "10.0.0.1:1001", "line1\r\nline2");
+
+    /* 4. Batch 1: afterId=0, limit=2 -> 2 dòng, hasMore=true */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", 0, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 1 ok");
+    ASSERT_TRUE(json_is_object(out), "batch 1 is object");
+    ASSERT_TRUE(jint(out, "count", 0) == 2, "batch 1 count == 2");
+    ASSERT_TRUE(jint(out, "hasMore", 0) == 1, "batch 1 hasMore == true");
+    int last_id_1 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_1 > 0, "batch 1 lastId > 0");
+    const char *text_1 = jstr(out, "text", "");
+    ASSERT_TRUE(strchr(text_1, '\r') == NULL, "batch 1 has no CR");
+    ASSERT_TRUE(strstr(text_1, "[JOIN_ROOM]") != NULL, "batch 1 has JOIN_ROOM");
+    ASSERT_TRUE(strstr(text_1, "[START_EXAM]") != NULL, "batch 1 has START_EXAM");
+    ASSERT_TRUE(strstr(text_1, "Nguyen Van A") != NULL, "displayName newlines sanitized");
+    int nl_count_1 = 0;
+    for (size_t idx = 0; text_1[idx] != '\0'; idx++) {
+        if (text_1[idx] == '\n') {
+            nl_count_1++;
+        }
+    }
+    ASSERT_TRUE(nl_count_1 == 1, "batch 1 has exactly 2 lines (1 newline)");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 5. Batch 2: afterId=last_id_1, limit=2 -> 2 dòng kế tiếp, hasMore=true */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_1, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 2 ok");
+    ASSERT_TRUE(jint(out, "count", 0) == 2, "batch 2 count == 2");
+    ASSERT_TRUE(jint(out, "hasMore", 0) == 1, "batch 2 hasMore == true");
+    int last_id_2 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_2 > last_id_1, "batch 2 lastId advances");
+    const char *text_2 = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(text_2, "[ANSWER_CHANGE]") != NULL, "batch 2 has ANSWER_CHANGE");
+    ASSERT_TRUE(strstr(text_2, "[TAB_SWITCH]") != NULL, "batch 2 has TAB_SWITCH");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 6. Batch 3: afterId=last_id_2, limit=2 -> 1 dòng cuối, hasMore=false, metadata sanitized */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_2, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 3 ok");
+    ASSERT_TRUE(jint(out, "count", 0) == 1, "batch 3 count == 1");
+    ASSERT_TRUE(jint(out, "hasMore", 1) == 0, "batch 3 hasMore == false");
+    int last_id_3 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_3 > last_id_2, "batch 3 lastId advances");
+    const char *text_3 = jstr(out, "text", "");
+    ASSERT_TRUE(strchr(text_3, '\n') == NULL, "batch 3 single line has no embedded newline");
+    ASSERT_TRUE(strchr(text_3, '\r') == NULL, "batch 3 single line has no embedded CR");
+    ASSERT_TRUE(strstr(text_3, "[SUBMIT_EXAM]") != NULL, "batch 3 has SUBMIT_EXAM");
+    ASSERT_TRUE(strstr(text_3, "line1  line2") != NULL, "metadata CRLF replaced by spaces");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 7. Gọi tiếp với afterId=last_id_3 -> 0 dòng mới, giữ nguyên lastId */
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_3, "limit", 2);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "batch 4 ok");
+    ASSERT_TRUE(jint(out, "count", -1) == 0, "batch 4 count == 0");
+    ASSERT_TRUE(jint(out, "hasMore", 1) == 0, "batch 4 hasMore == false");
+    ASSERT_TRUE(jint(out, "lastId", 0) == last_id_3, "batch 4 preserves afterId as lastId");
+    ASSERT_TRUE(strcmp(jstr(out, "text", "x"), "") == 0, "batch 4 text empty");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 8. Cắt chuỗi UTF-8 nhiều byte đúng giữa ký tự (126 byte 'a' + "ệ" 3 byte -> cắt tại byte 127) & ký tự < 0x20 */
+    char long_vn_name[140];
+    memset(long_vn_name, 'a', 126);
+    memcpy(long_vn_name + 126, "ệ", 4);
+    sqlite3_stmt *upd_u = db_prepare("UPDATE users SET display_name = ? WHERE id = ?;");
+    db_set_text(upd_u, 1, long_vn_name);
+    db_set_int(upd_u, 2, student_uid);
+    db_run_and_close(upd_u);
+    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "ctrl\x01\x07ok");
+
+    req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
+                    "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_3, "limit", 10);
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "utf8 & ctrl log ok");
+    ASSERT_TRUE(json_is_string(json_object_get(out, "text")), "text field present (valid UTF-8)");
+    const char *utf8_text = jstr(out, "text", "");
+    ASSERT_TRUE(strstr(utf8_text, "ctrl  ok") != NULL, "control chars < 0x20 replaced by spaces");
+    int last_id_4 = jint(out, "lastId", 0);
+    ASSERT_TRUE(last_id_4 > last_id_3, "lastId advances past utf8 log");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* 9. Ngắt lô theo ngưỡng byte_cap 1 MiB (với default limit=10000), không sót/trùng dòng */
+    char big_meta[480];
+    memset(big_meta, 'x', sizeof(big_meta) - 1);
+    big_meta[sizeof(big_meta) - 1] = '\0';
+    const int bulk_rows = 2400;
+    db_run_sql("BEGIN IMMEDIATE;");
+    for (int b = 0; b < bulk_rows; b++) {
+        sqlite3_stmt *ins = db_prepare(
+            "INSERT INTO audit_logs (actor_user_id, action, room_id, ip_address, metadata, occurred_at) "
+            "VALUES (?, 'ANSWER_CHANGE', ?, '10.0.0.1', ?, '2026-12-22T08:00:00Z');");
+        db_set_int(ins, 1, student_uid);
+        db_set_int(ins, 2, rid);
+        db_set_text(ins, 3, big_meta);
+        db_run_and_close(ins);
+    }
+    db_run_sql("COMMIT;");
+
+    int total_bulk_fetched = 0;
+    int cursor = last_id_4;
+    int batches = 0;
+    int saw_byte_cap_split = 0;
+    while (batches < 10) {
+        req = json_pack("{s:s, s:i, s:s, s:i}",
+                        "action", "logs", "roomId", rid, "format", "text", "afterId", cursor);
+        ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "bulk batch ok");
+        ASSERT_TRUE(json_is_string(json_object_get(out, "text")), "bulk text is string");
+        int b_cnt = jint(out, "count", 0);
+        int b_more = jint(out, "hasMore", 0);
+        int b_last = jint(out, "lastId", 0);
+        ASSERT_TRUE(b_cnt > 0 && b_last > cursor, "bulk batch advances cursor");
+        if (b_more) {
+            saw_byte_cap_split = 1;
+        }
+        total_bulk_fetched += b_cnt;
+        cursor = b_last;
+        batches++;
+        json_decref(req);
+        json_decref(out);
+        out = NULL;
+        if (!b_more) {
+            break;
+        }
+    }
+    ASSERT_TRUE(saw_byte_cap_split == 1, "1 MiB byte_cap triggers hasMore split");
+    ASSERT_TRUE(total_bulk_fetched == bulk_rows, "byte_cap split fetches exact row count without drop/dup");
+
+    /* 10. EXPLAIN QUERY PLAN dùng ix_audit_logs_room_id và không tạo TEMP B-TREE */
+    sqlite3_stmt *eqp = db_prepare(
+        "EXPLAIN QUERY PLAN SELECT a.id FROM audit_logs a "
+        "WHERE a.room_id = 1 AND a.id > 0 ORDER BY a.id ASC LIMIT 100;");
+    int used_idx = 0;
+    int used_temp_btree = 0;
+    while (db_next_row(eqp)) {
+        const char *detail = db_read_text(eqp, 3);
+        if (strstr(detail, "ix_audit_logs_room_id") != NULL) {
+            used_idx = 1;
+        }
+        if (strstr(detail, "TEMP B-TREE") != NULL) {
+            used_temp_btree = 1;
+        }
+    }
+    db_close_stmt(eqp);
+    ASSERT_TRUE(used_idx == 1, "incremental text logs query uses ix_audit_logs_room_id");
+    ASSERT_TRUE(used_temp_btree == 0, "incremental text logs query avoids TEMP B-TREE");
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_audit_logs_text_incremental_and_index\n");
+}
+
 /* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
 /* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ suite       */
@@ -2290,6 +2538,7 @@ int main(void) {
     test_room_transactions_security_and_members();
     test_attempt_options_snapshot_and_auto_submit();
     test_audit_logs_and_no_n_plus_1_consistency();
+    test_audit_logs_text_incremental_and_index();
     test_semester_subject_bank_1to1_and_import_all_or_nothing();
     test_room_schedule_constraints_and_late_entry();
     test_business_modules_and_timer();

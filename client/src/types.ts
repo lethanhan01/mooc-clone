@@ -268,10 +268,12 @@ export interface AttemptResultResponse {
   answers: AttemptAnswerResponse[]; questions?: AttemptQuestionResponse[]; topicBreakdowns?: AttemptTopicBreakdown[]
 }
 
-/** Bản ghi nhật ký kiểm toán (Audit Log) phòng thi do Server C11 ghi nhận vào SQLite3. */
-export interface AuditLogResponse {
-  id: number; actorUserId?: number | null; actorDisplayName?: string | null; action: string
-  entityType: string; entityId?: number | null; ipAddress?: string | null; metadata?: string | null; occurredAt: string
+/** Phản hồi nhật ký phòng thi dạng text thuần tăng dần theo cursor `afterId` từ Server C11. */
+export interface RoomLogsTextResponse {
+  text: string
+  lastId: number
+  count: number
+  hasMore: boolean
 }
 
 /** Sự kiện giám sát chờ gửi lại khi kết nối TCP tạm gián đoạn. */

@@ -27,7 +27,7 @@ function makeRoom(status: RoomSummaryDto['status']): RoomSummaryDto {
 describe('TeacherApiRoomCard monitor/results action button', () => {
   afterEach(cleanup)
 
-  it('hides monitor and results buttons when room is WAITING', () => {
+  it('hides monitor, results and standalone Log buttons when room is WAITING', () => {
     render(
       <MemoryRouter>
         <TeacherApiRoomCard room={makeRoom('WAITING')} />
@@ -36,9 +36,10 @@ describe('TeacherApiRoomCard monitor/results action button', () => {
     expect(screen.queryByRole('link', { name: 'Giám sát' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Xem kết quả' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Xem điểm' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Log' })).toBeNull()
   })
 
-  it('shows only Giám sát linking to /monitor when room is RUNNING', () => {
+  it('shows only Giám sát linking to /monitor (and no standalone Log button) when room is RUNNING', () => {
     render(
       <MemoryRouter>
         <TeacherApiRoomCard room={makeRoom('RUNNING')} />
@@ -48,9 +49,10 @@ describe('TeacherApiRoomCard monitor/results action button', () => {
     expect(link.getAttribute('href')).toBe('/teacher/rooms/42/monitor')
     expect(screen.queryByRole('link', { name: 'Xem kết quả' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Xem điểm' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Log' })).toBeNull()
   })
 
-  it('switches to Xem kết quả linking to /monitor when room is ENDED', () => {
+  it('switches to Xem kết quả linking to /monitor (and no standalone Log button) when room is ENDED', () => {
     render(
       <MemoryRouter>
         <TeacherApiRoomCard room={makeRoom('ENDED')} />
@@ -60,5 +62,6 @@ describe('TeacherApiRoomCard monitor/results action button', () => {
     expect(link.getAttribute('href')).toBe('/teacher/rooms/42/monitor')
     expect(screen.queryByRole('link', { name: 'Giám sát' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Xem điểm' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Log' })).toBeNull()
   })
 })

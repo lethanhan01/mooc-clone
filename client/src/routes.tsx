@@ -14,7 +14,7 @@
  *   - `ExamLayout`: Giao diện thi trực tuyến tập trung tối đa, ẩn thanh điều hướng để hạn chế phân tâm.
  */
 import { lazy } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { ProtectedRoute } from '@/components/shared/ProtectedRoute'
 import { useAuthStore, getHomePathForRoles } from '@/store'
 
@@ -38,7 +38,6 @@ const TeacherRoomQuestionsPage = lazy(() => import('@/pages/teacher/TeacherRoomQ
 const TeacherRoomMonitorPage = lazy(() => import('@/pages/teacher/TeacherRoomMonitorPage'))
 const TeacherStudentAttemptDetailPage = lazy(() => import('@/pages/teacher/TeacherStudentAttemptDetailPage'))
 const TeacherRoomAssignPage = lazy(() => import('@/pages/teacher/TeacherRoomAssignPage'))
-const TeacherRoomLogsPage = lazy(() => import('@/pages/teacher/TeacherRoomLogsPage'))
 const TeacherStudentsImportPage = lazy(() => import('@/pages/teacher/TeacherStudentsImportPage'))
 const TeacherAcademicPage = lazy(() => import('@/pages/teacher/TeacherAcademicPage'))
 const TeacherQuestionBanksPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBanksPage'))
@@ -68,6 +67,12 @@ export function RoleHomeRedirect() {
   // Chỉ subscribe trường `user` trong store để tránh re-render không cần thiết khi các trường khác thay đổi
   const user = useAuthStore((s) => s.user)
   return user ? <Navigate to={getHomePathForRoles(user.roles)} replace /> : <Navigate to="/login" replace />
+}
+
+/** Chuyển hướng route `/teacher/rooms/:roomId/logs` cũ sang tab Log trong màn hình Giám sát. */
+function TeacherRoomLogsRedirect() {
+  const { roomId } = useParams()
+  return roomId ? <Navigate to={`/teacher/rooms/${roomId}/monitor?tab=logs`} replace /> : <Navigate to="/teacher/rooms" replace />
 }
 
 /**
@@ -112,7 +117,7 @@ export function AppRoutes() {
             <Route path="/teacher/rooms/:roomId/monitor" element={<TeacherRoomMonitorPage />} />
             <Route path="/teacher/rooms/:roomId/monitor/:attemptId" element={<TeacherStudentAttemptDetailPage />} />
             <Route path="/teacher/rooms/:roomId/assign" element={<TeacherRoomAssignPage />} />
-            <Route path="/teacher/rooms/:roomId/logs" element={<TeacherRoomLogsPage />} />
+            <Route path="/teacher/rooms/:roomId/logs" element={<TeacherRoomLogsRedirect />} />
             <Route path="/teacher/students/import" element={<TeacherStudentsImportPage />} />
           </Route>
 

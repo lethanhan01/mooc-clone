@@ -179,7 +179,7 @@ export default function TeacherRoomAssignPage() {
         <footer className="mt-4 flex flex-wrap gap-2">
           <Button type="button" variant="primary" size="sm" disabled={assignMutation.isPending} onClick={() => void handleSaveAssign()}>Lưu danh sách đã chọn</Button>
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm">Về phòng thi</ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.id}/logs`} variant="ghost" size="sm">Xem log phòng</ButtonLink>
+          <ButtonLink to={`/teacher/rooms/${room.id}/monitor?tab=logs`} variant="ghost" size="sm">Xem log phòng</ButtonLink>
         </footer>
       </Card>
       {/* Khối 2: Tải file mẫu Excel và import nhanh sinh viên trực tiếp vào phòng này */}
