@@ -172,6 +172,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
   const { flushPendingSync } = useExamOfflineSync({
     attemptId,
+    startedAt: attemptData?.startedAt,
     resultUrlForAttempt,
     enableClientLog: !unlimitedTime,
   })
@@ -182,11 +183,12 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       appendStudentExamLog({
         username: user?.username,
         attemptId: targetAttemptId,
+        startedAt: attemptData?.startedAt ?? useExamStore.getState().cachedAttempt?.startedAt,
         action,
         detail,
       })
     },
-    [unlimitedTime, user?.username]
+    [unlimitedTime, user?.username, attemptData?.startedAt]
   )
 
   /**
@@ -267,7 +269,9 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       ...extractInitialAnswersFromAttempt(attemptData),
     })
     if (!unlimitedTime) {
-      const sessionAction = hasStudentExamLog(user?.username, attemptData.attemptId) ? 'SESSION_RESUME' : 'SESSION_START'
+      const sessionAction = hasStudentExamLog(user?.username, attemptData.attemptId, attemptData.startedAt)
+        ? 'SESSION_RESUME'
+        : 'SESSION_START'
       logExamEvent(
         attemptData.attemptId,
         sessionAction,

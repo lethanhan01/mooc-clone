@@ -16,16 +16,21 @@ import {
 export interface StudentAttemptLogPanelProps {
   username: string
   attemptId: number
+  startedAt?: string | null
 }
 
 export function StudentAttemptLogPanel({
   username,
   attemptId,
+  startedAt,
 }: Readonly<StudentAttemptLogPanelProps>) {
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState<StudentLogFilterGroup>('all')
 
-  const lines = useMemo(() => readStudentExamLogLines(username, attemptId), [username, attemptId])
+  const lines = useMemo(
+    () => readStudentExamLogLines(username, attemptId, startedAt),
+    [username, attemptId, startedAt]
+  )
   const filteredLines = useMemo(() => filterStudentLogLines(lines, group, query), [lines, group, query])
   const filteredText = useMemo(() => filteredLines.join('\n'), [filteredLines])
 

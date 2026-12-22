@@ -80,6 +80,7 @@ describe('StudentExamSummaryPage tabs', () => {
     appendStudentExamLog({
       username: 'sv01',
       attemptId: 42,
+      startedAt: '2026-12-22T08:00:00Z',
       action: 'ANSWER_SUBMIT_QUEUED',
       detail: 'Câu 4 (Q#20) | Đáp án: C (id=303) | Lỗi mạng',
       now: new Date(2026, 11, 22, 8, 12, 0),

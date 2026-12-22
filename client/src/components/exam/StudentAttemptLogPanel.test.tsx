@@ -15,9 +15,11 @@ describe('StudentAttemptLogPanel', () => {
   })
 
   it('renders client logs newest-first and filters by error group and search query', () => {
+    const startedAt = '2026-12-22T01:00:00Z'
     appendStudentExamLog({
       username: 'sv01',
       attemptId: 21,
+      startedAt,
       action: 'SESSION_START',
       detail: 'roomId=5 attemptId=21 | Thi cuối kỳ',
       now: new Date(2026, 11, 22, 8, 0, 0),
@@ -25,6 +27,7 @@ describe('StudentAttemptLogPanel', () => {
     appendStudentExamLog({
       username: 'sv01',
       attemptId: 21,
+      startedAt,
       action: 'ANSWER_SUBMIT_OK',
       detail: 'Câu 1 (Q#10) | Đáp án: A (id=101)',
       now: new Date(2026, 11, 22, 8, 1, 0),
@@ -32,12 +35,13 @@ describe('StudentAttemptLogPanel', () => {
     appendStudentExamLog({
       username: 'sv01',
       attemptId: 21,
+      startedAt,
       action: 'ANSWER_SUBMIT_QUEUED',
       detail: 'Câu 3 (Q#12) | Đáp án: B (id=102) | Lỗi mạng: mất kết nối',
       now: new Date(2026, 11, 22, 8, 2, 0),
     })
 
-    render(<StudentAttemptLogPanel username="sv01" attemptId={21} />)
+    render(<StudentAttemptLogPanel username="sv01" attemptId={21} startedAt={startedAt} />)
 
     const pre = screen.getByTestId('student-logs-pre')
     expect(pre.textContent).toBe(
@@ -56,7 +60,7 @@ describe('StudentAttemptLogPanel', () => {
   })
 
   it('shows clear empty message and disables download button when no local log exists', () => {
-    render(<StudentAttemptLogPanel username="sv01" attemptId={999} />)
+    render(<StudentAttemptLogPanel username="sv01" attemptId={999} startedAt="2026-12-22T01:00:00Z" />)
 
     expect(screen.queryByTestId('student-logs-pre')).toBeNull()
     const emptyEl = screen.getByText(/Chưa có tệp nhật ký cục bộ trên máy này/i)

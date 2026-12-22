@@ -188,6 +188,7 @@ export default function StudentLiveExamPage() {
               appendStudentExamLog({
                 username: useAuthStore.getState().user?.username,
                 attemptId: matchingAttemptId,
+                startedAt: res.startedAt ?? attemptData?.startedAt,
                 action: 'EXAM_SUBMIT_OK',
                 detail: `mode=FORCE | event=${ev.eventType}`,
               })
@@ -200,6 +201,7 @@ export default function StudentLiveExamPage() {
               appendStudentExamLog({
                 username: useAuthStore.getState().user?.username,
                 attemptId: matchingAttemptId,
+                startedAt: attemptData?.startedAt,
                 action: 'EXAM_SUBMIT_ERROR',
                 detail: `mode=FORCE | event=${ev.eventType} | Lỗi: ${errMsg}`,
               })
@@ -208,7 +210,7 @@ export default function StudentLiveExamPage() {
           })
       }
     })
-  }, [resolvedRoomId, matchingAttemptId, isPractice, submitExamMutation, navigate, resultUrlForAttempt])
+  }, [resolvedRoomId, matchingAttemptId, attemptData?.startedAt, isPractice, submitExamMutation, navigate, resultUrlForAttempt])
 
   // Effect 5: Gửi heartbeat 15s + giám sát rời tab (`TAB_SWITCH`) kèm `eventId` chống trùng khi mất mạng
   useEffect(() => {

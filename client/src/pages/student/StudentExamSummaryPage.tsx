@@ -113,7 +113,7 @@ export default function StudentExamSummaryPage() {
       ) : null}
 
       {activeTab === 'logs' && numericAttempt ? (
-        <StudentAttemptLogPanel username={logUsername} attemptId={numericAttempt} />
+        <StudentAttemptLogPanel username={logUsername} attemptId={numericAttempt} startedAt={result?.startedAt} />
       ) : (
         <>
           {/* Bảng 1: Thông tin định danh thí sinh và tên bài thi */}

@@ -35,11 +35,48 @@ describe('student-exam-log', () => {
   })
 
   it('sanitizes dangerous characters in buildStudentExamLogKey and rejects invalid inputs', () => {
-    expect(buildStudentExamLogKey('sv01', 42)).toBe('sv01_attempt-42')
-    expect(buildStudentExamLogKey('../sv 01/evil\\path', 9)).toBe('sv_01_evil_path_attempt-9')
-    expect(buildStudentExamLogKey('', 10)).toBeNull()
-    expect(buildStudentExamLogKey('sv01', 0)).toBeNull()
-    expect(buildStudentExamLogKey('sv01', -5)).toBeNull()
+    expect(buildStudentExamLogKey('sv01', 42, '2026-12-22T09:00:01Z')).toBe('sv01_attempt-42_20261222T090001Z')
+    expect(buildStudentExamLogKey('../sv 01/evil\\path', 9, '2026-12-22T09:00:01Z')).toBe(
+      'sv_01_evil_path_attempt-9_20261222T090001Z'
+    )
+    expect(buildStudentExamLogKey('', 10, '2026-12-22T09:00:01Z')).toBeNull()
+    expect(buildStudentExamLogKey('sv01', 0, '2026-12-22T09:00:01Z')).toBeNull()
+    expect(buildStudentExamLogKey('sv01', -5, '2026-12-22T09:00:01Z')).toBeNull()
+    expect(buildStudentExamLogKey('sv01', 42, '')).toBeNull()
+    expect(buildStudentExamLogKey('sv01', 42, undefined)).toBeNull()
+  })
+
+  it('isolates logs for two attempts sharing the same attemptId across DB resets via startedAt', () => {
+    const oldStartedAt = '2026-12-22T09:49:08Z'
+    const newStartedAt = '2026-12-22T12:10:03Z'
+
+    appendStudentExamLog({
+      username: 'student_alice',
+      attemptId: 1,
+      startedAt: oldStartedAt,
+      action: 'SESSION_START',
+      detail: 'roomId=1 attemptId=1 | Lớp LTM thứ 2',
+      now: new Date(2026, 11, 22, 16, 49, 8),
+    })
+
+    expect(hasStudentExamLog('student_alice', 1, oldStartedAt)).toBe(true)
+    expect(hasStudentExamLog('student_alice', 1, newStartedAt)).toBe(false)
+
+    appendStudentExamLog({
+      username: 'student_alice',
+      attemptId: 1,
+      startedAt: newStartedAt,
+      action: 'SESSION_START',
+      detail: 'roomId=1 attemptId=1 | thi cuối kì điện toán đám mây',
+      now: new Date(2026, 11, 22, 19, 10, 3),
+    })
+
+    expect(readStudentExamLogLines('student_alice', 1, newStartedAt)).toEqual([
+      '[2026-12-22 19:10:03] [SESSION_START] student_alice | CLIENT | roomId=1 attemptId=1 | thi cuối kì điện toán đám mây',
+    ])
+    expect(readStudentExamLogLines('student_alice', 1, oldStartedAt)).toEqual([
+      '[2026-12-22 16:49:08] [SESSION_START] student_alice | CLIENT | roomId=1 attemptId=1 | Lớp LTM thứ 2',
+    ])
   })
 
   it('formats log lines identically to teacher format and flattens newlines', () => {
@@ -80,11 +117,13 @@ describe('student-exam-log', () => {
       readExamLog: vi.fn((key: string) => files.get(key) ?? null),
     }
 
-    expect(hasStudentExamLog('sv01', 7)).toBe(false)
+    const startedAt = '2026-12-22T02:00:01Z'
+    expect(hasStudentExamLog('sv01', 7, startedAt)).toBe(false)
 
     const ok1 = appendStudentExamLog({
       username: 'sv01',
       attemptId: 7,
+      startedAt,
       action: 'SESSION_START',
       detail: 'roomId=5 attemptId=7 | Thi giữa kỳ',
       now: new Date(2026, 11, 22, 9, 0, 1),
@@ -92,6 +131,7 @@ describe('student-exam-log', () => {
     const ok2 = appendStudentExamLog({
       username: 'sv01',
       attemptId: 7,
+      startedAt,
       action: 'ANSWER_SUBMIT_QUEUED',
       detail: 'Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
       now: new Date(2026, 11, 22, 9, 1, 2),
@@ -99,10 +139,10 @@ describe('student-exam-log', () => {
 
     expect(ok1).toBe(true)
     expect(ok2).toBe(true)
-    expect(hasStudentExamLog('sv01', 7)).toBe(true)
+    expect(hasStudentExamLog('sv01', 7, startedAt)).toBe(true)
     expect(window.gatewayApi.appendExamLog).toHaveBeenCalledTimes(2)
 
-    const lines = readStudentExamLogLines('sv01', 7)
+    const lines = readStudentExamLogLines('sv01', 7, startedAt)
     expect(lines).toEqual([
       '[2026-12-22 09:01:02] [ANSWER_SUBMIT_QUEUED] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
       '[2026-12-22 09:00:01] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 | Thi giữa kỳ',
@@ -110,9 +150,11 @@ describe('student-exam-log', () => {
   })
 
   it('falls back to localStorage when gatewayApi is unavailable', () => {
+    const startedAt = '2026-12-22T03:00:00Z'
     appendStudentExamLog({
       username: 'sv02',
       attemptId: 15,
+      startedAt,
       action: 'NETWORK_DISCONNECTED',
       detail: 'Mất kết nối tới server',
       now: new Date(2026, 11, 22, 10, 0, 0),
@@ -120,13 +162,14 @@ describe('student-exam-log', () => {
     appendStudentExamLog({
       username: 'sv02',
       attemptId: 15,
+      startedAt,
       action: 'NETWORK_RECONNECTED',
       detail: 'Đã khôi phục kết nối tới server',
       now: new Date(2026, 11, 22, 10, 0, 10),
     })
 
-    expect(hasStudentExamLog('sv02', 15)).toBe(true)
-    expect(readStudentExamLogLines('sv02', 15)).toEqual([
+    expect(hasStudentExamLog('sv02', 15, startedAt)).toBe(true)
+    expect(readStudentExamLogLines('sv02', 15, startedAt)).toEqual([
       '[2026-12-22 10:00:10] [NETWORK_RECONNECTED] sv02 | CLIENT | Đã khôi phục kết nối tới server',
       '[2026-12-22 10:00:00] [NETWORK_DISCONNECTED] sv02 | CLIENT | Mất kết nối tới server',
     ])

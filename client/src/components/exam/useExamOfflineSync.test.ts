@@ -272,9 +272,11 @@ describe('useExamOfflineSync', () => {
     })
     mockSubmitAnswer.mockResolvedValueOnce({ ok: true })
 
+    const startedAt = '2026-12-22T08:00:00Z'
     renderHook(() =>
       useExamOfflineSync({
         attemptId: 42,
+        startedAt,
         resultUrlForAttempt: (id) => `/result/${id}`,
         enableClientLog: true,
       })
@@ -290,7 +292,7 @@ describe('useExamOfflineSync', () => {
       expect(mockSubmitAnswer).toHaveBeenCalledWith(42, { questionId: 12, selectedOptionId: 101 })
     })
 
-    const lines = readStudentExamLogLines('sv01', 42)
+    const lines = readStudentExamLogLines('sv01', 42, startedAt)
     expect(lines.some((l) => l.includes('] [NETWORK_DISCONNECTED] '))).toBe(true)
     expect(lines.some((l) => l.includes('] [NETWORK_RECONNECTED] '))).toBe(true)
     expect(lines.some((l) => l.includes('] [SYNC_ANSWER_OK] ') && l.includes('Q#12'))).toBe(true)
@@ -305,9 +307,11 @@ describe('useExamOfflineSync', () => {
     })
     mockSubmitAnswer.mockRejectedValueOnce(new Error('Không thể kết nối đến server'))
 
+    const startedAt = '2026-12-22T08:05:00Z'
     renderHook(() =>
       useExamOfflineSync({
         attemptId: 42,
+        startedAt,
         resultUrlForAttempt: (id) => `/result/${id}`,
         enableClientLog: true,
       })
@@ -322,7 +326,7 @@ describe('useExamOfflineSync', () => {
       expect(mockSubmitAnswer).toHaveBeenCalledTimes(1)
     })
 
-    const lines = readStudentExamLogLines('sv01', 42)
+    const lines = readStudentExamLogLines('sv01', 42, startedAt)
     expect(lines.some((l) => l.includes('] [SYNC_ANSWER_FAIL] ') && l.includes('Q#15'))).toBe(true)
     expect(useExamStore.getState().pendingSyncAnswers[15]).toEqual({ questionId: 15, selectedOptionIds: [201, 202] })
   })
@@ -336,9 +340,11 @@ describe('useExamOfflineSync', () => {
     })
     mockSubmitAnswer.mockResolvedValueOnce({ ok: true })
 
+    const startedAt = '2026-12-22T08:10:00Z'
     renderHook(() =>
       useExamOfflineSync({
         attemptId: 42,
+        startedAt,
         resultUrlForAttempt: (id) => `/result/${id}`,
         enableClientLog: false,
       })
@@ -354,6 +360,6 @@ describe('useExamOfflineSync', () => {
       expect(mockSubmitAnswer).toHaveBeenCalledTimes(1)
     })
 
-    expect(readStudentExamLogLines('sv01', 42)).toEqual([])
+    expect(readStudentExamLogLines('sv01', 42, startedAt)).toEqual([])
   })
 })

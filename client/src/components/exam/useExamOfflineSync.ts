@@ -115,7 +115,8 @@ async function syncPendingAnswers(
   pendingAnsList: SubmitAnswerRequest[],
   onAnswerSynced: ((questionId: number) => void) | undefined,
   onFinished: (attemptId: number) => void,
-  enableClientLog: boolean
+  enableClientLog: boolean,
+  startedAt: string | null | undefined
 ): Promise<SyncStepResult> {
   const username = useAuthStore.getState().user?.username
   let syncedAny = false
@@ -128,6 +129,7 @@ async function syncPendingAnswers(
         appendStudentExamLog({
           username,
           attemptId: targetAttemptId,
+          startedAt,
           action: 'SYNC_ANSWER_OK',
           detail: `Q#${payload.questionId} | Đáp án: ${ansDetail}`,
         })
@@ -142,6 +144,7 @@ async function syncPendingAnswers(
           appendStudentExamLog({
             username,
             attemptId: targetAttemptId,
+            startedAt,
             action: 'SYNC_ANSWER_FAIL',
             detail: `Q#${payload.questionId} | Đáp án: ${ansDetail} | Lỗi mạng: ${errMsg}`,
           })
@@ -152,6 +155,7 @@ async function syncPendingAnswers(
         appendStudentExamLog({
           username,
           attemptId: targetAttemptId,
+          startedAt,
           action: 'SYNC_ANSWER_FAIL',
           detail: `Q#${payload.questionId} | Đáp án: ${ansDetail} | Lỗi: ${errMsg}`,
         })
@@ -228,7 +232,8 @@ async function syncPendingSubmit(
   notifyOnSync: boolean,
   syncedAny: boolean,
   onSubmitted: (attemptId: number) => void,
-  enableClientLog: boolean
+  enableClientLog: boolean,
+  startedAt: string | null | undefined
 ): Promise<boolean> {
   const username = useAuthStore.getState().user?.username
   if (useExamStore.getState().pendingSubmitAttemptId === targetAttemptId) {
@@ -239,6 +244,7 @@ async function syncPendingSubmit(
         appendStudentExamLog({
           username,
           attemptId: targetAttemptId,
+          startedAt: res.startedAt ?? startedAt,
           action: 'EXAM_SUBMIT_OK',
           detail: 'mode=OFFLINE_RETRY | Đã đồng bộ và nộp bài thành công',
         })
@@ -254,6 +260,7 @@ async function syncPendingSubmit(
           appendStudentExamLog({
             username,
             attemptId: targetAttemptId,
+            startedAt,
             action: 'EXAM_SUBMIT_QUEUED',
             detail: `mode=OFFLINE_RETRY | Lỗi mạng: ${errMsg}`,
           })
@@ -274,6 +281,8 @@ async function syncPendingSubmit(
 export interface UseExamOfflineSyncOptions {
   /** ID lượt làm bài đang hoạt động (`null` thì hook không làm gì). */
   attemptId: number | null
+  /** Mốc bắt đầu lượt thi từ server (`startedAt`) dùng để định danh khóa tệp log không trùng. */
+  startedAt?: string | null
   /** Hàm tạo URL trang kết quả từ `attemptId` (dùng khi chuyển trang sau khi tự nộp/phát hiện bài đã đóng). */
   resultUrlForAttempt: (attemptId: number) => string
   /** Callback tùy chọn được gọi mỗi khi một câu hỏi trong hàng đợi đồng bộ thành công. */
@@ -297,6 +306,7 @@ export interface UseExamOfflineSyncOptions {
  */
 export function useExamOfflineSync({
   attemptId,
+  startedAt,
   resultUrlForAttempt,
   onAnswerSynced,
   enableClientLog = false,
@@ -330,9 +340,17 @@ export function useExamOfflineSync({
 
       syncingRef.current = true
       try {
+        const resolvedStartedAt = startedAt ?? curState.cachedAttempt?.startedAt
         const goFinished = (finishedId: number) => navigate(resultUrlForAttempt(finishedId), { replace: true })
         // 1. Đồng bộ toàn bộ đáp án đã Submit lúc offline trước
-        const answerStep = await syncPendingAnswers(targetAttemptId, pendingAnsList, onAnswerSynced, goFinished, enableClientLog)
+        const answerStep = await syncPendingAnswers(
+          targetAttemptId,
+          pendingAnsList,
+          onAnswerSynced,
+          goFinished,
+          enableClientLog,
+          resolvedStartedAt
+        )
         if (!answerStep.ok) return false
 
         // 2. Đồng bộ các trạng thái gắn/bỏ cờ xem lại
@@ -349,14 +367,15 @@ export function useExamOfflineSync({
           notifyOnSync,
           answerStep.syncedAny || flagStep.syncedAny,
           (submittedId) => navigate(resultUrlForAttempt(submittedId)),
-          enableClientLog
+          enableClientLog,
+          resolvedStartedAt
         )
       } finally {
         // Luôn nhả khóa mutex kể cả khi có nhánh return sớm hoặc exception
         syncingRef.current = false
       }
     },
-    [navigate, resultUrlForAttempt, onAnswerSynced, enableClientLog]
+    [navigate, resultUrlForAttempt, onAnswerSynced, enableClientLog, startedAt]
   )
 
   useEffect(() => {
@@ -367,10 +386,12 @@ export function useExamOfflineSync({
     return gatewayClient.onBroadcast((raw) => {
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; message?: string }
+      const resolvedStartedAt = startedAt ?? useExamStore.getState().cachedAttempt?.startedAt
       if (ev.eventType === 'SERVER_DISCONNECTED' && enableClientLog) {
         appendStudentExamLog({
           username: useAuthStore.getState().user?.username,
           attemptId,
+          startedAt: resolvedStartedAt,
           action: 'NETWORK_DISCONNECTED',
           detail: ev.message || 'Mất kết nối tới server',
         })
@@ -379,6 +400,7 @@ export function useExamOfflineSync({
           appendStudentExamLog({
             username: useAuthStore.getState().user?.username,
             attemptId,
+            startedAt: resolvedStartedAt,
             action: 'NETWORK_RECONNECTED',
             detail: 'Đã khôi phục kết nối tới server',
           })
@@ -386,7 +408,7 @@ export function useExamOfflineSync({
         void flushPendingSync(attemptId, true)
       }
     })
-  }, [attemptId, flushPendingSync, enableClientLog])
+  }, [attemptId, startedAt, flushPendingSync, enableClientLog])
 
   return { flushPendingSync }
 }

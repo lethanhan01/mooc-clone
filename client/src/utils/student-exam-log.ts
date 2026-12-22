@@ -63,18 +63,27 @@ function flattenSingleLine(value: string): string {
 }
 
 /**
- * Chuẩn hóa khóa tệp log an toàn (`<safeUsername>_attempt-<attemptId>`) để chặn path traversal.
+ * Chuẩn hóa khóa tệp log an toàn (`<safeUsername>_attempt-<attemptId>_<startedAt>`) để chặn
+ * path traversal và cô lập tuyệt đối các lượt thi trùng `attemptId` sau khi reset DB hoặc đổi server.
  */
-export function buildStudentExamLogKey(username: string | null | undefined, attemptId: number | null | undefined): string | null {
-  if (!username || !Number.isInteger(attemptId) || (attemptId ?? 0) <= 0) return null
+export function buildStudentExamLogKey(
+  username: string | null | undefined,
+  attemptId: number | null | undefined,
+  startedAt: string | null | undefined
+): string | null {
+  if (!username || !Number.isInteger(attemptId) || (attemptId ?? 0) <= 0 || !startedAt) return null
   const safeUser = username
     .trim()
     .replace(/\.\.+/g, '_')
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
     .replace(/^[._-]+|[._-]+$/g, '')
-    .slice(0, 80)
-  if (!safeUser) return null
-  return `${safeUser}_attempt-${attemptId}`
+    .slice(0, 64)
+  const safeStartedAt = startedAt
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '')
+    .slice(0, 24)
+  if (!safeUser || !safeStartedAt) return null
+  return `${safeUser}_attempt-${attemptId}_${safeStartedAt}`
 }
 
 /**
@@ -132,11 +141,12 @@ export function formatSelectedAnswerDetail(
 export function appendStudentExamLog(params: {
   username?: string | null
   attemptId: number | null | undefined
+  startedAt: string | null | undefined
   action: StudentExamLogAction
   detail: string
   now?: Date
 }): boolean {
-  const key = buildStudentExamLogKey(params.username, params.attemptId)
+  const key = buildStudentExamLogKey(params.username, params.attemptId, params.startedAt)
   if (!key) return false
   const line = formatStudentExamLogLine({
     action: params.action,
@@ -159,8 +169,12 @@ export function appendStudentExamLog(params: {
   }
 }
 
-function readRawStudentExamLog(username: string | null | undefined, attemptId: number | null | undefined): string {
-  const key = buildStudentExamLogKey(username, attemptId)
+function readRawStudentExamLog(
+  username: string | null | undefined,
+  attemptId: number | null | undefined,
+  startedAt: string | null | undefined
+): string {
+  const key = buildStudentExamLogKey(username, attemptId, startedAt)
   if (!key) return ''
   if (typeof window !== 'undefined' && window.gatewayApi?.readExamLog) {
     return window.gatewayApi.readExamLog(key) ?? ''
@@ -177,9 +191,10 @@ function readRawStudentExamLog(username: string | null | undefined, attemptId: n
  */
 export function readStudentExamLogLines(
   username: string | null | undefined,
-  attemptId: number | null | undefined
+  attemptId: number | null | undefined,
+  startedAt: string | null | undefined
 ): string[] {
-  const raw = readRawStudentExamLog(username, attemptId)
+  const raw = readRawStudentExamLog(username, attemptId, startedAt)
   if (!raw.trim()) return []
   const split = raw.split(/\r?\n/)
   const newestFirst: string[] = []
@@ -195,9 +210,10 @@ export function readStudentExamLogLines(
  */
 export function hasStudentExamLog(
   username: string | null | undefined,
-  attemptId: number | null | undefined
+  attemptId: number | null | undefined,
+  startedAt: string | null | undefined
 ): boolean {
-  return readRawStudentExamLog(username, attemptId).trim().length > 0
+  return readRawStudentExamLog(username, attemptId, startedAt).trim().length > 0
 }
 
 /**
