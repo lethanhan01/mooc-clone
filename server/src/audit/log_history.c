@@ -84,22 +84,29 @@ static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const 
     dst[out_i] = '\0';
 }
 
-/* Kiểm tra và lưu event_id vào ring-buffer chống trùng; trả 1 nếu mới, 0 nếu trùng */
-static int dedup_check_and_record(const char *event_id) {
+/* Kiểm tra event_id đã tồn tại trong ring-buffer chưa (không ghi trước khi I/O thành công) */
+static int dedup_contains(const char *event_id) {
     if (event_id == NULL || event_id[0] == '\0') {
-        return 1;
+        return 0;
     }
     for (int i = 0; i < g_dedup_count; i++) {
         if (strncmp(g_dedup_ring[i], event_id, AUDIT_DEDUP_ID_MAX - 1) == 0) {
-            return 0;
+            return 1;
         }
+    }
+    return 0;
+}
+
+/* Lưu event_id vào ring-buffer sau khi đã ghi log thành công */
+static void dedup_record(const char *event_id) {
+    if (event_id == NULL || event_id[0] == '\0') {
+        return;
     }
     snprintf(g_dedup_ring[g_dedup_head], AUDIT_DEDUP_ID_MAX, "%s", event_id);
     g_dedup_head = (g_dedup_head + 1) % AUDIT_DEDUP_RING_SIZE;
     if (g_dedup_count < AUDIT_DEDUP_RING_SIZE) {
         g_dedup_count++;
     }
-    return 1;
 }
 
 void log_set_dir(const char *dir_path) {
@@ -155,8 +162,8 @@ int log_activity_idemp(int actor_user_id, const char *action, int room_id,
     if (action == NULL || action[0] == '\0') {
         return 0;
     }
-    if (!dedup_check_and_record(event_id)) {
-        return 0;
+    if (dedup_contains(event_id)) {
+        return -1;
     }
 
     char now_iso[32];
@@ -185,7 +192,11 @@ int log_activity_idemp(int actor_user_id, const char *action, int room_id,
     int ok = fprintf(fp, "[%s] [%s] %s | %s | %s\n",
                      now_iso, act_clean, actor_clean, ip_clean, meta_clean);
     fclose(fp);
-    return (ok > 0) ? 1 : 0;
+    if (ok <= 0) {
+        return 0;
+    }
+    dedup_record(event_id);
+    return 1;
 }
 
 void log_activity(int actor_user_id, const char *action, int room_id,

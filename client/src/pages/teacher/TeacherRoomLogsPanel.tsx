@@ -74,7 +74,7 @@ export function TeacherRoomLogsPanel({
           throw new Error('Dữ liệu nhật ký từ máy chủ không hợp lệ')
         }
         if (res.count > 0) {
-          persistTeacherRoomLogChunk(targetRoomId, res.text, prevLastId === 0)
+          persistTeacherRoomLogChunk(targetRoomId, res.text, prevLastId === 0, res.lastId)
           lastIdRef.current = Math.max(prevLastId, res.lastId)
           setLines((prev) => prependNewLogChunk(prev, res.text))
         }

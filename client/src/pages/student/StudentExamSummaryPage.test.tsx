@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * @file StudentExamSummaryPage.test.tsx
- * @description Kiểm thử tích hợp 2 tab "Số liệu" | "Nhật ký bài làm" trên trang Số liệu bài làm (chỉ hiện cho EXAM).
+ * @description Kiểm thử tích hợp 2 tab "Số liệu" | "Nhật ký bài làm" trên trang Số liệu bài làm (cho cả EXAM và PRACTICE).
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'

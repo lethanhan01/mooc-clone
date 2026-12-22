@@ -212,11 +212,10 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         db_set_int(ex_st, 2, room_id);
         existing_id = db_get_int_and_close(ex_st);
     }
-    /* Phát hiện quay lại bài EXAM sau OFFLINE thì cập nhật presence và ghi log ONLINE */
+    /* Phát hiện quay lại bài EXAM sau OFFLINE thì cập nhật presence (tự ghi log ONLINE nếu vừa OFFLINE) */
     if (existing_id > 0) {
         const char *ip = (cli && cli->ip_address[0]) ? cli->ip_address : "127.0.0.1";
         presence_touch(room_id, user_id, "ONLINE", ip);
-        if (!is_practice) log_student_online_if_needed(user_id, ip);
         *out = build_attempt_result(existing_id);
         return *out != NULL;
     }
@@ -667,7 +666,7 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
         int inserted = log_activity_idemp(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta,
                                           event_id[0] ? event_id : NULL);
-        if (event_id[0] && !inserted) {
+        if (event_id[0] && inserted < 0) {
             is_dup = 1;
         } else {
             sqlite3_stmt *inc = db_prepare(

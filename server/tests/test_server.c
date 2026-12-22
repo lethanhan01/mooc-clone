@@ -1484,7 +1484,11 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
 
     req = json_pack("{s:i}", "roomId", rid);
     ASSERT_TRUE(handle_room_finish(&tcli, req, &out, err, sizeof(err)) == 1, "teacher finish triggers FORCE_SUBMIT");
+    json_decref(out); out = NULL;
+    /* Gọi đóng phòng lần 2 phải idempotent và KHÔNG ghi trùng dòng ROOM_END */
+    ASSERT_TRUE(handle_room_finish(&tcli, req, &out, err, sizeof(err)) == 1, "second teacher finish idempotent");
     json_decref(req); json_decref(out); out = NULL;
+    ASSERT_TRUE(count_lines_matching_in_log(rid, "[ROOM_END]") == 1, "ROOM_END logged exactly once on double finish");
 
     req = json_pack("{s:s,s:i}", "action", "logs", "roomId", rid);
     ASSERT_TRUE(handle_get_audit_logs(&s[0], req, &out, err, sizeof(err)) == 0, "student blocked from audit logs");

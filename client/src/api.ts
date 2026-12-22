@@ -17,7 +17,10 @@
  */
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { AUTH_STORAGE_KEY, useAuthStore } from '@/store'
-import { persistTeacherRoomLogChunk } from '@/pages/teacher/room-logs.utils'
+import {
+  beginTeacherRoomSnapshot,
+  commitTeacherRoomSnapshot,
+} from '@/pages/teacher/room-logs.utils'
 import type {
   AcademicCatalogResponse,
   AttemptHistoryResponse,
@@ -263,8 +266,10 @@ export const authService = {
 async function syncTeacherRoomLogSnapshot(roomId: number): Promise<void> {
   if (!Number.isInteger(roomId) || roomId <= 0) return
   if (!useAuthStore.getState().user?.roles?.includes('teacher')) return
+  const gen = beginTeacherRoomSnapshot(roomId)
   try {
     let cursor = 0
+    const chunks: string[] = []
     for (let batch = 0; batch < 20; batch++) {
       const res = await gatewayClient.request<RoomLogsTextResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, {
         action: 'logs',
@@ -274,10 +279,16 @@ async function syncTeacherRoomLogSnapshot(roomId: number): Promise<void> {
       })
       if (!res || typeof res.text !== 'string') break
       if (res.count > 0 && res.text.length > 0) {
-        persistTeacherRoomLogChunk(roomId, res.text, cursor === 0)
+        chunks.push(res.text)
       }
-      if (!res.hasMore || res.lastId <= cursor) break
+      if (!res.hasMore || res.lastId <= cursor) {
+        cursor = Math.max(cursor, res.lastId ?? cursor)
+        break
+      }
       cursor = res.lastId
+    }
+    if (chunks.length > 0) {
+      commitTeacherRoomSnapshot(roomId, gen, chunks.join('\n'), cursor)
     }
   } catch {
     /* Bỏ qua lỗi đồng bộ nền để không ảnh hưởng thao tác chính */

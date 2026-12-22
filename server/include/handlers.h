@@ -117,7 +117,7 @@ void log_activity(int actor_user_id, const char *action, int room_id,
  * @param[in] ip_address    Địa chỉ IP client.
  * @param[in] metadata_text Chuỗi mô tả bổ sung.
  * @param[in] event_id      Khóa chống trùng tùy chọn (NULL/rỗng nếu server tự sinh).
- * @return `1` nếu ghi dòng mới thành công; `0` nếu trùng `event_id` hoặc lỗi/thiếu action.
+ * @return `1` nếu ghi dòng mới thành công; `-1` nếu trùng `event_id`; `0` nếu thiếu action hoặc lỗi I/O.
  */
 int log_activity_idemp(int actor_user_id, const char *action, int room_id,
                        int attempt_id, const char *ip_address,
@@ -153,10 +153,10 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
 int handle_ping(ClientSession *cli, const json_t *req, json_t **out);
 
 /**
- * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) vừa mất kết nối trước đó.
+ * @brief Ghi log `ONLINE` nếu sinh viên đang thi chính thức (`EXAM`) có trạng thái `OFFLINE` trong `room_client_presence`.
  *
- * Chỉ ghi khi log gần nhất thuộc nhóm `('OFFLINE', 'ONLINE')` trong cùng phòng là `'OFFLINE'`
- * để tránh phát sinh nhiều dòng `ONLINE` trùng lặp. Phải gọi khi giữ `g_db_mutex`.
+ * Chỉ chuyển trạng thái `OFFLINE -> ONLINE` đúng 1 lần qua `presence_touch()` để tránh phát sinh nhiều dòng
+ * `ONLINE` trùng lặp. Phải gọi khi giữ `g_db_mutex`.
  *
  * @param[in] user_id    ID sinh viên (`<= 0` sẽ bỏ qua).
  * @param[in] ip_address Địa chỉ IP client hiện tại.

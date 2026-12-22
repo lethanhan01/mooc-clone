@@ -137,6 +137,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   // Mảng questionId vừa gửi thành công lên server để hiển thị chữ "Đã gửi" trong 2 giây
   const [sentNoticeIds, setSentNoticeIds] = useState<number[]>([])
   const sentTimersRef = useRef<Record<number, number>>({})
+  const loggedSessionAttemptRef = useRef<number | null>(null)
   // Mảng questionId đang bật hiển thị đáp án đúng trong chế độ luyện tập
   const [revealedIds, setRevealedIds] = useState<number[]>([])
 
@@ -271,6 +272,13 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       cachedAttempt: attemptData,
       ...extractInitialAnswersFromAttempt(attemptData),
     })
+    hydratedRef.current = attemptData.attemptId
+  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef])
+
+  // Effect 1b: Ghi SESSION_START/SESSION_RESUME độc lập với hydratedRef (tránh bị bỏ qua khi trang cha hydrate sẵn)
+  useEffect(() => {
+    if (!attemptData || attemptData.status !== 'IN_PROGRESS') return
+    if (loggedSessionAttemptRef.current === attemptData.attemptId) return
     const targetRoomId = attemptData.roomId ?? roomId ?? 0
     const sessionAction = hasStudentExamLog(user?.username, targetRoomId, attemptData.attemptId, attemptData.startedAt)
       ? 'SESSION_RESUME'
@@ -280,8 +288,8 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       sessionAction,
       `roomId=${targetRoomId} attemptId=${attemptData.attemptId} | ${title}`
     )
-    hydratedRef.current = attemptData.attemptId
-  }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef, user?.username, logExamEvent, title])
+    loggedSessionAttemptRef.current = attemptData.attemptId
+  }, [attemptData, roomId, user?.username, logExamEvent, title])
 
   // Effect 2: Nhịp đồng hồ đếm ngược 1 giây (tắt khi chế độ không giới hạn thời gian).
   // Trong store, `decrementTimer()` tính lại từ `endsAtMs - (Date.now() + clockOffsetMs)`

@@ -6,12 +6,15 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  beginTeacherRoomSnapshot,
   buildTeacherRoomLogKey,
+  commitTeacherRoomSnapshot,
   filterLogLines,
   formatLogLineToVnTime,
   matchLogLineGroup,
   persistTeacherRoomLogChunk,
   prependNewLogChunk,
+  resetTeacherRoomLogSyncState,
 } from './room-logs.utils'
 
 describe('formatLogLineToVnTime', () => {
@@ -112,6 +115,7 @@ describe('matchLogLineGroup & filterLogLines', () => {
 describe('persistTeacherRoomLogChunk', () => {
   afterEach(() => {
     localStorage.clear()
+    resetTeacherRoomLogSyncState()
     delete window.gatewayApi
     vi.restoreAllMocks()
   })
@@ -140,10 +144,46 @@ describe('persistTeacherRoomLogChunk', () => {
 
     const chunk1 = '[2026-12-22T08:00:00Z] [ROOM_CREATE] Admin | 127.0.0.1 | roomId=42'
     const chunk2 = '[2026-12-22T08:01:00Z] [START_EXAM] SV1 | 10.0.0.1 | roomId=42'
-    expect(persistTeacherRoomLogChunk(42, chunk1, true)).toBe(true)
-    expect(persistTeacherRoomLogChunk(42, chunk2, false)).toBe(true)
+    expect(persistTeacherRoomLogChunk(42, chunk1, true, 65)).toBe(true)
+    expect(persistTeacherRoomLogChunk(42, chunk2, false, 128)).toBe(true)
+    // Bỏ qua append lặp có offset <= lastWrittenOffset (chống race giữa snapshot nền và panel)
+    expect(persistTeacherRoomLogChunk(42, chunk2, false, 128)).toBe(false)
 
     expect(writeRoleLog).toHaveBeenCalledWith('teacher', 'room-42', chunk1)
+    expect(appendRoleLog).toHaveBeenCalledTimes(1)
     expect(appendRoleLog).toHaveBeenCalledWith('teacher', 'room-42', chunk2)
+  })
+
+  it('drops stale concurrent snapshots and prevents panel append from duplicating committed snapshot lines', () => {
+    const writeRoleLog = vi.fn(() => true)
+    const appendRoleLog = vi.fn(() => true)
+    window.gatewayApi = {
+      isDesktop: true,
+      request: vi.fn(),
+      onPush: vi.fn(() => () => {}),
+      readSessionFile: vi.fn(() => null),
+      writeSessionFile: vi.fn(() => true),
+      deleteSessionFile: vi.fn(() => true),
+      writeRoleLog,
+      appendRoleLog,
+      readRoleLog: vi.fn(() => null),
+    }
+
+    const genOld = beginTeacherRoomSnapshot(55)
+    const genNew = beginTeacherRoomSnapshot(55)
+    // Snapshot cũ hoàn tất muộn bị loại bỏ, không ghi đè dữ liệu mới
+    expect(commitTeacherRoomSnapshot(55, genOld, '[2026-12-22T08:00:00Z] [ROOM_UPDATE] A | 127.0.0.1 | old', 60)).toBe(false)
+    expect(
+      commitTeacherRoomSnapshot(
+        55,
+        genNew,
+        '[2026-12-22T08:00:00Z] [ROOM_UPDATE] A | 127.0.0.1 | old\n[2026-12-22T08:01:00Z] [ROOM_END] A | 127.0.0.1 | manual',
+        130
+      )
+    ).toBe(true)
+    expect(writeRoleLog).toHaveBeenCalledTimes(1)
+    // Panel kéo trùng delta tới offset 130 bị bỏ qua, không nhân đôi dòng [ROOM_END]
+    expect(persistTeacherRoomLogChunk(55, '[2026-12-22T08:01:00Z] [ROOM_END] A | 127.0.0.1 | manual', false, 130)).toBe(false)
+    expect(appendRoleLog).not.toHaveBeenCalled()
   })
 })

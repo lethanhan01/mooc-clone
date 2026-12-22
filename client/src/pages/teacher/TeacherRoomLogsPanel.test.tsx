@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TeacherRoomLogsPanel } from './TeacherRoomLogsPanel'
+import { resetTeacherRoomLogSyncState } from './room-logs.utils'
 import type { RoomLogsTextResponse } from '@/types'
 
 const mockGetRoomLogsText = vi.fn<(roomId: number | string, afterId?: number) => Promise<RoomLogsTextResponse>>()
@@ -30,6 +31,7 @@ describe('TeacherRoomLogsPanel', () => {
   afterEach(() => {
     cleanup()
     localStorage.clear()
+    resetTeacherRoomLogSyncState()
     delete window.gatewayApi
     vi.useRealTimers()
     mockGetRoomLogsText.mockReset()

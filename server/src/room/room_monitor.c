@@ -34,7 +34,8 @@
 /* Lưu ý SQLite: Gom in_prog_ids[] trước rồi đóng ast để tránh sửa bảng khi     */
 /*   đang mở con trỏ SELECT trên cùng bảng.                                     */
 /* ---------------------------------------------------------------------------- */
-int finish_room_by_id(int room_id, int is_timeout) {
+/* Nội bộ: đóng phòng thi kèm thông tin actor để chỉ ghi đúng 1 dòng ROOM_END khi thực sự chuyển trạng thái */
+static int finish_room_with_actor(int room_id, int is_timeout, int actor_uid, const char *actor_ip) {
     if (room_id <= 0) {
         return 0;
     }
@@ -160,12 +161,15 @@ int finish_room_by_id(int room_id, int is_timeout) {
         }
     }
     db_run_sql("COMMIT;");
-    if (is_timeout) {
-        char end_meta[128];
-        snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=TIMEOUT", room_id);
-        log_activity(0, "ROOM_END", room_id, 0, "127.0.0.1", end_meta);
-    }
+    const char *ip = (actor_ip != NULL && actor_ip[0] != '\0') ? actor_ip : "127.0.0.1";
+    char end_meta[128];
+    snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=%s", room_id, is_timeout ? "TIMEOUT" : "MANUAL");
+    log_activity(is_timeout ? 0 : actor_uid, "ROOM_END", room_id, 0, ip, end_meta);
     return 1;
+}
+
+int finish_room_by_id(int room_id, int is_timeout) {
+    return finish_room_with_actor(room_id, is_timeout, 0, "127.0.0.1");
 }
 
 /* Đồng bộ trạng thái 1 phòng theo lịch hiện tại (WAITING -> RUNNING hoặc -> ENDED) */
@@ -444,14 +448,11 @@ int handle_room_finish(ClientSession *cli, const json_t *req,
     if (!require_teacher(cli, req, &teacher_id, err, err_sz, "Chỉ giáo viên mới có quyền đóng phòng thi")) {
         return 0;
     }
-    if (!finish_room_by_id(room_id, 0)) {
+    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+    if (!finish_room_with_actor(room_id, 0, teacher_id, ip)) {
         snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", room_id);
         return 0;
     }
-    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
-    char end_meta[128];
-    snprintf(end_meta, sizeof(end_meta), "roomId=%d reason=MANUAL", room_id);
-    log_activity(teacher_id, "ROOM_END", room_id, 0, ip, end_meta);
     broadcast_room_ended(cli, room_id);
     *out = json_object();
     return 1;
