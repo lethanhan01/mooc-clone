@@ -414,10 +414,16 @@ export const useRoomDetailQuery = (roomId: number | string, options?: { polling?
   })
 }
 
-/** Lấy bảng kết quả phòng thi (chỉ chạy khi `roomId` là số nguyên dương hợp lệ). */
-export const useRoomResultsQuery = (roomId: number | string) => {
+/** Lấy bảng kết quả phòng thi (chỉ chạy khi `roomId` là số nguyên dương hợp lệ; hỗ trợ polling theo trạng thái phòng). */
+export const useRoomResultsQuery = (roomId: number | string, options?: { pollingStatus?: RoomStatus | string | null }) => {
   const numId = Number(roomId)
-  return useQuery({ queryKey: queryKeys.rooms.results(roomId), queryFn: () => roomService.getRoomResults(numId), enabled: Number.isInteger(numId) && numId > 0 })
+  return useQuery({
+    queryKey: queryKeys.rooms.results(roomId),
+    queryFn: () => roomService.getRoomResults(numId),
+    enabled: Number.isInteger(numId) && numId > 0,
+    refetchInterval: options?.pollingStatus ? computeAdaptiveRoomPollingInterval(options.pollingStatus) : false,
+    refetchIntervalInBackground: false,
+  })
 }
 
 /** Lấy nhật ký kiểm toán của phòng thi (tùy chọn polling 3000ms khi theo dõi trực tiếp). */

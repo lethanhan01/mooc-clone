@@ -21,6 +21,7 @@ import { Text } from '@/components/ui/Typography'
 import { formatDateTime } from '@/utils/date'
 import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import type { RoomStatus, RoomSummaryDto } from '@/types'
+import { getRoomMonitorAction } from './room-monitor.utils'
 
 /**
  * Thẻ hiển thị thông tin tổng quan và các nút thao tác nhanh cho một phòng thi của giáo viên.
@@ -29,15 +30,12 @@ import type { RoomStatus, RoomSummaryDto } from '@/types'
  * @returns Thẻ `<Card as="article">` gồm tiêu đề, badge mã `#room.id`, chế độ, trạng thái, lịch mở phòng và nhóm nút hành động.
  *
  * Thuật toán:
- * 1. Chuẩn hóa trạng thái về chữ hoa (`toUpperCase()`) để tương thích cả enum mới (`RUNNING`/`ENDED`) lẫn giá trị cũ (`in_progress`/`finished`).
- * 2. Chỉ hiển thị nút "Giám sát" khi phòng đang chạy (`isRunning`) và nút "Xem điểm" khi phòng đã kết thúc (`isEnded`).
- * 3. Luôn hiển thị 2 liên kết "Chỉnh sửa" (`/teacher/rooms/:id/edit`) và "Log" (`/teacher/rooms/:id/logs`).
+ * 1. Xác định nút điều hướng duy nhất qua `getRoomMonitorAction(room.status)`:
+ *    ẩn khi `WAITING`/`CANCELLED`, hiện "Giám sát" khi `RUNNING`, chuyển thành "Xem kết quả" khi `ENDED`.
+ * 2. Luôn hiển thị 2 liên kết "Chỉnh sửa" (`/teacher/rooms/:id/edit`) và "Log" (`/teacher/rooms/:id/logs`).
  */
 export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>) {
-  // Chuẩn hóa chuỗi trạng thái phòng nhằm so sánh không phân biệt chữ hoa/thường giữa các phiên bản protocol.
-  const s = room.status?.toUpperCase()
-  const isRunning = s === 'RUNNING' || room.status === 'in_progress'
-  const isEnded = s === 'ENDED' || room.status === 'finished'
+  const monitorAction = getRoomMonitorAction(room.status)
 
   return (
     <Card as="article" className="border border-line-subtle bg-surface-card p-4 shadow-none transition-colors hover:border-line-default">
@@ -59,8 +57,11 @@ export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>)
         </VStack>
         {/* Cột phải: các nút điều hướng nghiệp vụ theo đúng trạng thái vòng đời phòng thi */}
         <Flex align="center" gap={2} wrap="wrap" className="shrink-0">
-          {isRunning ? <ButtonLink to={`/teacher/rooms/${room.id}/monitor`} size="sm" variant="primary">Giám sát</ButtonLink> : null}
-          {isRunning || isEnded ? <ButtonLink to={`/teacher/rooms/${room.id}/results`} size="sm" variant="outline">Xem điểm</ButtonLink> : null}
+          {monitorAction ? (
+            <ButtonLink to={`/teacher/rooms/${room.id}/monitor`} size="sm" variant={monitorAction.variant}>
+              {monitorAction.label}
+            </ButtonLink>
+          ) : null}
           <ButtonLink to={`/teacher/rooms/${room.id}/edit`} size="sm" variant="ghost">Chỉnh sửa</ButtonLink>
           <ButtonLink to={`/teacher/rooms/${room.id}/logs`} size="sm" variant="ghost">Log</ButtonLink>
         </Flex>

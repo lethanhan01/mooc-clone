@@ -36,7 +36,6 @@ const TeacherRoomsPage = lazy(() => import('@/pages/teacher/TeacherRoomsPage'))
 const TeacherRoomCreatePage = lazy(() => import('@/pages/teacher/TeacherRoomCreatePage'))
 const TeacherRoomQuestionsPage = lazy(() => import('@/pages/teacher/TeacherRoomQuestionsPage'))
 const TeacherRoomMonitorPage = lazy(() => import('@/pages/teacher/TeacherRoomMonitorPage'))
-const TeacherRoomResultsPage = lazy(() => import('@/pages/teacher/TeacherRoomResultsPage'))
 const TeacherStudentAttemptDetailPage = lazy(() => import('@/pages/teacher/TeacherStudentAttemptDetailPage'))
 const TeacherRoomAssignPage = lazy(() => import('@/pages/teacher/TeacherRoomAssignPage'))
 const TeacherRoomLogsPage = lazy(() => import('@/pages/teacher/TeacherRoomLogsPage'))
@@ -111,8 +110,7 @@ export function AppRoutes() {
             <Route path="/teacher/rooms/:roomId/edit" element={<TeacherRoomCreatePage />} />
             <Route path="/teacher/rooms/:roomId/questions" element={<TeacherRoomQuestionsPage />} />
             <Route path="/teacher/rooms/:roomId/monitor" element={<TeacherRoomMonitorPage />} />
-            <Route path="/teacher/rooms/:roomId/results" element={<TeacherRoomResultsPage />} />
-            <Route path="/teacher/rooms/:roomId/results/:attemptId" element={<TeacherStudentAttemptDetailPage />} />
+            <Route path="/teacher/rooms/:roomId/monitor/:attemptId" element={<TeacherStudentAttemptDetailPage />} />
             <Route path="/teacher/rooms/:roomId/assign" element={<TeacherRoomAssignPage />} />
             <Route path="/teacher/rooms/:roomId/logs" element={<TeacherRoomLogsPage />} />
             <Route path="/teacher/students/import" element={<TeacherStudentsImportPage />} />

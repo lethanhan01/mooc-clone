@@ -17,6 +17,7 @@ import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
 import { toast } from '@/utils/toast'
 import type { Tone } from '@/utils/tone-styles'
+import { getRoomMonitorAction } from './room-monitor.utils'
 
 const EVENT_LABEL: Record<string, string> = {
   JOIN_ROOM: 'Vào phòng chờ',
@@ -66,6 +67,8 @@ export default function TeacherRoomLogsPage() {
   if (isRoomLoading || isLogsLoading) return <PageStateCard message="Đang tải nhật ký phòng thi từ máy chủ..." />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi." backTo="/teacher/rooms" backLabel="Về danh sách phòng" />
 
+  const monitorAction = getRoomMonitorAction(room.status)
+
   const q = query.trim().toLowerCase()
   const filteredLogs = logs.filter((log) => {
     if (!matchEventGroup(log.action, group)) return false
@@ -111,8 +114,11 @@ export default function TeacherRoomLogsPage() {
           <Button type="button" variant="outline" size="sm" disabled={filteredLogs.length === 0} leftIcon={<Download size={14} />} onClick={() => void exportLogsExcel()}>
             Xuất Excel (.xlsx)
           </Button>
-          <ButtonLink to={`/teacher/rooms/${room.id}/monitor`} variant="outline" size="sm">Giám sát</ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.id}/results`} variant="outline" size="sm">Xem điểm</ButtonLink>
+          {monitorAction ? (
+            <ButtonLink to={`/teacher/rooms/${room.id}/monitor`} variant="outline" size="sm">
+              {monitorAction.label}
+            </ButtonLink>
+          ) : null}
         </div>
       </header>
 

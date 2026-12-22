@@ -1,6 +1,6 @@
 /**
  * @file TeacherStudentAttemptDetailPage.tsx
- * @route `/teacher/rooms/:roomId/results/:attemptId`
+ * @route `/teacher/rooms/:roomId/monitor/:attemptId`
  * @description Trang xem chi tiết từng câu Đúng / Sai / Bỏ trống của một thí sinh trong phòng thi phía Giáo viên.
  */
 import { useMemo, useState } from 'react'
@@ -36,7 +36,7 @@ const GRID_BTN: Record<QuestionOutcome, string> = {
  */
 export default function TeacherStudentAttemptDetailPage() {
   const { roomId = '', attemptId = '' } = useParams()
-  const backUrl = `/teacher/rooms/${roomId}/results`
+  const backUrl = `/teacher/rooms/${roomId}/monitor`
   const [filter, setFilter] = useState<DetailFilter>('all')
 
   const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: false })
