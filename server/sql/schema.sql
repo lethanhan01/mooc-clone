@@ -228,9 +228,7 @@ CREATE TABLE IF NOT EXISTS exam_attempts (
     -- correct_count: snapshot số câu trả lời đúng
     correct_count    INTEGER,
     -- total_questions: snapshot tổng số câu trong đề của lượt thi
-    total_questions  INTEGER,
-    -- tab_switch_count: tổng số lần thí sinh rời cửa sổ/tab trong lượt thi EXAM
-    tab_switch_count INTEGER NOT NULL DEFAULT 0 CHECK (tab_switch_count >= 0)
+    total_questions  INTEGER
 );
 
 -- ============================================================================
@@ -329,6 +327,6 @@ END;
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 6 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Đánh dấu phiên bản schema = 7 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
 -- Khi server khởi động, db_init() kiểm tra PRAGMA user_version và từ chối DB lệch version.
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;

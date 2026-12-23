@@ -4,7 +4,6 @@
 /* Mục đích:                                                                 */
 /*   - Ghi nhật ký theo từng phòng vào <log_dir>/room_<roomId>.log (hoặc     */
 /*     <log_dir>/server.log nếu room_id <= 0) theo giờ Việt Nam (UTC+7).     */
-/*   - Chống trùng event_id bằng ring-buffer RAM dưới khóa g_db_mutex.       */
 /*   - Ghi sự kiện ONLINE khi sinh viên quay lại phòng EXAM sau OFFLINE.     */
 /*   - Đọc tăng dần nhật ký phòng từ tệp theo byte offset (afterId/lastId).  */
 /*   - Trả lịch sử thi/luyện tập của chính sinh viên trong 1 truy vấn SQL.   */
@@ -24,18 +23,11 @@
 #define AUDIT_LOG_TEXT_MAX_BYTES (1024 * 1024)
 #define AUDIT_LOG_TEXT_HARD_CAP (2 * 1024 * 1024)
 #define AUDIT_LOG_TEXT_INIT_CAP 4096
-#define AUDIT_DEDUP_RING_SIZE 256
-#define AUDIT_DEDUP_ID_MAX 96
 #define AUDIT_LOG_LINE_BUF_SZ 1536
 #define AUDIT_VN_OFFSET_SEC (7 * 3600)
 
 /* Thư mục gốc lưu tệp log (mặc định "logs"; unit test đổi sang /tmp/...) */
 static char g_log_dir[256] = "logs";
-
-/* shortcut: ring-buffer 256 event_id trong RAM (reset khi server restart); persist nếu cần dedup qua restart */
-static char g_dedup_ring[AUDIT_DEDUP_RING_SIZE][AUDIT_DEDUP_ID_MAX];
-static int g_dedup_head = 0;
-static int g_dedup_count = 0;
 
 /* Sao chép trường log, thay ký tự điều khiển < 0x20 bằng khoảng trắng và không cắt giữa ký tự UTF-8 */
 static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const char *fallback) {
@@ -85,31 +77,6 @@ static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const 
     dst[out_i] = '\0';
 }
 
-/* Kiểm tra event_id đã tồn tại trong ring-buffer chưa (không ghi trước khi I/O thành công) */
-static int dedup_contains(const char *event_id) {
-    if (event_id == NULL || event_id[0] == '\0') {
-        return 0;
-    }
-    for (int i = 0; i < g_dedup_count; i++) {
-        if (strncmp(g_dedup_ring[i], event_id, AUDIT_DEDUP_ID_MAX - 1) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Lưu event_id vào ring-buffer sau khi đã ghi log thành công */
-static void dedup_record(const char *event_id) {
-    if (event_id == NULL || event_id[0] == '\0') {
-        return;
-    }
-    snprintf(g_dedup_ring[g_dedup_head], AUDIT_DEDUP_ID_MAX, "%s", event_id);
-    g_dedup_head = (g_dedup_head + 1) % AUDIT_DEDUP_RING_SIZE;
-    if (g_dedup_count < AUDIT_DEDUP_RING_SIZE) {
-        g_dedup_count++;
-    }
-}
-
 void log_set_dir(const char *dir_path) {
     if (dir_path == NULL || dir_path[0] == '\0') {
         snprintf(g_log_dir, sizeof(g_log_dir), "%s", "logs");
@@ -117,12 +84,6 @@ void log_set_dir(const char *dir_path) {
         snprintf(g_log_dir, sizeof(g_log_dir), "%s", dir_path);
     }
     (void)mkdir(g_log_dir, 0755);
-}
-
-void log_reset_dedup_cache(void) {
-    memset(g_dedup_ring, 0, sizeof(g_dedup_ring));
-    g_dedup_head = 0;
-    g_dedup_count = 0;
 }
 
 /* Tra và làm sạch tên hiển thị của actor trực tiếp từ SQLite (tránh cắt cụt trung gian) */
@@ -167,15 +128,11 @@ static void format_vn_log_timestamp(time_t t, char *buf, size_t sz) {
     strftime(buf, sz, "%Y-%m-%d %H:%M:%S", &tm_vn);
 }
 
-int log_activity_idemp(int actor_user_id, const char *action, int room_id,
-                       int attempt_id, const char *ip_address,
-                       const char *metadata_text, const char *event_id) {
+void log_activity(int actor_user_id, const char *action, int room_id,
+                  int attempt_id, const char *ip_address, const char *metadata_text) {
     (void)attempt_id;
     if (action == NULL || action[0] == '\0') {
-        return 0;
-    }
-    if (dedup_contains(event_id)) {
-        return -1;
+        return;
     }
 
     char now_vn[32];
@@ -194,26 +151,16 @@ int log_activity_idemp(int actor_user_id, const char *action, int room_id,
     (void)mkdir(g_log_dir, 0755);
     char path[320];
     if (!build_log_file_path(room_id, path, sizeof(path))) {
-        return 0;
+        return;
     }
 
     FILE *fp = fopen(path, "a");
     if (fp == NULL) {
-        return 0;
+        return;
     }
-    int ok = fprintf(fp, "[%s] [%s] %s | %s | %s\n",
-                     now_vn, act_clean, actor_clean, ip_clean, meta_clean);
+    (void)fprintf(fp, "[%s] [%s] %s | %s | %s\n",
+                  now_vn, act_clean, actor_clean, ip_clean, meta_clean);
     fclose(fp);
-    if (ok <= 0) {
-        return 0;
-    }
-    dedup_record(event_id);
-    return 1;
-}
-
-void log_activity(int actor_user_id, const char *action, int room_id,
-                  int attempt_id, const char *ip_address, const char *metadata_text) {
-    (void)log_activity_idemp(actor_user_id, action, room_id, attempt_id, ip_address, metadata_text, NULL);
 }
 
 /* Ghi sự kiện ONLINE nếu sinh viên đang có lượt thi IN_PROGRESS trong phòng EXAM */

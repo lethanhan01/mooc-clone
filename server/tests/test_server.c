@@ -47,7 +47,6 @@ static void reset_test_log_dir(void) {
         closedir(dir);
     }
     log_set_dir(TEST_LOG_DIR);
-    log_reset_dedup_cache();
     presence_reset_all();
 }
 
@@ -563,7 +562,6 @@ static void test_business_modules_and_timer(void) {
     req = json_pack("{s:i}", "roomId", mf_rid);
     ASSERT_TRUE(handle_room_list(&teacher_cli, req, &out, err, sizeof(err)) == 1, "MF100 detail");
     ASSERT_TRUE(json_array_size(json_object_get(out, "monitorRows")) >= 1, "monitorRows populated");
-    ASSERT_TRUE(jint(json_array_get(json_object_get(out, "monitorRows"), 0), "tabSwitchCount", 0) >= 1, "tabSwitchCount >= 1");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s, s:i}", "action", "results", "roomId", mf_rid);
@@ -1429,12 +1427,9 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     ASSERT_TRUE(handle_attempt_submit_exam(&s[0], req, &out, err, sizeof(err)) == 1, "s0 submit");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i, s:s}", "attemptId", aids[1], "eventId", "evt-dup-s1-1");
+    req = json_pack("{s:i}", "attemptId", aids[1]);
     ASSERT_TRUE(handle_attempt_tab_switch(&s[1], req, &out, err, sizeof(err)) == 1, "s1 tab switch");
-    ASSERT_TRUE(jint(out, "duplicate", -1) == 0, "first eventId not duplicate");
-    json_decref(out); out = NULL;
-    ASSERT_TRUE(handle_attempt_tab_switch(&s[1], req, &out, err, sizeof(err)) == 1, "s1 tab switch duplicate retry");
-    ASSERT_TRUE(jint(out, "duplicate", 0) == 1, "same eventId detected as duplicate");
+    ASSERT_TRUE(jint(out, "logged", 0) == 1, "tab switch logged");
     json_decref(req); json_decref(out); out = NULL;
 
     /* Ping cập nhật ONLINE, quá hạn 35s trong auto_finish_expired_rooms -> OFFLINE + HEARTBEAT_TIMEOUT */
@@ -1474,7 +1469,6 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
     ASSERT_TRUE(handle_room_list(&tcli, req, &out, err, sizeof(err)) == 1, "room detail");
     json_t *mrows = json_object_get(out, "monitorRows");
     ASSERT_TRUE(json_array_size(mrows) == 4, "4 monitorRows");
-    ASSERT_TRUE(jint(json_array_get(mrows, 1), "tabSwitchCount", 0) == 1, "s1 tabSwitchCount stays 1 (dedup)");
     ASSERT_TRUE(strcmp(jstr(json_array_get(mrows, 1), "connectionStatus", ""), "OFFLINE") == 0,
                 "s1 connectionStatus OFFLINE after timeout");
     json_decref(req); json_decref(out); out = NULL;
@@ -1542,13 +1536,11 @@ static void test_audit_logs_and_no_n_plus_1_consistency(void) {
                 "logs without roomId returns empty text object");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* Xác nhận bảng audit_logs đã bị xóa khỏi schema v4 và tab_switch_count lưu trong exam_attempts */
+    /* Xác nhận bảng audit_logs đã bị xóa và TAB_SWITCH được ghi thuần tệp (không còn cột tab_switch_count) */
     ASSERT_TRUE(db_get_int_and_close(db_prepare(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='audit_logs';")) == 0,
-        "audit_logs table removed in schema v4");
-    sqlite3_stmt *ts_st = db_prepare("SELECT tab_switch_count FROM exam_attempts WHERE id = ?;");
-    db_set_int(ts_st, 1, aids[1]);
-    ASSERT_TRUE(db_get_int_and_close(ts_st) == 1, "exam_attempts.tab_switch_count == 1");
+        "audit_logs table removed");
+    ASSERT_TRUE(count_lines_matching_in_log(rid, "[TAB_SWITCH]") == 1, "TAB_SWITCH logged once in room log");
 
     db_close();
     cleanup_tmp_db(tmp_db);

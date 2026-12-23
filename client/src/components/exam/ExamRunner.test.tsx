@@ -18,6 +18,8 @@ vi.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
 }))
 
+let broadcastHandler: ((payload: unknown) => void) | null = null
+
 vi.mock('@/api', () => ({
   attemptService: {
     submitAnswer: vi.fn().mockResolvedValue({}),
@@ -27,7 +29,12 @@ vi.mock('@/api', () => ({
     reportTabSwitch: vi.fn().mockResolvedValue({ logged: true }),
   },
   gatewayClient: {
-    onBroadcast: () => () => {},
+    onBroadcast: (cb: (payload: unknown) => void) => {
+      broadcastHandler = cb
+      return () => {
+        if (broadcastHandler === cb) broadcastHandler = null
+      }
+    },
   },
   useSubmitAnswerMutation: () => ({
     mutate: mockSubmitAnswerMutate,
@@ -216,5 +223,22 @@ describe('ExamRunner per-question submit & autoSubmit contract', () => {
     const lines = readStudentExamLogLines('sv01', 12, 99, SAMPLE_ATTEMPT.startedAt)
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('[SESSION_START] sv01 | CLIENT | roomId=12 attemptId=99')
+  })
+
+  it('logs NETWORK_DISCONNECTED and NETWORK_RECONNECTED on gateway connection pushes', () => {
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { userId: '5', username: 'sv01', email: 'sv01@mooc.local', fullName: 'Sinh viên 01', roles: ['student'] },
+      isAuthenticated: true,
+      hasHydrated: true,
+    })
+
+    renderRunner(false)
+    broadcastHandler?.({ eventType: 'SERVER_DISCONNECTED', message: 'Mất TCP' })
+    broadcastHandler?.({ eventType: 'SERVER_RECONNECTED' })
+
+    const lines = readStudentExamLogLines('sv01', 12, 99, SAMPLE_ATTEMPT.startedAt)
+    expect(lines.some((l) => l.includes('[NETWORK_DISCONNECTED]') && l.includes('Mất TCP'))).toBe(true)
+    expect(lines.some((l) => l.includes('[NETWORK_RECONNECTED]'))).toBe(true)
   })
 })

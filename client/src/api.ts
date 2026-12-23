@@ -370,12 +370,11 @@ export const attemptService = {
   /** Đồng bộ trạng thái cắm/gỡ cờ xem lại của một câu hỏi lên server. */
   toggleFlag: (attemptId: number, questionId: number, isFlagged: boolean) =>
     gatewayClient.request<{ isFlagged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { action: 'toggle-flag', attemptId, questionId, isFlagged }),
-  /** Ghi nhận sự kiện thí sinh chuyển tab/mất tiêu điểm cửa sổ (kèm `eventId` chống trùng). */
-  reportTabSwitch: (attemptId: number, eventId?: string) =>
-    gatewayClient.request<{ logged: boolean; duplicate?: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
+  /** Ghi nhận sự kiện thí sinh chuyển tab/mất tiêu điểm cửa sổ để server lưu log phòng thi. */
+  reportTabSwitch: (attemptId: number) =>
+    gatewayClient.request<{ logged: boolean }>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, {
       action: 'tab-switch',
       attemptId,
-      ...(eventId ? { eventId } : {}),
     }),
   /** Lấy chi tiết kết quả và đáp án của một lượt làm bài. */
   getResult: (attemptId: number) => gatewayClient.request<AttemptResultResponse>(GATEWAY_OPCODES.EXAM_SUBMIT_REQ, { attemptId, action: 'result' }),

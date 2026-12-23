@@ -92,7 +92,6 @@ export function TeacherRoomMonitorTable({
             <TableHead className="text-center">Kết nối</TableHead>
             <TableHead className="text-center">Trạng thái</TableHead>
             <TableHead className="text-right">Tiến độ / Đúng-Sai</TableHead>
-            <TableHead className="text-center">Rời tab</TableHead>
             <TableHead className="text-right">Điểm</TableHead>
             <TableHead className="text-right">Thời điểm nộp</TableHead>
             <TableHead className="text-right">Chi tiết</TableHead>
@@ -139,13 +138,6 @@ export function TeacherRoomMonitorTable({
                     <span className="text-sm text-fg-primary">{row.answeredCount}/{row.totalQuestions}</span>
                   ) : (
                     <span className="text-fg-muted">—</span>
-                  )}
-                </TableCell>
-                <TableCell className="text-center">
-                  {row.tabSwitchCount > 0 ? (
-                    <Badge tone="danger" size="sm">{row.tabSwitchCount} lần</Badge>
-                  ) : (
-                    <span className="text-xs text-fg-muted">0</span>
                   )}
                 </TableCell>
                 <TableCell className="text-right font-mono text-sm">

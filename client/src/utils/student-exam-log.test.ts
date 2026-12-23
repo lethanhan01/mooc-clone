@@ -143,7 +143,7 @@ describe('student-exam-log', () => {
       roomId: 5,
       attemptId: 7,
       startedAt,
-      action: 'ANSWER_SUBMIT_QUEUED',
+      action: 'ANSWER_SUBMIT_ERROR',
       detail: 'Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
       now: new Date(Date.UTC(2026, 11, 22, 2, 1, 2)),
     })
@@ -161,7 +161,7 @@ describe('student-exam-log', () => {
 
     const lines = readStudentExamLogLines('sv01', 5, 7, startedAt)
     expect(lines).toEqual([
-      '[2026-12-22 09:01:02] [ANSWER_SUBMIT_QUEUED] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
+      '[2026-12-22 09:01:02] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
       '[2026-12-22 09:00:01] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 | Thi giữa kỳ',
     ])
   })
@@ -197,19 +197,17 @@ describe('student-exam-log', () => {
   it('filters log lines accurately by action group tokens and case-insensitive query', () => {
     const lines = [
       '[2026-12-22 10:05:00] [EXAM_SUBMIT_OK] sv01 | CLIENT | mode=MANUAL | submitted=10/10',
-      '[2026-12-22 10:04:00] [SYNC_ANSWER_OK] sv01 | CLIENT | Q#12 | Đáp án: optionId=101',
       '[2026-12-22 10:03:00] [NETWORK_RECONNECTED] sv01 | CLIENT | Đã khôi phục kết nối',
-      '[2026-12-22 10:02:00] [ANSWER_SUBMIT_QUEUED] sv01 | CLIENT | Câu 3 (Q#12) | Đáp án: A (id=101) | Lỗi mạng',
+      '[2026-12-22 10:02:00] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Đáp án: A (id=101) | Lỗi mạng',
       '[2026-12-22 10:01:00] [NETWORK_DISCONNECTED] sv01 | CLIENT | Mất kết nối [ANSWER_SUBMIT_OK]',
       '[2026-12-22 10:00:00] [ANSWER_SUBMIT_OK] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: B (id=99)',
     ]
 
-    expect(filterStudentLogLines(lines, 'all', '')).toHaveLength(6)
+    expect(filterStudentLogLines(lines, 'all', '')).toHaveLength(5)
     expect(filterStudentLogLines(lines, 'answer', '')).toHaveLength(2)
     expect(filterStudentLogLines(lines, 'error', '')).toHaveLength(2)
-    expect(filterStudentLogLines(lines, 'sync', '')).toHaveLength(1)
     expect(filterStudentLogLines(lines, 'network', '')).toHaveLength(2)
     expect(filterStudentLogLines(lines, 'submit', '')).toHaveLength(1)
-    expect(filterStudentLogLines(lines, 'error', 'câu 3')).toEqual([lines[3]])
+    expect(filterStudentLogLines(lines, 'error', 'câu 3')).toEqual([lines[2]])
   })
 })

@@ -38,7 +38,7 @@ Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `d
 ```bash
 make all                    # Biên dịch -> build/exam_server
 make test                   # Biên dịch và chạy toàn bộ unit test -> build/unit_tests
-make seed                   # Tái tạo data/exam_system.db (schema v5 + dữ liệu nền sạch)
+make seed                   # Tái tạo data/exam_system.db (schema v7 + dữ liệu nền sạch)
 make run                    # Chạy server trên cổng 8080 (./build/exam_server 8080)
 ./build/exam_server 18080   # Chạy server trên cổng tùy chọn
 make clean                  # Xóa toàn bộ thư mục build/

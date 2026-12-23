@@ -39,8 +39,6 @@ export interface QuestionRendererProps {
   isSubmitting: boolean
   /** `true` nếu câu hỏi đang được thí sinh gắn cờ xem lại. */
   isFlagged: boolean
-  /** `true` nếu đáp án đã lưu vào hàng đợi cục bộ do mất kết nối server, đang chờ đồng bộ. */
-  isPendingOffline?: boolean
   /** Cho phép hiện nút "Xem đáp án" (chỉ bật ở chế độ luyện tập). */
   allowRevealAnswer?: boolean
   /** Trạng thái đang mở hay đang ẩn đáp án đúng (chỉ có ý nghĩa khi `allowRevealAnswer` bật). */
@@ -73,7 +71,6 @@ export function QuestionRenderer({
   canSubmit,
   isSubmitting,
   isFlagged,
-  isPendingOffline = false,
   allowRevealAnswer = false,
   isAnswerRevealed = false,
   onSelectSingle,
@@ -194,11 +191,6 @@ export function QuestionRenderer({
           >
             {isAnswerRevealed ? 'Ẩn đáp án' : 'Xem đáp án'}
           </Button>
-        ) : null}
-
-        {/* Nhắc người dùng biết đáp án đã được đưa vào hàng đợi offline cục bộ */}
-        {isPendingOffline ? (
-          <span className="text-xs font-medium text-amber-700">Đã lưu trên máy, chờ đồng bộ…</span>
         ) : null}
       </div>
     </article>

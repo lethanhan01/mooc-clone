@@ -34,8 +34,7 @@ import { ExamShell } from '@/components/exam/ExamShell'
 import { QuestionNavigator } from '@/components/exam/QuestionNavigator'
 import { QuestionRenderer } from '@/components/exam/QuestionRenderer'
 import { answerSignature, extractInitialAnswersFromAttempt, isMultipleChoice } from '@/components/exam/exam-session.utils'
-import { isOfflineConnectError, useExamOfflineSync } from '@/components/exam/useExamOfflineSync'
-import { attemptService, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
+import { attemptService, gatewayClient, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
 import { formatDuration } from '@/utils/room-status'
 import { appendStudentExamLog, formatSelectedAnswerDetail, hasStudentExamLog, type StudentExamLogAction } from '@/utils/student-exam-log'
@@ -138,16 +137,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
   // Mảng questionId đang bật hiển thị đáp án đúng trong chế độ luyện tập
   const [revealedIds, setRevealedIds] = useState<number[]>([])
 
-  // Đăng ký cơ chế đồng bộ tự động khi mount và khi nhận sự kiện SERVER_RECONNECTED
-  const resolvedRoomId = attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0
-  const { flushPendingSync } = useExamOfflineSync({
-    roomId: resolvedRoomId,
-    attemptId,
-    startedAt: attemptData?.startedAt,
-    resultUrlForAttempt,
-    enableClientLog: true,
-  })
-
   const logExamEvent = useCallback(
     (targetAttemptId: number | null, action: StudentExamLogAction, detail: string) => {
       if (!targetAttemptId) return
@@ -163,39 +152,24 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     [roomId, user?.username, attemptData?.roomId, attemptData?.startedAt]
   )
 
-  /**
-   * Kết thúc và nộp toàn bộ bài làm (dùng chung cho cả nộp thủ công lẫn tự động nộp khi hết giờ).
-   *
-   * Các bước xử lý tuần tự:
-   * 1. Xả hết hàng đợi đáp án/cờ offline (`flushPendingSync`) trước khi chốt bài để không mất điểm
-   *    các câu đã bấm Submit lúc rớt mạng.
-   * 2. Nếu xả hàng đợi thất bại (vẫn mất mạng): ghi nhớ `pendingSubmitAttemptId` trong store và
-   *    cảnh báo người dùng; bài sẽ tự nộp ngay khi kết nối phục hồi.
-   * 3. Nếu đồng bộ xong: gọi `submitExamMutation.mutateAsync`, xóa cờ chờ nộp, hiện toast phù hợp
-   *    và chuyển trang sang kết quả.
-   * 4. Xử lý lỗi khi gọi `submitExam`:
-   *    - Lỗi kết nối: lưu `pendingSubmitAttemptId` để thử lại sau.
-   *    - Đang auto-submit mà gặp lỗi khác (ví dụ server đã tự chốt bài do hết giờ): chuyển thẳng
-   *      tới trang kết quả để xem trạng thái thật.
-   *    - Nộp thủ công gặp lỗi nghiệp vụ: báo toast lỗi để thí sinh thử lại.
-   */
+  // Ghi nhận sự kiện mất/khôi phục kết nối TCP từ tầng native vào log cục bộ sinh viên
+  useEffect(() => {
+    if (!attemptId) return
+    return gatewayClient.onBroadcast((raw) => {
+      if (!raw || typeof raw !== 'object') return
+      const ev = raw as { eventType?: string; message?: string }
+      if (ev.eventType === 'SERVER_DISCONNECTED') {
+        logExamEvent(attemptId, 'NETWORK_DISCONNECTED', ev.message || 'Mất kết nối tới server')
+      } else if (ev.eventType === 'SERVER_RECONNECTED') {
+        logExamEvent(attemptId, 'NETWORK_RECONNECTED', 'Đã khôi phục kết nối tới server')
+      }
+    })
+  }, [attemptId, logExamEvent])
+
   const finishAttempt = useCallback(async (targetAttemptId: number, isAuto: boolean) => {
     const modeTag = isAuto ? 'AUTO' : 'MANUAL'
-    const offlineMsg = isAuto
-      ? 'Hết thời gian trong lúc mất kết nối — bài làm đã lưu trên máy và sẽ tự nộp khi kết nối lại'
-      : 'Mất kết nối server — bài làm và yêu cầu nộp đã lưu trên máy, sẽ tự chấm khi có mạng'
-
-    // Luôn cố gắng đẩy mọi đáp án/cờ tồn đọng lên server trước khi gọi submitExam
-    const synced = await flushPendingSync(targetAttemptId, false)
-    if (!synced) {
-      useExamStore.getState().setPendingSubmit(targetAttemptId)
-      logExamEvent(targetAttemptId, 'EXAM_SUBMIT_QUEUED', `mode=${modeTag} | Mất kết nối khi đồng bộ đáp án chờ`)
-      toast.warning(offlineMsg)
-      return
-    }
     try {
       const res = await submitExamMutation.mutateAsync({ attemptId: targetAttemptId, autoSubmit: isAuto })
-      useExamStore.getState().setPendingSubmit(null)
       const submittedNow = Object.keys(useExamStore.getState().submittedAnswers).length
       const totalNow = attemptData?.questions?.length ?? 0
       logExamEvent(targetAttemptId, 'EXAM_SUBMIT_OK', `mode=${modeTag} | submitted=${submittedNow}/${totalNow}`)
@@ -204,21 +178,14 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       navigate(resultUrlForAttempt(res.attemptId))
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Có lỗi khi nộp bài'
-      if (isOfflineConnectError(err)) {
-        // Mất mạng ngay lúc gửi lệnh submitExam -> đánh dấu chờ nộp để tự đồng bộ lại
-        useExamStore.getState().setPendingSubmit(targetAttemptId)
-        logExamEvent(targetAttemptId, 'EXAM_SUBMIT_QUEUED', `mode=${modeTag} | Lỗi mạng: ${errMsg}`)
-        toast.warning(offlineMsg)
-      } else if (isAuto) {
-        logExamEvent(targetAttemptId, 'EXAM_SUBMIT_ERROR', `mode=${modeTag} | Lỗi: ${errMsg}`)
-        // Với auto-submit, khả năng cao server timer đã chốt bài trước nên mở trang kết quả luôn
+      logExamEvent(targetAttemptId, 'EXAM_SUBMIT_ERROR', `mode=${modeTag} | Lỗi: ${errMsg}`)
+      if (isAuto) {
         navigate(resultUrlForAttempt(targetAttemptId))
       } else {
-        logExamEvent(targetAttemptId, 'EXAM_SUBMIT_ERROR', `mode=${modeTag} | Lỗi: ${errMsg}`)
-        toast.error(err instanceof Error ? err.message : 'Có lỗi khi nộp bài. Vui lòng thử lại.')
+        toast.error(errMsg || 'Có lỗi khi nộp bài. Vui lòng thử lại.')
       }
     }
-  }, [flushPendingSync, submitExamMutation, autoSubmitMessage, manualSubmitSuccessMessage, navigate, resultUrlForAttempt, logExamEvent, attemptData?.questions?.length])
+  }, [submitExamMutation, autoSubmitMessage, manualSubmitSuccessMessage, navigate, resultUrlForAttempt, logExamEvent, attemptData?.questions?.length])
 
   // Effect 1: Nạp dữ liệu khởi tạo lượt thi từ server vào Zustand store đúng 1 lần cho mỗi attemptId
   useEffect(() => {
@@ -291,7 +258,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     )
   }
 
-  const { answers, multiAnswers, submittedAnswers, flaggedQuestionIds, pendingSyncAnswers } = store
+  const { answers, multiAnswers, submittedAnswers, flaggedQuestionIds } = store
   // Số câu đã từng bấm Submit thành công (hoặc đang nằm trong hàng đợi offline chờ đồng bộ)
   const submittedCount = questions.filter((q) => Boolean(submittedAnswers[q.id])).length
   // Số câu đã chọn nháp (hoặc đổi đáp án) nhưng chưa bấm Submit lại — dùng cảnh báo trong ConfirmDialog
@@ -331,50 +298,31 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     const baseDetail = `Câu ${questionNumber} (Q#${question.id}) | Đáp án: ${formatSelectedAnswerDetail(question, payload)}`
 
     setSubmittingIds((prev) => (prev.includes(question.id) ? prev : [...prev, question.id]))
-    // Đưa vào hàng đợi trước khi gọi mạng để đảm bảo an toàn dữ liệu khi rớt mạng/sập app
-    store.queuePendingAnswer(payload)
     store.markSubmittedAnswer(question.id, sig)
 
     submitAnswerMutation.mutate(
       { attemptId, payload },
       {
         onSuccess: () => {
-          store.clearPendingAnswer(question.id)
           logExamEvent(attemptId, 'ANSWER_SUBMIT_OK', baseDetail)
         },
         onError: (err) => {
           const errMsg = err instanceof Error ? err.message : 'Không thể gửi câu trả lời lên máy chủ'
-          if (isOfflineConnectError(err)) {
-            // Mất kết nối: giữ nguyên trạng thái đã lưu cục bộ + hàng đợi để tự đồng bộ lại sau
-            logExamEvent(attemptId, 'ANSWER_SUBMIT_QUEUED', `${baseDetail} | Lỗi mạng: ${errMsg} (đã lưu hàng đợi offline)`)
-            toast.warning('Mất kết nối — câu trả lời đã lưu trên máy và sẽ tự đồng bộ')
-            return
-          }
-          // Lỗi từ server (không phải lỗi mạng): hoàn tác chữ ký đã Submit để thí sinh sửa/gửi lại
-          store.clearPendingAnswer(question.id)
           store.markSubmittedAnswer(question.id, prevSig)
-          logExamEvent(attemptId, 'ANSWER_SUBMIT_ERROR', `${baseDetail} | Từ chối: ${errMsg}`)
-          onAnswerError?.(errMsg)
+          logExamEvent(attemptId, 'ANSWER_SUBMIT_ERROR', `${baseDetail} | Lỗi: ${errMsg}`)
+          if (onAnswerError) onAnswerError(errMsg)
+          else toast.error(errMsg)
         },
         onSettled: () => setSubmittingIds((prev) => prev.filter((id) => id !== question.id)),
       }
     )
   }
 
-  /**
-   * Đảo trạng thái gắn cờ xem lại của một câu hỏi theo cơ chế optimistic + hàng đợi offline.
-   * Nếu API `toggleFlag` thất bại (do mất mạng hoặc lỗi tạm), cờ vẫn nằm trong `pendingSyncFlags`
-   * để `useExamOfflineSync` gửi bù khi đồng bộ lại (nuốt lỗi `.catch(() => {})` để không vỡ UI).
-   */
   function handleToggleFlag(questionId: number) {
     if (!attemptId) return
     const nextFlagged = !flaggedQuestionIds.includes(questionId)
     store.toggleFlag(questionId)
-    store.queuePendingFlag(questionId, nextFlagged)
-    attemptService
-      .toggleFlag(attemptId, questionId, nextFlagged)
-      .then(() => store.clearPendingFlag(questionId))
-      .catch(() => { })
+    attemptService.toggleFlag(attemptId, questionId, nextFlagged).catch(() => {})
   }
 
   // Soạn mô tả cảnh báo trong ConfirmDialog; nhấn mạnh số câu nháp chưa bấm Submit nếu có
@@ -410,16 +358,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         />
       }
     >
-      {/* Banner thông báo khi người dùng/timer đã bấm nộp nhưng đang bị kẹt offline chờ server */}
-      {store.pendingSubmitAttemptId === attemptId ? (
-        <div
-          role="status"
-          className="mb-3 rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900"
-        >
-          Đã lưu bài nộp trên máy, đang chờ kết nối lại tới server để chấm điểm...
-        </div>
-      ) : null}
-
       {/* Danh sách toàn bộ câu hỏi trong lượt thi ngăn cách bằng đường kẻ mảnh */}
       <div className="divide-y divide-line-subtle">
         {questions.map((question, index) => {
@@ -441,7 +379,6 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
               canSubmit={canSubmit}
               isSubmitting={submittingIds.includes(question.id)}
               isFlagged={flaggedQuestionIds.includes(question.id)}
-              isPendingOffline={Boolean(pendingSyncAnswers[question.id])}
               allowRevealAnswer={allowRevealAnswer}
               isAnswerRevealed={Boolean(allowRevealAnswer && revealedIds.includes(question.id))}
               onSelectSingle={(optionId) => {

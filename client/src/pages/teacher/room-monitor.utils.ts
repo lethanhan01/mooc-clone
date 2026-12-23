@@ -26,7 +26,6 @@ export interface UnifiedMonitorRow {
   wrongCount: number
   score10: number
   correctPercent: number
-  tabSwitchCount: number
   submittedAt: string | null
   hasResultDetail: boolean
 }
@@ -123,7 +122,6 @@ export function mergeRoomMonitorRows(
       wrongCount: 0,
       score10: 0,
       correctPercent: 0,
-      tabSwitchCount: 0,
       submittedAt: null,
       hasResultDetail: false,
     }))
@@ -152,7 +150,6 @@ export function mergeRoomMonitorRows(
       wrongCount: r?.wrongCount ?? 0,
       score10: r?.score10 ?? m.score10,
       correctPercent: r?.correctPercent ?? 0,
-      tabSwitchCount: m.tabSwitchCount,
       submittedAt: r?.submittedAt ?? null,
       hasResultDetail: Boolean(r),
     })
@@ -175,7 +172,6 @@ export function mergeRoomMonitorRows(
       wrongCount: r.wrongCount,
       score10: r.score10,
       correctPercent: r.correctPercent,
-      tabSwitchCount: 0,
       submittedAt: r.submittedAt ?? null,
       hasResultDetail: true,
     })

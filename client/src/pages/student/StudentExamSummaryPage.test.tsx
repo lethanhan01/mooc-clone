@@ -82,7 +82,7 @@ describe('StudentExamSummaryPage tabs', () => {
       roomId: 5,
       attemptId: 42,
       startedAt: '2026-12-22T08:00:00Z',
-      action: 'ANSWER_SUBMIT_QUEUED',
+      action: 'ANSWER_SUBMIT_ERROR',
       detail: 'Câu 4 (Q#20) | Đáp án: C (id=303) | Lỗi mạng',
       now: new Date(Date.UTC(2026, 11, 22, 8, 12, 0)),
     })
@@ -97,7 +97,7 @@ describe('StudentExamSummaryPage tabs', () => {
 
     fireEvent.click(logTab)
     expect(logTab.getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByTestId('student-logs-pre').textContent).toContain('[ANSWER_SUBMIT_QUEUED]')
+    expect(screen.getByTestId('student-logs-pre').textContent).toContain('[ANSWER_SUBMIT_ERROR]')
   })
 
   it('shows Nhật ký bài làm tab for PRACTICE mode as well with per-attempt student log', () => {

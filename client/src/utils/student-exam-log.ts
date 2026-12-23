@@ -10,42 +10,32 @@ export type StudentExamLogAction =
   | 'SESSION_START'
   | 'SESSION_RESUME'
   | 'ANSWER_SUBMIT_OK'
-  | 'ANSWER_SUBMIT_QUEUED'
   | 'ANSWER_SUBMIT_ERROR'
-  | 'SYNC_ANSWER_OK'
-  | 'SYNC_ANSWER_FAIL'
   | 'NETWORK_DISCONNECTED'
   | 'NETWORK_RECONNECTED'
   | 'EXAM_SUBMIT_OK'
-  | 'EXAM_SUBMIT_QUEUED'
   | 'EXAM_SUBMIT_ERROR'
 
-export type StudentLogFilterGroup = 'all' | 'answer' | 'error' | 'sync' | 'network' | 'submit'
+export type StudentLogFilterGroup = 'all' | 'answer' | 'error' | 'network' | 'submit'
 
 export const STUDENT_LOG_FILTER_OPTIONS: Array<{ value: StudentLogFilterGroup; label: string }> = [
   { value: 'all', label: 'Tất cả sự kiện' },
   { value: 'answer', label: 'Submit câu hỏi' },
   { value: 'error', label: 'Lỗi / Offline' },
-  { value: 'sync', label: 'Đồng bộ lại' },
   { value: 'network', label: 'Đường truyền (Mất / Có mạng)' },
   { value: 'submit', label: 'Phiên thi & Nộp bài' },
 ]
 
 const GROUP_ACTION_TOKENS: Record<Exclude<StudentLogFilterGroup, 'all'>, readonly string[]> = {
-  answer: ['] [ANSWER_SUBMIT_OK] ', '] [ANSWER_SUBMIT_QUEUED] ', '] [ANSWER_SUBMIT_ERROR] '],
+  answer: ['] [ANSWER_SUBMIT_OK] ', '] [ANSWER_SUBMIT_ERROR] '],
   error: [
-    '] [ANSWER_SUBMIT_QUEUED] ',
     '] [ANSWER_SUBMIT_ERROR] ',
-    '] [SYNC_ANSWER_FAIL] ',
     '] [NETWORK_DISCONNECTED] ',
-    '] [EXAM_SUBMIT_QUEUED] ',
     '] [EXAM_SUBMIT_ERROR] ',
   ],
-  sync: ['] [SYNC_ANSWER_OK] ', '] [SYNC_ANSWER_FAIL] '],
   network: ['] [NETWORK_DISCONNECTED] ', '] [NETWORK_RECONNECTED] '],
   submit: [
     '] [EXAM_SUBMIT_OK] ',
-    '] [EXAM_SUBMIT_QUEUED] ',
     '] [EXAM_SUBMIT_ERROR] ',
     '] [SESSION_START] ',
     '] [SESSION_RESUME] ',

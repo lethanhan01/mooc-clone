@@ -105,25 +105,6 @@ void log_activity(int actor_user_id, const char *action, int room_id,
                   int attempt_id, const char *ip_address, const char *metadata_text);
 
 /**
- * @brief Ghi nhật ký kèm `event_id` duy nhất để chống ghi trùng khi client retry.
- *
- * Kiểm tra `event_id` trên ring-buffer RAM (256 phần tử gần nhất dưới khóa `g_db_mutex`):
- * nếu trùng sẽ bỏ qua ghi file và trả `0`.
- *
- * @param[in] actor_user_id ID người thực hiện (`<= 0` hiển thị `"Hệ thống"`).
- * @param[in] action        Mã hành động bắt buộc; NULL/rỗng bỏ qua và trả `0`.
- * @param[in] room_id       ID phòng thi liên quan (`> 0` -> `room_<room_id>.log`).
- * @param[in] attempt_id    ID lượt làm bài liên quan.
- * @param[in] ip_address    Địa chỉ IP client.
- * @param[in] metadata_text Chuỗi mô tả bổ sung.
- * @param[in] event_id      Khóa chống trùng tùy chọn (NULL/rỗng nếu server tự sinh).
- * @return `1` nếu ghi dòng mới thành công; `-1` nếu trùng `event_id`; `0` nếu thiếu action hoặc lỗi I/O.
- */
-int log_activity_idemp(int actor_user_id, const char *action, int room_id,
-                       int attempt_id, const char *ip_address,
-                       const char *metadata_text, const char *event_id);
-
-/**
  * @brief Đặt thư mục gốc lưu tệp log server (mặc định `"logs"`).
  *
  * Dùng trong unit test để cô lập log vào thư mục tạm (ví dụ `"/tmp/mooc_test_logs"`).
@@ -132,13 +113,6 @@ int log_activity_idemp(int actor_user_id, const char *action, int room_id,
  * @return Không trả giá trị (void).
  */
 void log_set_dir(const char *dir_path);
-
-/**
- * @brief Xóa trắng bộ đệm chống trùng `event_id` trong RAM (dùng cho unit test).
- *
- * @return Không trả giá trị (void).
- */
-void log_reset_dedup_cache(void);
 
 /**
  * @brief Cập nhật trạng thái kết nối (`ONLINE`/`OFFLINE`) trong bảng RAM `g_presence`.

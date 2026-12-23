@@ -39,7 +39,7 @@ describe('StudentAttemptLogPanel', () => {
       roomId: 5,
       attemptId: 21,
       startedAt,
-      action: 'ANSWER_SUBMIT_QUEUED',
+      action: 'ANSWER_SUBMIT_ERROR',
       detail: 'Câu 3 (Q#12) | Đáp án: B (id=102) | Lỗi mạng: mất kết nối',
       now: new Date(Date.UTC(2026, 11, 22, 1, 2, 0)),
     })
@@ -49,7 +49,7 @@ describe('StudentAttemptLogPanel', () => {
     const pre = screen.getByTestId('student-logs-pre')
     expect(pre.textContent).toBe(
       [
-        '[2026-12-22 08:02:00] [ANSWER_SUBMIT_QUEUED] sv01 | CLIENT | Câu 3 (Q#12) | Đáp án: B (id=102) | Lỗi mạng: mất kết nối',
+        '[2026-12-22 08:02:00] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Đáp án: B (id=102) | Lỗi mạng: mất kết nối',
         '[2026-12-22 08:01:00] [ANSWER_SUBMIT_OK] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: A (id=101)',
         '[2026-12-22 08:00:00] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=21 | Thi cuối kỳ',
       ].join('\n')
@@ -59,7 +59,7 @@ describe('StudentAttemptLogPanel', () => {
     const searchInput = screen.getByLabelText('Lọc nhanh log theo từ khóa')
     fireEvent.change(searchInput, { target: { value: 'Câu 3' } })
     expect(screen.getByText('1/3 dòng')).toBeTruthy()
-    expect(screen.getByTestId('student-logs-pre').textContent).toContain('[ANSWER_SUBMIT_QUEUED]')
+    expect(screen.getByTestId('student-logs-pre').textContent).toContain('[ANSWER_SUBMIT_ERROR]')
   })
 
   it('shows clear empty message and disables download button when no local log exists', () => {

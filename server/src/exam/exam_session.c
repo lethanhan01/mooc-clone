@@ -650,8 +650,6 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
     }
 
     /* Chỉ ghi log và cảnh báo rời cửa sổ cho bài thi chính thức (EXAM) */
-    int is_dup = 0;
-    const char *event_id = jstr(req, "eventId", "");
     if (room_id > 0 && strcmp(attempt_mode, "EXAM") == 0) {
         sqlite3_stmt *stmt = db_prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1;");
         db_set_int(stmt, 1, owner_uid);
@@ -664,27 +662,17 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
         presence_touch(room_id, owner_uid, "ONLINE", ip);
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-        int inserted = log_activity_idemp(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta,
-                                          event_id[0] ? event_id : NULL);
-        if (event_id[0] && inserted < 0) {
-            is_dup = 1;
-        } else {
-            sqlite3_stmt *inc = db_prepare(
-                "UPDATE exam_attempts SET tab_switch_count = tab_switch_count + 1 WHERE id = ?;");
-            db_set_int(inc, 1, attempt_id);
-            db_run_and_close(inc);
+        log_activity(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta);
 
-            json_t *ev = json_object();
-            jset_str(ev, "eventType", "TAB_SWITCH");
-            jset_int(ev, "roomId", room_id);
-            jset_int(ev, "userId", owner_uid);
-            jset_str(ev, "displayName", disp);
-            session_queue_broadcast(cli, ev);
-        }
+        json_t *ev = json_object();
+        jset_str(ev, "eventType", "TAB_SWITCH");
+        jset_int(ev, "roomId", room_id);
+        jset_int(ev, "userId", owner_uid);
+        jset_str(ev, "displayName", disp);
+        session_queue_broadcast(cli, ev);
     }
 
     *out = json_object();
     jset_bool(*out, "logged", 1);
-    jset_bool(*out, "duplicate", is_dup);
     return *out != NULL;
 }

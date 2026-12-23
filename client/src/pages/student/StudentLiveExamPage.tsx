@@ -24,7 +24,6 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { isOfflineConnectError } from '@/components/exam/useExamOfflineSync'
 import { attemptService, gatewayClient, roomService, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
 import { appendStudentExamLog } from '@/utils/student-exam-log'
@@ -210,7 +209,7 @@ export default function StudentLiveExamPage() {
     })
   }, [resolvedRoomId, matchingAttemptId, attemptData?.startedAt, submitExamMutation, navigate, resultUrlForAttempt])
 
-  // Effect 5: Gửi heartbeat 15s + giám sát rời tab (`TAB_SWITCH`) kèm `eventId` chống trùng khi mất mạng
+  // Effect 5: Gửi heartbeat 15s + báo rời tab (`TAB_SWITCH`) lên server
   useEffect(() => {
     if (!matchingAttemptId || isPractice || resolvedRoomId <= 0) return
     void roomService.heartbeat(resolvedRoomId).catch(() => {})
@@ -220,12 +219,7 @@ export default function StudentLiveExamPage() {
 
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'hidden') return
-      const eventId = `ts-${matchingAttemptId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      attemptService.reportTabSwitch(matchingAttemptId, eventId).catch((err) => {
-        if (isOfflineConnectError(err)) {
-          useExamStore.getState().queuePendingEvent({ eventId, attemptId: matchingAttemptId, action: 'tab-switch' })
-        }
-      })
+      void attemptService.reportTabSwitch(matchingAttemptId).catch(() => {})
       toast.warning('Hệ thống đã ghi nhận thao tác rời cửa sổ thi!')
     }
     document.addEventListener('visibilitychange', onVisibilityChange)

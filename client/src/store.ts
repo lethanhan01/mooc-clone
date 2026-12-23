@@ -15,7 +15,7 @@
  */
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import type { AttemptResultResponse, AuthResponse, AuthUser, PendingExamEvent, Role, SubmitAnswerRequest } from '@/types'
+import type { AttemptResultResponse, AuthResponse, AuthUser, Role } from '@/types'
 
 /** Re-export kiểu `Role` và `AuthUser` để các component khác có thể import tiện từ `@/store`. */
 export type { Role, AuthUser }
@@ -161,17 +161,9 @@ export interface ExamSessionState {
   endsAtMs: number | null
   /** Độ lệch đồng hồ `serverNowMs - clientNowMs` (ms) để chống sai lệch giờ máy thí sinh. */
   clockOffsetMs: number
-  /** Bản chụp đề thi & kết quả gần nhất (`AttemptResultResponse`) giúp khôi phục UI ngay cả khi mất mạng. */
+  /** Bản chụp đề thi & kết quả gần nhất (`AttemptResultResponse`) giúp khôi phục UI khi tải lại trang. */
   cachedAttempt: AttemptResultResponse | null
-  /** Hàng đợi các câu trả lời chưa đồng bộ được lên server do mất mạng (`questionId -> payload mới nhất`). */
-  pendingSyncAnswers: Record<number, SubmitAnswerRequest>
-  /** Hàng đợi trạng thái gắn/gỡ cờ câu hỏi chưa đồng bộ được (`questionId -> flagged`). */
-  pendingSyncFlags: Record<number, boolean>
-  /** Hàng đợi sự kiện giám sát (`TAB_SWITCH`) chờ gửi lại khi rớt mạng (tối đa 50 mục). */
-  pendingEvents: PendingExamEvent[]
-  /** Lưu ID lượt thi nếu sinh viên bấm nộp bài đúng lúc mất kết nối, để tự gửi lại ngay khi có mạng. */
-  pendingSubmitAttemptId: number | null
-  /** Khởi tạo hoặc nối lại (resume) một phiên làm bài thi, giữ lại hàng đợi offline nếu cùng `attemptId`. */
+  /** Khởi tạo hoặc nối lại (resume) một phiên làm bài thi, giữ lại đáp án chọn tạm trên máy nếu cùng `attemptId`. */
   startSession: (params: {
     attemptId: number; roomId?: number | null; durationSeconds: number; remainingSeconds?: number
     endsAt?: string | null; serverNow?: string | null; cachedAttempt?: AttemptResultResponse | null
@@ -180,22 +172,8 @@ export interface ExamSessionState {
   }) => void
   /** Cập nhật bản cache đề thi đầy đủ. */
   setCachedAttempt: (attempt: AttemptResultResponse | null) => void
-  /** Đưa một câu trả lời vào hàng đợi chờ đồng bộ (ghi đè bản cũ của cùng `questionId`). */
-  queuePendingAnswer: (payload: SubmitAnswerRequest) => void
-  /** Gỡ một câu hỏi khỏi hàng đợi sau khi server đã xác nhận lưu thành công. */
-  clearPendingAnswer: (questionId: number) => void
-  /** Đưa thao tác cắm/gỡ cờ vào hàng đợi chờ đồng bộ. */
-  queuePendingFlag: (questionId: number, flagged: boolean) => void
-  /** Gỡ cờ khỏi hàng đợi sau khi server xác nhận thành công. */
-  clearPendingFlag: (questionId: number) => void
-  /** Lưu sự kiện giám sát vào hàng đợi chờ gửi lại khi rớt mạng. */
-  queuePendingEvent: (ev: PendingExamEvent) => void
-  /** Xóa sự kiện đã được server ACK khỏi hàng đợi. */
-  clearPendingEvent: (eventId: string) => void
   /** Ghi nhận chữ ký đáp án mới nhất đã được server chấp nhận (hoặc xóa nếu `signature` rỗng). */
   markSubmittedAnswer: (questionId: number, signature: string) => void
-  /** Đánh dấu hoặc xóa trạng thái chờ nộp bài ngoại tuyến. */
-  setPendingSubmit: (attemptId: number | null) => void
   /** Đồng bộ lại mốc kết thúc và độ lệch đồng hồ từ phản hồi server mới nhất. */
   syncServerClock: (params: { endsAt?: string | null; serverNow?: string | null; clientNowMs?: number }) => void
   /** Chọn một phương án cho câu hỏi chọn đơn (`SINGLE_CHOICE`). */
@@ -257,7 +235,7 @@ export const useExamStore = create<ExamSessionState>()(
       activeAttemptId: null, activeRoomId: null,
       answers: {}, multiAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
       remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
-      cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingEvents: [], pendingSubmitAttemptId: null,
+      cachedAttempt: null,
 
       startSession: ({
         attemptId, roomId = null, durationSeconds, remainingSeconds: serverRemaining,
@@ -280,72 +258,33 @@ export const useExamStore = create<ExamSessionState>()(
             ? Math.max(0, Math.floor(serverRemaining))
             : hasEnds ? computeRemainingSecondsFromClockOffset(parsedEndsAt, clockOffsetMs, nowMs) : durationSeconds
 
-        // Xác định đây có phải cùng một lượt thi đang mở (resume/reconnect) hay một lượt thi hoàn toàn mới
+        // Xác định đây có phải cùng một lượt thi đang mở (resume/reload) hay một lượt thi hoàn toàn mới
         const sameAttempt =
           state.activeAttemptId === attemptId &&
           (!cachedAttempt?.startedAt || !state.cachedAttempt?.startedAt || state.cachedAttempt.startedAt === cachedAttempt.startedAt)
-        // Nếu là cùng lượt thi, giữ nguyên hàng đợi đáp án/cờ chưa đồng bộ để tiếp tục đẩy lên server
-        const pendingAns = sameAttempt ? state.pendingSyncAnswers : {}
-        const pendingFl = sameAttempt ? state.pendingSyncFlags : {}
-        // Trộn danh sách câu cắm cờ từ server với các thao tác cắm/gỡ cờ đang chờ đồng bộ ở client (ưu tiên client mới hơn)
-        const mergedFlags = sameAttempt
-          ? Array.from(new Set([...initialFlags.filter((id) => !(id in pendingFl)), ...state.flaggedQuestionIds.filter((id) => pendingFl[id] !== false)]))
-          : initialFlags
 
         return {
           activeAttemptId: attemptId,
           activeRoomId: roomId,
-          // Khi nối lại cùng lượt thi, đè state cục bộ lên dữ liệu server để không mất câu thí sinh vừa khoanh lúc offline
+          // Khi nối lại cùng lượt thi, giữ các lựa chọn nháp trên máy để thí sinh tự bấm Lưu lại nếu cần
           answers: sameAttempt ? { ...initialAnswers, ...state.answers } : initialAnswers,
           multiAnswers: sameAttempt ? { ...initialMultiAnswers, ...state.multiAnswers } : initialMultiAnswers,
           submittedAnswers: sameAttempt ? { ...initialSubmitted, ...state.submittedAnswers } : initialSubmitted,
-          flaggedQuestionIds: mergedFlags,
+          flaggedQuestionIds: sameAttempt ? Array.from(new Set([...initialFlags, ...state.flaggedQuestionIds])) : initialFlags,
           remainingSeconds,
           endsAtMs: hasEnds ? parsedEndsAt : null,
           clockOffsetMs,
           cachedAttempt: cachedAttempt !== undefined ? cachedAttempt : (sameAttempt ? state.cachedAttempt : null),
-          pendingSyncAnswers: pendingAns,
-          pendingSyncFlags: pendingFl,
-          pendingEvents: sameAttempt ? state.pendingEvents : [],
-          pendingSubmitAttemptId: sameAttempt ? state.pendingSubmitAttemptId : null,
         }
       }),
 
       setCachedAttempt: (cachedAttempt) => set({ cachedAttempt }),
-      queuePendingAnswer: (payload) => set((s) => ({
-        pendingSyncAnswers: { ...s.pendingSyncAnswers, [payload.questionId]: payload },
-      })),
-      clearPendingAnswer: (questionId) => set((s) => {
-        // Trả về chính reference `s` nếu khóa không tồn tại để tránh kích hoạt re-render thừa
-        if (!(questionId in s.pendingSyncAnswers)) return s
-        const next = { ...s.pendingSyncAnswers }
-        delete next[questionId]
-        return { pendingSyncAnswers: next }
-      }),
-      queuePendingFlag: (questionId, flagged) => set((s) => ({
-        pendingSyncFlags: { ...s.pendingSyncFlags, [questionId]: flagged },
-      })),
-      clearPendingFlag: (questionId) => set((s) => {
-        if (!(questionId in s.pendingSyncFlags)) return s
-        const next = { ...s.pendingSyncFlags }
-        delete next[questionId]
-        return { pendingSyncFlags: next }
-      }),
-      queuePendingEvent: (ev) => set((s) => {
-        if (s.pendingEvents.some((item) => item.eventId === ev.eventId)) return s
-        return { pendingEvents: [...s.pendingEvents.slice(-49), ev] }
-      }),
-      clearPendingEvent: (eventId) => set((s) => {
-        if (!s.pendingEvents.some((item) => item.eventId === eventId)) return s
-        return { pendingEvents: s.pendingEvents.filter((item) => item.eventId !== eventId) }
-      }),
       markSubmittedAnswer: (questionId, signature) => set((s) => {
         const next = { ...s.submittedAnswers }
         if (signature) next[questionId] = signature
         else delete next[questionId]
         return { submittedAnswers: next }
       }),
-      setPendingSubmit: (pendingSubmitAttemptId) => set({ pendingSubmitAttemptId }),
 
       syncServerClock: ({ endsAt = null, serverNow = null, clientNowMs = Date.now() }) =>
         set((state) => {
@@ -381,7 +320,7 @@ export const useExamStore = create<ExamSessionState>()(
           activeAttemptId: null, activeRoomId: null,
           answers: {}, multiAnswers: {}, submittedAnswers: {}, flaggedQuestionIds: [],
           remainingSeconds: 0, endsAtMs: null, clockOffsetMs: 0,
-          cachedAttempt: null, pendingSyncAnswers: {}, pendingSyncFlags: {}, pendingEvents: [], pendingSubmitAttemptId: null,
+          cachedAttempt: null,
         })
       },
     }),

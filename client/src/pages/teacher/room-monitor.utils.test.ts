@@ -35,7 +35,6 @@ describe('room-monitor.utils', () => {
         answeredCount: 10,
         totalQuestions: 10,
         score10: 8.5,
-        tabSwitchCount: 2,
         connectionStatus: 'ONLINE',
         lastSeenAt: '2026-12-22T07:00:00Z',
       },
@@ -47,7 +46,6 @@ describe('room-monitor.utils', () => {
         answeredCount: 0,
         totalQuestions: 0,
         score10: 0,
-        tabSwitchCount: 0,
         connectionStatus: '',
         lastSeenAt: null,
       },
@@ -94,7 +92,6 @@ describe('room-monitor.utils', () => {
       status: 'SUBMITTED',
       correctCount: 8,
       wrongCount: 2,
-      tabSwitchCount: 2,
       connectionStatus: 'ONLINE',
       hasResultDetail: true,
     })
@@ -109,7 +106,6 @@ describe('room-monitor.utils', () => {
       userId: 12,
       attemptId: 100,
       status: 'ABANDONED',
-      tabSwitchCount: 0,
       hasResultDetail: true,
     })
 

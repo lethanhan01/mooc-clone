@@ -145,7 +145,7 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u) {
 /* Mục đích: Dựng bảng giám sát tiến độ phòng thi CHỐNG N+1 bằng 1 câu SQL CTE. */
 /* Đầu vào: room_id (id bảng exam_rooms).                                       */
 /* Đầu ra: json_t* mảng các dòng {userId, username, displayName, attemptStatus, */
-/*   answeredCount, totalQuestions, score10, tabSwitchCount}.                   */
+/*   answeredCount, totalQuestions, score10}.                                   */
 /* Tối ưu chống N+1:                                                            */
 /*   Thay vì vòng lặp N user x 3-4 truy vấn phụ (O(N) round-trip), hàm gom vào  */
 /*   2 CTE: participants (UNION room_members & exam_attempts) và latest_att     */
@@ -153,7 +153,7 @@ int collect_room_participant_ids(int room_id, int *uids, int max_u) {
 /* Thứ tự bind dấu ?: 1=room_members, 2=exam_attempts, 3&4=latest_att.          */
 /* Trạng thái kết nối ONLINE/OFFLINE đọc trực tiếp từ RAM qua presence_get().   */
 /* Ánh xạ cột SELECT: 0=u.id, 1=username, 2=display_name, 3=attemptStatus,      */
-/*   4=answeredCount, 5=totalQuestions, 6=score10, 7=tabSwitchCount.            */
+/*   4=answeredCount, 5=totalQuestions, 6=score10.                              */
 /* ---------------------------------------------------------------------------- */
 static json_t *build_monitor_rows(int room_id) {
     json_t *rows = json_array();
@@ -165,7 +165,7 @@ static json_t *build_monitor_rows(int room_id) {
         "  UNION "
         "  SELECT user_id FROM exam_attempts WHERE room_id = ?"
         "), latest_att AS ("
-        "  SELECT ea.id, ea.user_id, ea.status, ea.score10, ea.total_questions, ea.tab_switch_count "
+        "  SELECT ea.id, ea.user_id, ea.status, ea.score10, ea.total_questions "
         "  FROM exam_attempts ea "
         "  WHERE ea.room_id = ? "
         "    AND ea.id = (SELECT MAX(id) FROM exam_attempts WHERE room_id = ? AND user_id = ea.user_id)"
@@ -174,8 +174,7 @@ static json_t *build_monitor_rows(int room_id) {
         "       COALESCE(la.status, 'NOT_STARTED'), "
         "       COALESCE((SELECT COUNT(DISTINCT aao.question_id) FROM attempt_answer_options aao WHERE aao.attempt_id = la.id), 0), "
         "       COALESCE(la.total_questions, (SELECT COUNT(*) FROM attempt_answers aa WHERE aa.attempt_id = la.id), 0), "
-        "       COALESCE(la.score10, 0.0), "
-        "       COALESCE(la.tab_switch_count, 0) "
+        "       COALESCE(la.score10, 0.0) "
         "FROM participants p "
         "JOIN users u ON u.id = p.user_id "
         "LEFT JOIN latest_att la ON la.user_id = u.id "
@@ -205,7 +204,6 @@ static json_t *build_monitor_rows(int room_id) {
         jset_int(row, "answeredCount", db_read_int(st, 4));
         jset_int(row, "totalQuestions", db_read_int(st, 5));
         jset_real(row, "score10", score10);
-        jset_int(row, "tabSwitchCount", db_read_int(st, 7));
         jset_str(row, "connectionStatus", conn_status);
         jset_str(row, "lastSeenAt", last_seen[0] ? last_seen : NULL);
         json_array_append_new(rows, row);

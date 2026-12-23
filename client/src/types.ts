@@ -163,7 +163,7 @@ export interface RoomSummaryDto {
 /** Một dòng dữ liệu giám sát trực tiếp thí sinh trong phòng thi (dùng ở `TeacherRoomMonitorPage`). */
 export interface RoomMonitorRow {
   userId: number; username: string; displayName: string; attemptStatus: string
-  answeredCount: number; totalQuestions: number; score10: number; tabSwitchCount: number
+  answeredCount: number; totalQuestions: number; score10: number
   connectionStatus?: string; lastSeenAt?: string | null
 }
 
@@ -276,9 +276,4 @@ export interface RoomLogsTextResponse {
   lastId: number
   count: number
   hasMore: boolean
-}
-
-/** Sự kiện giám sát chờ gửi lại khi kết nối TCP tạm gián đoạn. */
-export interface PendingExamEvent {
-  eventId: string; attemptId: number; action: 'tab-switch'
 }
