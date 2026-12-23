@@ -52,4 +52,29 @@ make test-server            # Chạy unit test server
 make clean                  # Dọn build/ của cả server và client/native
 ```
 
+## Kết nối nhiều máy trong mạng LAN (WSL2 + Windows)
+
+Server C lắng nghe sẵn trên mọi card mạng (`0.0.0.0`, mặc định cổng `8080`). Khi chạy Server trong **WSL2 trên Windows**, cần thực hiện các bước sau để các máy Client khác trong cùng mạng LAN kết nối được:
+
+1. **Lấy địa chỉ IPv4 LAN của máy chủ Windows:**
+   Chạy `ipconfig` trong PowerShell/CMD trên máy chủ và ghi lại địa chỉ `IPv4 Address` của card Wi-Fi/Ethernet đang dùng (ví dụ `192.168.1.10`).
+2. **Mở đường truyền từ cổng `8080` của Windows vào WSL2** (chọn 1 trong 2 cách):
+   - **Cách 1 (Khuyên dùng trên Windows 11 22H2+):** Bật chế độ mạng `mirrored` trong `%USERPROFILE%\.wslconfig`:
+     ```ini
+     [wsl2]
+     networkingMode=mirrored
+     ```
+     Sau đó khởi động lại WSL bằng `wsl --shutdown` và bật lại server (`cd server && make run`).
+   - **Cách 2 (WSL2 NAT mặc định):** Lấy IP nội bộ WSL (`hostname -I` trong WSL) rồi chạy PowerShell quyền Administrator:
+     ```powershell
+     netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8080 connectaddress=<WSL_IP> connectport=8080
+     ```
+     *(Lưu ý: IP nội bộ WSL ở chế độ NAT có thể thay đổi sau khi khởi động lại Windows; nếu đổi cần chạy lại lệnh trên.)*
+3. **Mở cổng TCP `8080` trên Windows Defender Firewall** (PowerShell quyền Administrator):
+   ```powershell
+   New-NetFirewallRule -DisplayName "MOOC Exam Server 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow
+   ```
+4. **Kết nối từ các máy Client trong LAN:**
+   Mở ứng dụng Electron Desktop trên máy Client, nhập `<IP_LAN_SERVER>` (ví dụ `192.168.1.10`) và cổng `8080` tại màn hình kết nối hoặc bấm **Đổi máy chủ** trên màn hình Đăng nhập. Có thể ghi đè cấu hình khi khởi chạy bằng biến môi trường `EXAM_SERVER_HOST` / `EXAM_SERVER_PORT` hoặc tham số `--server-host=` / `--server-port=`.
+
 Xem thêm chi tiết mã nguồn tại [TONG_HOP_FILE_C_BACKEND.md](../TONG_HOP_FILE_C_BACKEND.md) và báo cáo thiết kế cơ sở dữ liệu SQLite3 tại [docs/DATABASE_DESIGN.md](../docs/DATABASE_DESIGN.md).

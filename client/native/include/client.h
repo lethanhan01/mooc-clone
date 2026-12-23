@@ -19,6 +19,8 @@
 #ifndef CLIENT_H
 #define CLIENT_H
 
+#include <stddef.h>
+
 /* Kích thước tối đa của 1 khung dữ liệu (4 MiB = 4.194.304 byte).
  * Dùng ở cả 2 chiều: chặn header TCP hỏng trong send_frame/recv_frame
  * và chặn body_len quá lớn của lệnh RPC từ Electron trong main.c. */
@@ -30,26 +32,40 @@
 #define OP_SERVER_BROADCAST 0x80
 
 /* Địa chỉ IPv4 loopback mặc định của Server C (chạy cùng máy với Client Native).
- * Lưu ý: hàm tcp_connect dùng inet_pton nên chỉ nhận IP dạng số, không nhận domain. */
+ * tcp_connect() dùng getaddrinfo() nên nhận cả IPv4 dạng số lẫn hostname IPv4. */
 #define SERVER_HOST "127.0.0.1"
 
 /* Cổng TCP mặc định mà Server C đang lắng nghe kết nối đến. */
 #define SERVER_PORT 8080
 
 /**
- * @brief Mở kết nối TCP IPv4 tới Server C theo địa chỉ IP và cổng chỉ định.
+ * @brief Mở kết nối TCP IPv4 tới Server C theo địa chỉ IP/hostname và cổng chỉ định.
  *
- * Hàm kiểm tra tham số đầu vào, chuyển địa chỉ IPv4 dạng chuỗi sang nhị phân
- * bằng inet_pton(), chuyển cổng sang thứ tự byte mạng bằng htons(), tạo socket
- * SOCK_STREAM và gọi connect(). Nếu lỗi sau khi tạo socket, hàm tự gọi close()
- * để tránh rò rỉ file descriptor.
+ * Dùng getaddrinfo(AF_INET, SOCK_STREAM) để hỗ trợ cả IPv4 dạng số ("192.168.1.10")
+ * lẫn hostname ("localhost", tên máy trong mạng LAN). Đóng socket và giải phóng
+ * addrinfo sạch sẽ trong mọi nhánh trả về.
  *
- * @param[in] host Chuỗi địa chỉ IPv4 dạng số (ví dụ "127.0.0.1"), khác NULL/rỗng.
+ * @param[in] host Chuỗi IPv4 dạng số hoặc hostname, khác NULL/rỗng.
  * @param[in] port Số cổng TCP hợp lệ trong khoảng từ 1 đến 65535.
  * @return File descriptor của socket (>= 0) nếu kết nối thành công,
  *         hoặc -1 nếu tham số không hợp lệ hoặc kết nối thất bại.
  */
 int tcp_connect(const char *host, int port);
+
+/**
+ * @brief Xác định cặp (host, port) máy chủ theo thứ tự ưu tiên CLI > env > mặc định.
+ *
+ * Thứ tự ưu tiên: argv[1..2] > EXAM_SERVER_HOST/EXAM_SERVER_PORT > SERVER_HOST/SERVER_PORT.
+ * Kiểm tra host chỉ gồm [a-zA-Z0-9.-], không bắt đầu bằng '-', dài 1..253 ký tự và port 1..65535.
+ *
+ * @param[in]  argc     Số lượng tham số dòng lệnh.
+ * @param[in]  argv     Mảng tham số dòng lệnh (có thể NULL khi argc <= 1).
+ * @param[out] out_host Bộ đệm nhận chuỗi host đích.
+ * @param[in]  host_sz  Kích thước bộ đệm out_host (tối thiểu 2 byte).
+ * @param[out] out_port Con trỏ nhận số cổng TCP đích.
+ * @return 0 nếu hợp lệ, -1 nếu tham số không hợp lệ.
+ */
+int resolve_server_endpoint(int argc, char *argv[], char *out_host, size_t host_sz, int *out_port);
 
 /**
  * @brief Gửi lặp lại cho tới khi đẩy đủ đúng len byte qua socket TCP.

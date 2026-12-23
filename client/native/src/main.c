@@ -19,6 +19,7 @@
 /*   - Quản lý JSON bằng thư viện Jansson (json_loadb / json_dumps).     */
 /* ===================================================================== */
 #include "client.h"
+#include <ctype.h>
 #include <errno.h>
 #include <jansson.h>
 #include <signal.h>
@@ -212,6 +213,46 @@ void handle_stdin_command(const char *line, const char *body, int body_len) {
 
 /* Ẩn hàm on_signal và main() khi biên dịch unit test (-DUNIT_TEST) để */
 /* file tests/test_client_backend.c tự định nghĩa hàm main() kiểm thử. */
+int resolve_server_endpoint(int argc, char *argv[], char *out_host, size_t host_sz, int *out_port) {
+    if (!out_host || host_sz < 2 || !out_port) return -1;
+
+    const char *host_src = NULL;
+    if (argc >= 2 && argv && argv[1] && argv[1][0] != '\0') {
+        host_src = argv[1];
+    } else {
+        const char *env_host = getenv("EXAM_SERVER_HOST");
+        host_src = (env_host && env_host[0] != '\0') ? env_host : SERVER_HOST;
+    }
+
+    size_t hlen = strlen(host_src);
+    if (hlen == 0 || hlen > 253 || hlen >= host_sz || host_src[0] == '-') return -1;
+    for (size_t i = 0; i < hlen; i++) {
+        unsigned char ch = (unsigned char)host_src[i];
+        if (!(isalnum(ch) || ch == '.' || ch == '-')) return -1;
+    }
+
+    int port_val = SERVER_PORT;
+    const char *port_src = NULL;
+    if (argc >= 3 && argv && argv[2] && argv[2][0] != '\0') {
+        port_src = argv[2];
+    } else {
+        const char *env_port = getenv("EXAM_SERVER_PORT");
+        if (env_port && env_port[0] != '\0') port_src = env_port;
+    }
+    if (port_src) {
+        if (!isdigit((unsigned char)port_src[0])) return -1;
+        errno = 0;
+        char *end = NULL;
+        long parsed = strtol(port_src, &end, 10);
+        if (errno != 0 || !end || *end != '\0' || parsed < 1 || parsed > 65535) return -1;
+        port_val = (int)parsed;
+    }
+
+    memcpy(out_host, host_src, hlen + 1);
+    *out_port = port_val;
+    return 0;
+}
+
 #ifndef UNIT_TEST
 /* --------------------------------------------------------------------- */
 /* Hàm: on_signal (nội bộ - signal handler)                              */
@@ -253,17 +294,24 @@ static void on_signal(int sig) {
 /*         PUSH SERVER_RECONNECTED nếu nối lại thành công.               */
 /*   - Bước 4: Giải phóng in_buf và đóng socket tại nhãn done:.          */
 /* --------------------------------------------------------------------- */
-int main(void) {
+int main(int argc, char *argv[]) {
     /* Tránh bị OS hạ tiến trình do SIGPIPE khi ghi vào socket đã đóng */
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 
+    char server_host[256];
+    int server_port = SERVER_PORT;
+    if (resolve_server_endpoint(argc, argv, server_host, sizeof(server_host), &server_port) < 0) {
+        fprintf(stderr, "Địa chỉ hoặc cổng máy chủ không hợp lệ\n");
+        return 1;
+    }
+
     /* Kết nối TCP tới Server C ngay khi tiến trình vừa khởi chạy */
-    g_server_fd = tcp_connect(SERVER_HOST, SERVER_PORT);
+    g_server_fd = tcp_connect(server_host, server_port);
     if (g_server_fd < 0) {
-        /* In lỗi ra stderr để Electron bắt được và hiện hộp thoại lỗi */
-        fprintf(stderr, "Không thể kết nối đến server\n");
+        /* In lỗi ra stderr để Electron bắt được và hiển thị lên giao diện */
+        fprintf(stderr, "Không thể kết nối đến server %s:%d\n", server_host, server_port);
         return 1;
     }
     /* Gửi tín hiệu READY báo hiệu cầu nối native đã sẵn sàng nhận RPC */
@@ -372,7 +420,7 @@ int main(void) {
         if (g_server_fd < 0 && time(NULL) - g_last_retry >= 2) {
             /* Cập nhật mốc trước để dù kết nối lỗi vẫn đợi đủ 2 giây */
             g_last_retry = time(NULL);
-            g_server_fd = tcp_connect(SERVER_HOST, SERVER_PORT);
+            g_server_fd = tcp_connect(server_host, server_port);
             /* Thông báo cho giao diện biết đã khôi phục kết nối thành công */
             if (g_server_fd >= 0) send_push("{\"eventType\":\"SERVER_RECONNECTED\"}");
         }

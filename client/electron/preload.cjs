@@ -103,4 +103,10 @@ contextBridge.exposeInMainWorld('gatewayApi', {
    * @returns {string | null} Nội dung tệp log hoặc `null` nếu chưa tồn tại.
    */
   readRoleLog: (role, logKey) => ipcRenderer.sendSync('role-log:read', role, logKey),
+
+  /** Lấy địa chỉ/cổng Server C hiện tại và trạng thái kết nối. */
+  getServerConfig: () => ipcRenderer.invoke('server-config:get'),
+
+  /** Đổi địa chỉ/cổng Server C và khởi động lại cầu nối Client Native C. */
+  connectServer: (config) => ipcRenderer.invoke('server-config:connect', config),
 })

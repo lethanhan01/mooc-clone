@@ -15,16 +15,17 @@
  * - Điều hướng sau đăng nhập: dựa vào `location.state.from` (nếu có và hợp quyền)
  *   hoặc đường dẫn mặc định theo vai trò từ `getHomePathForRoles(user.roles)`.
  */
-import { useCallback, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useState, type SyntheticEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Lock, Mail } from 'lucide-react'
+import { Lock, Mail, Server } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Form, FormField } from '@/components/ui/Form'
 import { Input } from '@/components/ui/Input'
-import { ButtonLink, SubmitButton } from '@/components/ui/Button'
+import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
+import { ServerConnectForm } from '@/components/shared/ServerConnectForm'
 import { getHomePathForRoles, mapAuthResponseToUser, useAuthStore, type Role } from '@/store'
-import { authService } from '@/api'
+import { authService, gatewayClient } from '@/api'
 import { toast } from '@/utils/toast'
 
 /**
@@ -44,9 +45,26 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<{ usernameOrEmail?: string; password?: string }>({})
+  const [serverConfig, setServerConfig] = useState({ host: '127.0.0.1', port: 8080 })
+  const [editingServer, setEditingServer] = useState(false)
   const setAuth = useAuthStore((s) => s.setAuth)
   const navigate = useNavigate()
   const location = useLocation()
+  const isDesktop = gatewayClient.isDesktop()
+
+  useEffect(() => {
+    if (!isDesktop) return
+    let active = true
+    gatewayClient
+      .getServerConfig()
+      .then((cfg) => {
+        if (active) setServerConfig({ host: cfg.host, port: cfg.port })
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [isDesktop])
 
   /**
    * Tính toán đường dẫn đích để điều hướng người dùng sau khi đăng nhập thành công.
@@ -190,12 +208,42 @@ export default function LoginPage() {
         </SubmitButton>
       </Form>
 
-      {/* Chân thẻ: liên kết điều hướng sang trang đăng ký tài khoản học sinh */}
-      <footer className="mt-6 border-t border-line-subtle pt-4 text-center">
+      {/* Chân thẻ: liên kết đăng ký và cấu hình địa chỉ máy chủ LAN (chỉ hiển thị khi chưa đăng nhập trên Desktop) */}
+      <footer className="mt-6 space-y-3 border-t border-line-subtle pt-4 text-center">
         <Text size="sm" tone="muted">
           Bạn chưa có tài khoản?{' '}
           <ButtonLink to="/register" variant="ghost" size="sm" className="inline px-1 text-action-accent">Đăng ký ngay</ButtonLink>
         </Text>
+
+        {isDesktop && (
+          <div className="rounded-xl border border-line-subtle bg-surface-elevated/60 p-3">
+            {editingServer ? (
+              <ServerConnectForm
+                initialHost={serverConfig.host}
+                initialPort={serverConfig.port}
+                submitLabel="Kết nối"
+                onCancel={() => setEditingServer(false)}
+                onConnected={(cfg) => {
+                  setServerConfig({ host: cfg.host, port: cfg.port })
+                  setEditingServer(false)
+                  toast.success(`Đã kết nối máy chủ ${cfg.host}:${cfg.port}`)
+                }}
+              />
+            ) : (
+              <div className="flex items-center justify-between gap-2 text-left">
+                <div className="flex items-center gap-2 text-xs text-fg-secondary">
+                  <Server size={14} className="shrink-0" />
+                  <span>
+                    Máy chủ: <strong className="font-semibold text-fg-primary">{serverConfig.host}:{serverConfig.port}</strong>
+                  </span>
+                </div>
+                <Button type="button" variant="ghost" size="xs" onClick={() => setEditingServer(true)}>
+                  Đổi máy chủ
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </footer>
     </Card>
   )

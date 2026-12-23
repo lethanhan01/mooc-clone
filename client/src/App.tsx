@@ -16,10 +16,11 @@
 import { Suspense, useEffect, useState } from 'react'
 import { Toaster } from 'sonner'
 import { ErrorBoundary } from './components/shared/ErrorBoundary'
+import { ServerConnectForm } from './components/shared/ServerConnectForm'
 import { FullScreenLoader } from './components/shared/Spinner'
 import { Card } from './components/ui/Card'
 import { Heading, Text } from './components/ui/Typography'
-import { GATEWAY_OPCODES, gatewayClient } from './api'
+import { GATEWAY_OPCODES, gatewayClient, type ServerConfig } from './api'
 import { useExamStore } from './store'
 import { AppRoutes } from './routes'
 
@@ -40,6 +41,11 @@ import { AppRoutes } from './routes'
 export default function App() {
   // Chuỗi lỗi kết nối server; khác null khi không thể kết nối (và không ở trong phiên thi đang mở)
   const [serverError, setServerError] = useState<string | null>(null)
+  // Địa chỉ host:port hiện hành của Client Native C
+  const [serverConfig, setServerConfig] = useState<Pick<ServerConfig, 'host' | 'port'>>({
+    host: '127.0.0.1',
+    port: 8080,
+  })
   // Trạng thái sẵn sàng của kết nối tới Server C11 qua Client Native C11
   const [serverReady, setServerReady] = useState(false)
   // Cờ chế độ ngoại tuyến mềm dành riêng cho thí sinh đang làm bài thi
@@ -48,6 +54,13 @@ export default function App() {
   useEffect(() => {
     // Biến cờ chống cập nhật state sau khi component đã unmount (tránh race condition trong React StrictMode)
     let active = true
+
+    gatewayClient
+      .getServerConfig()
+      .then((cfg) => {
+        if (active) setServerConfig({ host: cfg.host, port: cfg.port })
+      })
+      .catch(() => {})
 
     // Bước 1: Gửi bản tin PING (0xFE) để xác nhận Server C11 và cầu nối Electron <-> C11 đã sẵn sàng
     gatewayClient
@@ -96,17 +109,34 @@ export default function App() {
     }
   }, [])
 
-  // Nhánh 1: Không kết nối được tới server (và không đang trong phiên thi) -> hiển thị thẻ lỗi toàn màn hình
+  // Nhánh 1: Không kết nối được tới server (và không đang trong phiên thi) -> hiển thị thẻ lỗi + form đổi/kết nối lại
   if (serverError) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-bg-canvas p-4">
-        <Card as="section" role="alert" className="max-w-md space-y-2 border border-status-danger-border bg-surface-card p-6 text-center shadow-card">
-          <Heading level={1} className="text-lg font-bold text-status-danger-fg">
-            Không thể kết nối đến server
-          </Heading>
-          <Text size="sm" tone="muted">
-            {serverError}. Vui lòng bật server trước khi khởi động ứng dụng client.
-          </Text>
+        <Card as="section" role="alert" className="w-full max-w-md space-y-4 border border-status-danger-border bg-surface-card p-6 text-center shadow-card">
+          <div className="space-y-1">
+            <Heading level={1} className="text-lg font-bold text-status-danger-fg">
+              Không thể kết nối đến server
+            </Heading>
+            <Text size="sm" tone="muted">
+              {serverError}. Kiểm tra địa chỉ máy chủ LAN hoặc bật server rồi thử lại.
+            </Text>
+          </div>
+          {gatewayClient.isDesktop() && (
+            <div className="border-t border-line-subtle pt-4">
+              <ServerConnectForm
+                initialHost={serverConfig.host}
+                initialPort={serverConfig.port}
+                submitLabel="Kết nối lại"
+                onConnected={(cfg) => {
+                  setServerConfig({ host: cfg.host, port: cfg.port })
+                  setServerError(null)
+                  setIsOffline(false)
+                  setServerReady(true)
+                }}
+              />
+            </div>
+          )}
         </Card>
       </main>
     )

@@ -65,6 +65,12 @@ import type {
  * - `isDesktop`: Cờ nhận diện đang chạy bên trong ứng dụng Desktop Electron.
  * - `readSessionFile` / `writeSessionFile` / `deleteSessionFile`: Các lời gọi IPC đồng bộ để lưu phiên thi xuống đĩa.
  */
+export interface ServerConfig {
+  host: string
+  port: number
+  connected: boolean
+}
+
 export interface GatewayApi {
   request: <T = unknown>(msgType: number, payload?: unknown) => Promise<T>
   onPush: (callback: (data: unknown) => void) => () => void
@@ -75,6 +81,8 @@ export interface GatewayApi {
   appendRoleLog?: (role: 'student' | 'teacher', logKey: string, content: string) => boolean
   writeRoleLog?: (role: 'student' | 'teacher', logKey: string, content: string) => boolean
   readRoleLog?: (role: 'student' | 'teacher', logKey: string) => string | null
+  getServerConfig?: () => Promise<ServerConfig>
+  connectServer?: (config: { host: string; port: number }) => Promise<ServerConfig>
 }
 
 // Mở rộng kiểu toàn cục `Window` để TypeScript hiểu `window.gatewayApi`
@@ -171,6 +179,18 @@ export const gatewayClient = {
    */
   onBroadcast: (cb: (data: unknown) => void) =>
     typeof window !== 'undefined' && window.gatewayApi ? window.gatewayApi.onPush(cb) : () => {},
+  async getServerConfig(): Promise<ServerConfig> {
+    if (typeof window !== 'undefined' && window.gatewayApi?.getServerConfig) {
+      return window.gatewayApi.getServerConfig()
+    }
+    return { host: '127.0.0.1', port: 8080, connected: false }
+  },
+  async connectServer(config: { host: string; port: number }): Promise<ServerConfig> {
+    if (typeof window === 'undefined' || !window.gatewayApi?.connectServer) {
+      throw new Error('Chỉ hỗ trợ cấu hình máy chủ trong ứng dụng Desktop')
+    }
+    return window.gatewayApi.connectServer(config)
+  },
 }
 
 /**

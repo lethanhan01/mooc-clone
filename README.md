@@ -37,9 +37,10 @@ Toàn bộ nghiệp vụ hệ thống được chia đều cho **3 thành viên*
 
 ### A. Người chưa đăng nhập (Khách)
 
-1. **Điều kiện khởi động ứng dụng & Đăng nhập**
-   - Hệ thống **chỉ kết nối tới một máy chủ duy nhất cố định** (đã bỏ hoàn toàn tính năng chọn/đổi nhiều máy chủ).
-   - **Bắt buộc máy chủ phải đang bật trước khi mở Client**: ngay lúc khởi động, ứng dụng tự kiểm tra kết nối tới máy chủ. Nếu máy chủ chưa bật, ứng dụng **không mở vào màn hình sử dụng** mà tự động báo lỗi **`"Không thể kết nối đến server"`**. (Riêng trường hợp sinh viên **đang làm bài trong phòng** mà mất kết nối giữa chừng, đề đã được lưu trên máy nên vẫn làm bài bình thường cho tới khi kết nối lại).
+1. **Điều kiện khởi động ứng dụng, Kết nối mạng LAN & Đăng nhập**
+   - Ứng dụng Desktop hỗ trợ kết nối tới máy chủ cục bộ (`127.0.0.1:8080` mặc định) hoặc **máy chủ khác trong cùng mạng LAN** theo địa chỉ IPv4 / hostname và cổng TCP. Cấu hình kết nối thành công gần nhất được lưu tự động tại `client/data/server_config.json` (có thể ghi đè bằng `EXAM_SERVER_HOST`/`EXAM_SERVER_PORT` hoặc `--server-host=`/`--server-port=`).
+   - Ngay lúc khởi động, ứng dụng tự kiểm tra kết nối tới máy chủ. Nếu máy chủ chưa bật hoặc sai địa chỉ, cửa sổ vẫn mở và hiển thị form nhập `IP/Hostname` + `Cổng` để **Kết nối lại** mà không cần biên dịch lại. Tại màn hình Đăng nhập cũng có nút **Đổi máy chủ** (tính năng đổi máy chủ được khóa sau khi đã đăng nhập hoặc đang làm bài thi). Xem hướng dẫn mở cổng WSL2/Firewall cho mạng LAN tại [server/README.md](server/README.md).
+   - Riêng trường hợp sinh viên **đang làm bài trong phòng** mà mất kết nối giữa chừng, đề đã được lưu trên máy nên vẫn làm bài bình thường cho tới khi kết nối lại.
    - Khi kết nối sẵn sàng, nhập **Tên đăng nhập hoặc Email** (không phân biệt chữ hoa/thường) và **Mật khẩu**.
    - **Logic kiểm tra**:
      - Không cho để trống thông tin.

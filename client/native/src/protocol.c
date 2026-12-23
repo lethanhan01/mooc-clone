@@ -16,6 +16,8 @@
 #include "client.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netdb.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -37,27 +39,29 @@
 /*     ngay để không bị rò rỉ file descriptor của tiến trình.            */
 /* --------------------------------------------------------------------- */
 int tcp_connect(const char *host, int port) {
-    /* Kiểm tra an toàn đầu vào trước khi khởi tạo struct địa chỉ mạng */
     if (!host || !host[0] || port < 1 || port > 65535) return -1;
 
-    /* Xóa sạch vùng nhớ struct sockaddr_in để tránh dữ liệu rác ở padding */
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    /* Chọn họ địa chỉ IPv4 (AF_INET) */
-    addr.sin_family = AF_INET;
-    /* Đổi số cổng từ host byte order (thường là Little-Endian) sang mạng */
-    addr.sin_port = htons(port);
-    /* Chuyển chuỗi IPv4 dạng văn bản sang 4 byte nhị phân trong sin_addr */
-    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) return -1;
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%d", port);
 
-    /* Tạo endpoint socket TCP (SOCK_STREAM = dòng byte tin cậy, 0 = TCP) */
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    /* Gọi connect() thực hiện bắt tay 3 bước TCP (SYN, SYN-ACK, ACK) */
-    if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        /* Đóng socket nếu đã tạo thành công nhưng connect() thất bại */
-        if (fd >= 0) close(fd);
-        return -1;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) return -1;
+
+    int fd = -1;
+    for (struct addrinfo *rp = res; rp != NULL; rp = rp->ai_next) {
+        fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (fd < 0) continue;
+        if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
     }
+
+    freeaddrinfo(res);
     return fd;
 }
 

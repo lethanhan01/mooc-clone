@@ -217,6 +217,94 @@ static void test_rpc_and_push_flow(void) {
 }
 
 /* --------------------------------------------------------------------- */
+/* Hàm: test_tcp_connect_ipv4_and_hostname                               */
+/* Mục đích: Xác minh tcp_connect() hỗ trợ cả IPv4 dạng số lẫn hostname  */
+/*           ("localhost") qua getaddrinfo() và từ chối tham số sai.     */
+/* --------------------------------------------------------------------- */
+static void test_tcp_connect_ipv4_and_hostname(void) {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_TRUE(srv >= 0, "listen socket");
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    ASSERT_TRUE(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0, "bind loopback");
+    ASSERT_TRUE(listen(srv, 4) == 0, "listen loopback");
+
+    socklen_t alen = sizeof(addr);
+    ASSERT_TRUE(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0, "getsockname");
+    int port = ntohs(addr.sin_port);
+    ASSERT_TRUE(port > 0, "ephemeral port");
+
+    int c1 = tcp_connect("127.0.0.1", port);
+    ASSERT_TRUE(c1 >= 0, "connect 127.0.0.1");
+    int a1 = accept(srv, NULL, NULL);
+    ASSERT_TRUE(a1 >= 0, "accept 127.0.0.1");
+    close(c1);
+    close(a1);
+
+    int c2 = tcp_connect("localhost", port);
+    ASSERT_TRUE(c2 >= 0, "connect localhost");
+    int a2 = accept(srv, NULL, NULL);
+    ASSERT_TRUE(a2 >= 0, "accept localhost");
+    close(c2);
+    close(a2);
+
+    ASSERT_TRUE(tcp_connect(NULL, port) < 0, "reject NULL host");
+    ASSERT_TRUE(tcp_connect("", port) < 0, "reject empty host");
+    ASSERT_TRUE(tcp_connect("127.0.0.1", 0) < 0, "reject port 0");
+    ASSERT_TRUE(tcp_connect("127.0.0.1", 65536) < 0, "reject port 65536");
+    ASSERT_TRUE(tcp_connect("host..invalid.local.", port) < 0, "reject invalid host");
+
+    close(srv);
+    g_pass++;
+    printf("[PASS] test_tcp_connect_ipv4_and_hostname\n");
+}
+
+/* --------------------------------------------------------------------- */
+/* Hàm: test_resolve_server_endpoint                                     */
+/* Mục đích: Xác minh thứ tự ưu tiên CLI > env > default và validate     */
+/*           host/port cho resolve_server_endpoint().                    */
+/* --------------------------------------------------------------------- */
+static void test_resolve_server_endpoint(void) {
+    char host[256];
+    int port = 0;
+
+    unsetenv("EXAM_SERVER_HOST");
+    unsetenv("EXAM_SERVER_PORT");
+    char *argv_default[] = {"exam_client"};
+    ASSERT_TRUE(resolve_server_endpoint(1, argv_default, host, sizeof(host), &port) == 0, "default config");
+    ASSERT_TRUE(strcmp(host, SERVER_HOST) == 0 && port == SERVER_PORT, "default values");
+
+    setenv("EXAM_SERVER_HOST", "192.168.1.50", 1);
+    setenv("EXAM_SERVER_PORT", "9090", 1);
+    ASSERT_TRUE(resolve_server_endpoint(1, argv_default, host, sizeof(host), &port) == 0, "env config");
+    ASSERT_TRUE(strcmp(host, "192.168.1.50") == 0 && port == 9090, "env values");
+
+    char *argv_cli[] = {"exam_client", "10.0.0.5", "18080"};
+    ASSERT_TRUE(resolve_server_endpoint(3, argv_cli, host, sizeof(host), &port) == 0, "cli overrides env");
+    ASSERT_TRUE(strcmp(host, "10.0.0.5") == 0 && port == 18080, "cli values");
+
+    char *argv_bad_port1[] = {"exam_client", "127.0.0.1", "0"};
+    char *argv_bad_port2[] = {"exam_client", "127.0.0.1", "65536"};
+    char *argv_bad_port3[] = {"exam_client", "127.0.0.1", "abc"};
+    char *argv_bad_host1[] = {"exam_client", "-badhost", "8080"};
+    char *argv_bad_host2[] = {"exam_client", "127.0.0.1;ls", "8080"};
+    ASSERT_TRUE(resolve_server_endpoint(3, argv_bad_port1, host, sizeof(host), &port) < 0, "reject port 0");
+    ASSERT_TRUE(resolve_server_endpoint(3, argv_bad_port2, host, sizeof(host), &port) < 0, "reject port 65536");
+    ASSERT_TRUE(resolve_server_endpoint(3, argv_bad_port3, host, sizeof(host), &port) < 0, "reject non-numeric port");
+    ASSERT_TRUE(resolve_server_endpoint(3, argv_bad_host1, host, sizeof(host), &port) < 0, "reject leading dash host");
+    ASSERT_TRUE(resolve_server_endpoint(3, argv_bad_host2, host, sizeof(host), &port) < 0, "reject shell char host");
+
+    unsetenv("EXAM_SERVER_HOST");
+    unsetenv("EXAM_SERVER_PORT");
+    g_pass++;
+    printf("[PASS] test_resolve_server_endpoint\n");
+}
+
+/* --------------------------------------------------------------------- */
 /* Hàm: main                                                             */
 /* Mục đích: Điểm vào bộ unit test của Client Native C11.                */
 /* Đầu vào: Không.                                                       */
@@ -225,6 +313,8 @@ static void test_rpc_and_push_flow(void) {
 int main(void) {
     test_tcp_framing_fragmented_and_sticky();
     test_rpc_and_push_flow();
+    test_tcp_connect_ipv4_and_hostname();
+    test_resolve_server_endpoint();
     printf("All %d client-backend test suites passed.\n", g_pass);
     return 0;
 }

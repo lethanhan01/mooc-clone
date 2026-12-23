@@ -16,15 +16,70 @@
  *   JSON thật trên ổ đĩa (`client/data/active_exam_session.json`).
  */
 
-const { app, BrowserWindow, dialog, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
+
+const DEFAULT_SERVER_CONFIG = { host: '127.0.0.1', port: 8080 }
+const SERVER_CONFIG_FILE = path.join(__dirname, '..', 'data', 'server_config.json')
+const SERVER_HOST_RE = /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/
+
+function validateServerEndpoint(host, port) {
+  const cleanHost = typeof host === 'string' ? host.trim() : ''
+  if (!SERVER_HOST_RE.test(cleanHost)) {
+    return { ok: false, error: 'Địa chỉ máy chủ chỉ gồm chữ, số, dấu chấm hoặc gạch nối' }
+  }
+  const numPort = typeof port === 'number' ? port : Number.parseInt(String(port ?? '').trim(), 10)
+  if (!Number.isInteger(numPort) || numPort < 1 || numPort > 65535) {
+    return { ok: false, error: 'Cổng kết nối phải là số nguyên từ 1 đến 65535' }
+  }
+  return { ok: true, host: cleanHost, port: numPort }
+}
+
+function loadSavedServerConfig() {
+  try {
+    if (!fs.existsSync(SERVER_CONFIG_FILE)) return null
+    const parsed = JSON.parse(fs.readFileSync(SERVER_CONFIG_FILE, 'utf8'))
+    const v = validateServerEndpoint(parsed?.host, parsed?.port)
+    return v.ok ? { host: v.host, port: v.port } : null
+  } catch {
+    return null
+  }
+}
+
+function saveServerConfig(cfg) {
+  try {
+    fs.mkdirSync(path.dirname(SERVER_CONFIG_FILE), { recursive: true })
+    fs.writeFileSync(SERVER_CONFIG_FILE, JSON.stringify({ host: cfg.host, port: cfg.port }, null, 2), 'utf8')
+  } catch (err) {
+    console.error('[DESKTOP] Không thể lưu server_config.json:', err)
+  }
+}
+
+function readCliArg(prefix) {
+  const hit = process.argv.find((a) => typeof a === 'string' && a.startsWith(prefix))
+  return hit ? hit.slice(prefix.length).trim() : ''
+}
+
+function resolveInitialServerConfig() {
+  const saved = loadSavedServerConfig() || DEFAULT_SERVER_CONFIG
+  const host = readCliArg('--server-host=') || process.env.EXAM_SERVER_HOST || saved.host
+  const port = readCliArg('--server-port=') || process.env.EXAM_SERVER_PORT || saved.port
+  const v = validateServerEndpoint(host, port)
+  return v.ok ? { host: v.host, port: v.port } : { ...DEFAULT_SERVER_CONFIG }
+}
 
 // Tiến trình con Client Native C (`exam_client`) đang chạy; null nếu chưa bật hoặc đã thoát.
 let agentProc = null
 // Cờ đánh dấu Client Native C đã kết nối TCP xong với Server C và gửi dòng `READY`.
 let agentReady = false
+// Promise khởi động đang chạy (tránh spawn trùng nhiều tiến trình song song).
+let bootPromise = null
+// Cấu hình host:port hiện hành của Client Native C.
+let currentServerConfig = resolveInitialServerConfig()
+// Cờ đánh dấu đang chủ động chuyển server để không báo lỗi giả khi kill tiến trình cũ.
+let isSwitchingServer = false
 // Cờ phân biệt thoát chủ động (người dùng tắt app / đã báo lỗi) để không bật dialog trùng.
 let isQuitting = false
 // Bộ đếm tăng dần cấp mã `id` (seq) duy nhất cho từng yêu cầu RPC gửi xuống Client C.
@@ -91,8 +146,27 @@ function rejectAllPending(reason) {
  * @returns {Promise<import('node:child_process').ChildProcess>} Promise trả về tiến trình con
  *          sau khi đã nhận tín hiệu `READY` từ Client Native C.
  */
-function startClientBackend() {
+function stopClientBackend(reason = 'Đang chuyển kết nối máy chủ') {
+  isSwitchingServer = true
+  agentReady = false
+  bootPromise = null
+  rejectAllPending(reason)
+  const oldProc = agentProc
+  agentProc = null
+  if (oldProc && !oldProc.killed) {
+    try {
+      oldProc.stdin.end()
+      oldProc.kill()
+    } catch {
+      // ignore cleanup error
+    }
+  }
+  isSwitchingServer = false
+}
+
+function startClientBackend(config = currentServerConfig) {
   if (agentProc && !agentProc.killed && agentReady) return Promise.resolve(agentProc)
+  if (bootPromise) return bootPromise
 
   const binPath = path.join(__dirname, '..', 'native', 'build', 'exam_client')
   if (!fs.existsSync(binPath)) {
@@ -102,9 +176,12 @@ function startClientBackend() {
   // Giải symlink thực tế để đường dẫn truyền vào `wsl` hoặc `spawn` luôn chính xác.
   const realBin = fs.realpathSync(binPath)
   const cmd = process.platform === 'win32' ? 'wsl' : realBin
-  const args = process.platform === 'win32' ? [toWslPath(realBin)] : []
+  const args =
+    process.platform === 'win32'
+      ? [toWslPath(realBin), config.host, String(config.port)]
+      : [config.host, String(config.port)]
 
-  return new Promise((resolve, reject) => {
+  bootPromise = new Promise((resolve, reject) => {
     // Cờ đảm bảo Promise khởi động chỉ được resolve hoặc reject đúng một lần.
     let settled = false
     // Lưu dòng lỗi mới nhất từ stderr của Client C để hiển thị trong hộp thoại lỗi.
@@ -121,8 +198,9 @@ function startClientBackend() {
     const failBoot = (msg) => {
       if (settled) return
       settled = true
+      bootPromise = null
       clearTimeout(bootTimer)
-      reject(new Error(msg || 'Không thể kết nối đến server'))
+      reject(new Error(msg || `Không thể kết nối đến server ${config.host}:${config.port}`))
     }
 
     // Quá 5 giây không nhận được `READY` (ví dụ Server C chưa bật) -> hủy boot và kill con.
@@ -157,6 +235,7 @@ function startClientBackend() {
         if (hdr === 'READY' || hdr.startsWith('READY ')) {
           stdoutAcc = stdoutAcc.subarray(nlIdx + 1)
           agentReady = true
+          bootPromise = null
           if (!settled) {
             settled = true
             clearTimeout(bootTimer)
@@ -246,27 +325,33 @@ function startClientBackend() {
 
     // Xử lý khi tiến trình con Client Native C thoát (cả khi lỗi khởi động lẫn đang chạy).
     child.on('exit', () => {
+      // Bỏ qua nếu tiến trình này đã bị thay thế bởi lần đổi server mới hơn.
+      if (agentProc !== child) {
+        if (!settled) failBoot(stderrText || `Không thể kết nối đến server ${config.host}:${config.port}`)
+        return
+      }
       agentReady = false
-      if (agentProc === child) agentProc = null
-      const reason = stderrText || 'Không thể kết nối đến server'
+      agentProc = null
+      if (isSwitchingServer) {
+        if (!settled) failBoot('Đang chuyển kết nối máy chủ')
+        return
+      }
+      const reason = stderrText || `Không thể kết nối đến server ${config.host}:${config.port}`
       // Dọn toàn bộ các RPC còn đang chờ để tránh treo giao diện.
       rejectAllPending(reason)
       if (!settled) {
-        // Thoát trong giai đoạn khởi động -> trả lỗi về `app.whenReady()`.
         failBoot(reason)
       } else if (!isQuitting) {
-        // Thoát bất ngờ khi app đang chạy -> báo đẩy lên UI, hiện hộp thoại lỗi rồi tắt app.
+        // Thoát bất ngờ khi app đang chạy -> đẩy sự kiện lên UI để hiện form kết nối lại hoặc banner offline.
         for (const win of BrowserWindow.getAllWindows()) {
           if (!win.isDestroyed()) {
             win.webContents.send('gateway:push', { eventType: 'SERVER_DISCONNECTED', message: reason })
           }
         }
-        dialog.showErrorBox('Lỗi kết nối máy chủ', `${reason}. Vui lòng bật lại server rồi mở ứng dụng.`)
-        isQuitting = true
-        app.quit()
       }
     })
   })
+  return bootPromise
 }
 
 /**
@@ -474,6 +559,23 @@ ipcMain.handle('gateway:request', (_ev, msgType, payload) =>
   sendAgentRequest(msgType, payload ?? {})
 )
 
+ipcMain.handle('server-config:get', () => ({
+  host: currentServerConfig.host,
+  port: currentServerConfig.port,
+  connected: Boolean(agentProc && !agentProc.killed && agentReady),
+}))
+
+ipcMain.handle('server-config:connect', async (_ev, rawConfig) => {
+  const v = validateServerEndpoint(rawConfig?.host, rawConfig?.port)
+  if (!v.ok) throw new Error(v.error)
+  const nextConfig = { host: v.host, port: v.port }
+  stopClientBackend()
+  await startClientBackend(nextConfig)
+  currentServerConfig = nextConfig
+  saveServerConfig(nextConfig)
+  return { host: nextConfig.host, port: nextConfig.port, connected: true }
+})
+
 /**
  * Khởi tạo cửa sổ chính `BrowserWindow` với thiết lập bảo mật chuẩn Electron.
  *
@@ -517,19 +619,14 @@ function createWindow() {
  * TRƯỚC khi mở cửa sổ giao diện. Nếu kết nối lỗi, hiển thị hộp thoại cảnh báo tiếng Việt
  * rồi đóng ứng dụng sạch để người dùng bật Server C trước.
  */
-app.whenReady().then(async () => {
-  try {
-    await startClientBackend()
-    createWindow()
-  } catch (err) {
-    dialog.showErrorBox('Lỗi kết nối máy chủ', err instanceof Error ? err.message : 'Không thể kết nối đến server')
-    isQuitting = true
-    app.quit()
-  }
+app.whenReady().then(() => {
+  createWindow()
+  // Khởi động kết nối ở nền; nếu lỗi, giao diện sẽ hiển thị form nhập IP:Port thay vì thoát app.
+  startClientBackend(currentServerConfig).catch(() => {})
 
   // Hỗ trợ chuẩn macOS: bấm icon trên Dock khi chưa có cửa sổ nào sẽ mở lại cửa sổ mới.
   app.on('activate', () => {
-    if (agentReady && BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
