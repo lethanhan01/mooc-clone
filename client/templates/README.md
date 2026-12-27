@@ -8,7 +8,7 @@ Thư mục này là nguồn duy nhất chứa **3 tệp Excel mẫu (`.xlsx`)** 
 
 | Tệp | Trang sử dụng trên UI | Tên Sheet | Số dòng mẫu | Mục đích |
 | :--- | :--- | :--- | :---: | :--- |
-| [mau-nhap-sinh-vien.xlsx](mau-nhap-sinh-vien.xlsx) | Quản lý & nhập sinh viên (`/teacher/students`) | `SinhVien` | 5 | Tạo hàng loạt 5 tài khoản sinh viên mới (`20236001`..`20236005`), không trùng tài khoản demo trong [server/sql/seed.sql](../../server/sql/seed.sql). |
+| [mau-nhap-sinh-vien.xlsx](mau-nhap-sinh-vien.xlsx) | Quản lý & nhập sinh viên (`/teacher/students/import`) | `SinhVien` | 5 | Tạo hàng loạt 5 tài khoản sinh viên mới (`20236001`..`20236005`), không trùng tài khoản demo trong [server/sql/seed.sql](../../server/sql/seed.sql). |
 | [mau-phan-cong-sinh-vien.xlsx](mau-phan-cong-sinh-vien.xlsx) | Phân công thí sinh vào phòng (`/teacher/rooms/:roomId/assign`) | `PhanCongSinhVien` | 5 | Minh họa đồng thời 2 nhánh nghiệp vụ: gắn 2 tài khoản có sẵn từ `seed.sql` (`20235760`, `20235761`) và tự tạo mới 3 tài khoản (`20236006`..`20236008`) rồi gắn vào phòng. |
 | [mau-nhap-cau-hoi.xlsx](mau-nhap-cau-hoi.xlsx) | Nhập câu hỏi vào ngân hàng (`/teacher/question-banks/:bankId/import`) | `CauHoi` | 5 | Bao phủ đủ câu đơn lựa chọn (`SINGLE_CHOICE`), nhiều lựa chọn (`MULTIPLE_CHOICE`), Đúng/Sai 2 phương án và nhãn độ khó tiếng Việt (`Trung bình`). |
 

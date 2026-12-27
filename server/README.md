@@ -1,29 +1,39 @@
 # mooc-clone Server (C11 + Jansson JSON + SQLite3 WAL)
 
-Server thuần C11 xử lý nghiệp vụ thi trắc nghiệm trực tuyến qua TCP socket (khung 4-byte Big-Endian + JSON qua **Jansson**, không HTTP), lưu trữ bằng SQLite3 chế độ WAL và băm mật khẩu trực tiếp bằng OpenSSL `SHA256()` (liên kết `-lsqlite3 -ljansson -lcrypto -pthread`).
+Server thuần C11 xử lý nghiệp vụ thi trắc nghiệm trực tuyến qua TCP socket (khung `[4 byte độ dài Big-Endian][JSON UTF-8]` qua **Jansson**, không HTTP), lưu trữ bằng SQLite3 chế độ WAL và băm mật khẩu trực tiếp bằng OpenSSL `SHA256()` (liên kết `-lsqlite3 -ljansson -lcrypto -pthread`).
 
 ## Cấu trúc thư mục
 
 ```text
 server/
 |-- Makefile                # Biên dịch tường minh -> server/build/
-|-- include/                # 5 file header (.h) giữ phẳng
+|-- include/                # 5 file header (.h) giữ phẳng: auth, db, handlers, protocol, server
 |-- sql/
-|   |-- schema.sql          # Khởi tạo 11 bảng SQLite3 (v5, bỏ audit_logs & presence) và tài khoản admin
-|   `-- seed.sql            # Dữ liệu nền sạch (tài khoản, học kỳ, môn/bank, 25 câu hỏi)
+|   |-- schema.sql          # Khởi tạo 11 bảng SQLite3 (v7, 9 index, 2 trigger) và tài khoản admin/admin
+|   `-- seed.sql            # Dữ liệu nền sạch: 6 tài khoản demo, 4 học kỳ, 6 môn/bank 1-1, 143 câu ACTIVE
 |-- src/
 |   |-- core/               # main.c, protocol.c, db.c, session.c, router.c
 |   |-- auth/               # auth_crypto.c, auth_account.c, student_admin.c
-|   |-- audit/              # log_history.c
+|   |-- audit/              # log_history.c (server.log, g_presence RAM, lịch sử làm bài)
 |   |-- bank/               # bank_manager.c, question_bank.c
 |   |-- room/               # room_manager.c, room_monitor.c
 |   `-- exam/               # exam_waiting.c, exam_session.c, exam_grading.c
 |-- tests/
-|   `-- test_server.c       # Bộ unit test C (15 suites, cô lập log vào /tmp/mooc_test_logs)
+|   `-- test_server.c       # Bộ unit test C (16 suites, cô lập log vào /tmp/mooc_test_logs)
 |-- build/                  # [ignored] exam_server, unit_tests, obj/
 |-- data/                   # [ignored *.db] exam_system.db (tự tạo khi chạy)
-`-- logs/                   # [ignored] room_<roomId>.log và server.log (tự tạo khi chạy)
+`-- logs/                   # [ignored] server.log (tệp nhật ký duy nhất, tự tạo khi chạy)
 ```
+
+### Ghi chú nhanh về dữ liệu & nhật ký
+
+- **CSDL SQLite3 schema v7** (`PRAGMA user_version = 7`, khớp `DB_SCHEMA_VERSION = 7` trong [include/db.h](include/db.h)): 11 bảng, 9 index, 2 trigger (`trg_exam_attempts_one_per_exam` chặn thi lần 2 ở phòng `EXAM`; `trg_questions_ignore_duplicate` tự bỏ qua câu `ACTIVE` trùng nội dung trong cùng ngân hàng). Bảng `audit_logs` và bảng `presence` đã được bỏ khỏi DB.
+- **Presence & Heartbeat trong RAM**: trạng thái `ONLINE`/`OFFLINE` lưu trong mảng RAM `g_presence` (tối đa `1024` cặp `(room_id, user_id)`), client gửi `OP_PING` mỗi `15s`, luồng nền `timer_thread` quét quá hạn sau `35s` (`HEARTBEAT_TIMEOUT_SEC`).
+- **Nhật ký thuần tệp (`logs/server.log`)**: toàn bộ audit log (`log_activity`) và operational log (`log_server_event`) ghi chung vào **1 tệp duy nhất** `server/logs/server.log` qua con trỏ `FILE*` giữ mở sẵn dưới `g_log_mutex`, không truy vấn SQL.
+  - Định dạng giờ Việt Nam ISO-8601 có mili-giây (`+07:00`):
+    - Audit: `[YYYY-MM-DDTHH:MM:SS.mmm+07:00] [LEVEL] [ACTION] userId=<id> | <ip:port> | <metadata>`
+    - Operational: `[YYYY-MM-DDTHH:MM:SS.mmm+07:00] [LEVEL] [component] [ACTION] userId=<id> [seq=<id>] | <ip:port> | <metadata>` (mức `WARN`/`ERROR` được in đồng thời ra `stderr`).
+  - Client giáo viên đọc tăng dần theo byte offset (`afterId`/`lastId`, tối đa `1 MiB` hoặc `10.000` dòng mỗi lô) rồi lọc theo token `roomId=<id>`.
 
 ## Phụ thuộc (Linux / WSL Ubuntu)
 
@@ -31,17 +41,19 @@ server/
 sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev libssl-dev
 ```
 
+*(Nếu muốn chạy `make seed` bằng CLI `sqlite3` thay vì fallback `python3`, cài thêm gói `sqlite3`.)*
+
 ## Lệnh thao tác chuẩn
 
-Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `data/exam_system.db`, `sql/schema.sql`, `logs/room_<roomId>.log`, `logs/server.log`):
+Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `data/exam_system.db`, `sql/schema.sql`, `logs/server.log`):
 
 ```bash
 make all                    # Biên dịch -> build/exam_server
-make test                   # Biên dịch và chạy toàn bộ unit test -> build/unit_tests
-make seed                   # Tái tạo data/exam_system.db (schema v7 + dữ liệu nền sạch)
+make test                   # Biên dịch và chạy toàn bộ 16 unit test suite -> build/unit_tests
+make seed                   # Tái tạo data/exam_system.db (schema v7 + 143 câu hỏi mẫu sạch)
 make run                    # Chạy server trên cổng 8080 (./build/exam_server 8080)
 ./build/exam_server 18080   # Chạy server trên cổng tùy chọn
-make clean                  # Xóa toàn bộ thư mục build/
+make clean                  # Xóa toàn bộ thư mục build/ (giữ nguyên data/ và logs/)
 ```
 
 Hoặc điều phối từ thư mục gốc repository ([Makefile](../Makefile)):
@@ -77,4 +89,4 @@ Server C lắng nghe sẵn trên mọi card mạng (`0.0.0.0`, mặc định c�
 4. **Kết nối từ các máy Client trong LAN:**
    Mở ứng dụng Electron Desktop trên máy Client, nhập `<IP_LAN_SERVER>` (ví dụ `192.168.1.10`) và cổng `8080` tại màn hình kết nối hoặc bấm **Đổi máy chủ** trên màn hình Đăng nhập. Có thể ghi đè cấu hình khi khởi chạy bằng biến môi trường `EXAM_SERVER_HOST` / `EXAM_SERVER_PORT` hoặc tham số `--server-host=` / `--server-port=`.
 
-Xem thêm chi tiết mã nguồn tại [TONG_HOP_FILE_C_BACKEND.md](../TONG_HOP_FILE_C_BACKEND.md) và báo cáo thiết kế cơ sở dữ liệu SQLite3 tại [docs/DATABASE_DESIGN.md](../docs/DATABASE_DESIGN.md).
+Xem hướng dẫn nghiệp vụ đầy đủ tại [README.md](../README.md) và hướng dẫn Client tại [client/README.md](../client/README.md).

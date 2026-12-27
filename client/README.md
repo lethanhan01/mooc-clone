@@ -1,23 +1,24 @@
 # mooc-clone Client (Electron + React + C Native TCP)
 
-Ứng dụng Desktop Client hợp nhất giao diện Electron + React + TypeScript + Vite tại gốc `client/` với lớp giao tiếp TCP thuần C11 (`client/native/`, chỉ gồm 2 file `.c` dùng `select()` đơn luồng và `-ljansson`).
+Ứng dụng Desktop Client hợp nhất giao diện Electron + React + TypeScript + Vite tại gốc `client/` với lớp giao tiếp TCP thuần C11 (`client/native/`, gồm 2 file `.c` dùng `select()` đơn luồng, `getaddrinfo()` và `-ljansson`).
 
 ## Cấu trúc thư mục
 
 ```text
 client/
-|-- package.json            # Script dev, desktop, type-check, build
+|-- package.json            # Script dev, desktop, desktop:open, type-check, build
 |-- electron/
-|   |-- main.cjs            # Tiến trình Electron chính (gọi ../native/build/exam_client)
-|   `-- preload.cjs         # Bridge IPC giữa Electron và React UI
+|   |-- main.cjs            # Tiến trình Electron chính (spawn ../native/build/exam_client, lưu cấu hình & log SV)
+|   `-- preload.cjs         # Bridge IPC bảo mật window.gatewayApi (contextIsolation: true)
 |-- src/                    # Giao diện React + TypeScript
-|-- data/                   # [ignored] active_exam_session.json và logs/student/student.log
+|-- templates/              # 3 tệp Excel mẫu (.xlsx) dùng cho import sinh viên, phân công và câu hỏi
+|-- data/                   # [ignored] active_exam_session.json, server_config.json, logs/student/student.log
 |-- dist/                   # [ignored] Sản phẩm build Vite (dist/index.html)
 `-- native/                 # Lớp Client Native thuần C (2 file .c + 1 .h)
     |-- Makefile            # Biên dịch -> client/native/build/
     |-- include/            # client.h
-    |-- src/                # protocol.c (TCP socket + framing), main.c (select + JSON)
-    |-- tests/              # test_client_backend.c (2 suites)
+    |-- src/                # protocol.c (TCP getaddrinfo + framing 4B BE), main.c (select + reconnect 2s + JSON)
+    |-- tests/              # test_client_backend.c (4 suites)
     `-- build/              # [ignored] exam_client, client_unit_tests
 ```
 
@@ -37,6 +38,12 @@ Hoặc từ thư mục gốc repository ([Makefile](../Makefile)):
 make client-native && make test-client
 ```
 
+Bộ kiểm thử [test_client_backend.c](native/tests/test_client_backend.c) gồm **4 suites**:
+1. `test_tcp_framing_fragmented_and_sticky`: kiểm tra đóng khung `[4 byte Big-Endian][payload]` khi dính gói và cắt mảnh.
+2. `test_rpc_and_push_flow`: kiểm tra vòng đời `RPC` -> `RES` (thành công/lỗi) và broadcast `PUSH` qua `socketpair` + `fork`.
+3. `test_tcp_connect_ipv4_and_hostname`: kiểm tra `tcp_connect()` qua `getaddrinfo()` với IPv4 và `localhost`.
+4. `test_resolve_server_endpoint`: kiểm tra thứ tự ưu tiên cấu hình `CLI > env > mặc định` và validate host/port.
+
 ### 2. Chạy ứng dụng Desktop UI
 
 ```bash
@@ -45,10 +52,20 @@ npm install                 # Chỉ cần chạy lần đầu hoặc khi đổi 
 npm run type-check          # Kiểm tra TypeScript (tsc --noEmit)
 npm run build               # Build giao diện ra client/dist/
 npm run desktop             # Build dist/ và mở cửa sổ Electron
-npm run dev                 # Chạy Vite dev server (phát triển UI)
+npm run desktop:open        # Mở thêm cửa sổ Electron dùng bản dist/ đã build (tự tách userData từ cửa sổ thứ 2)
+npm run dev                 # Chạy Vite dev server (chỉ để phát triển UI, không qua IPC -> exam_client)
+npx vitest run              # Chạy toàn bộ unit test React / utils
 ```
+
+## Cấu hình máy chủ & Lưu trữ cục bộ
+
+- **Thứ tự ưu tiên địa chỉ Server C**: cờ dòng lệnh (`--server-host=`, `--server-port=`) > biến môi trường (`EXAM_SERVER_HOST`, `EXAM_SERVER_PORT`) > tệp `client/data/server_config.json` (tự lưu sau mỗi lần kết nối thành công) > mặc định `127.0.0.1:8080`.
+- **Tệp phiên làm bài**: `client/data/active_exam_session.json` lưu đề thi, đáp án tạm và cờ xem lại để khôi phục khi reload.
+- **Nhật ký sinh viên cục bộ**: chỉ ghi cho vai trò `'student'` vào **1 tệp duy nhất** `client/data/logs/student/student.log` (IPC `role-log:append` / `role-log:read` trong [electron/main.cjs](electron/main.cjs)); phía UI lọc theo bộ 3 `(username + roomId + attemptId)` và cho phép tải `.txt`.
+- **Nhật ký phía giáo viên**: **không lưu cục bộ** trên máy giáo viên; tab **Log** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor?tab=logs`) tải trực tiếp từ `server/logs/server.log` qua TCP, lọc theo `roomId=<id>` và xuất `.txt`.
 
 ## Lưu ý tích hợp
 
 - [electron/main.cjs](electron/main.cjs) tự nạp giao diện từ `dist/index.html` và khởi chạy binary `native/build/exam_client` (tự chuyển đường dẫn sang WSL `/mnt/...` khi chạy trên Windows).
-- Luôn biên dịch `client/native/build/exam_client` trước khi mở `npm run desktop`.
+- Luôn chạy `make client-native` (hoặc `make` ở gốc repo) và `npm run build` sau khi kéo mã nguồn mới để tránh chạy binary hoặc bản build giao diện cũ.
+- Nếu lúc khởi động không kết nối được tới Server C, cửa sổ ứng dụng vẫn mở và hiển thị form nhập `IP/Hostname` + `Cổng` (`ServerConnectForm`). Nếu mất mạng giữa lúc đang làm bài thi, `exam_client` tự thử reconnect mỗi 2 giây và giao diện giữ banner cảnh báo màu vàng.
