@@ -12,6 +12,7 @@
 #include "server.h"
 #include "protocol.h"
 #include "handlers.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,20 +31,35 @@
 /* ------------------------------------------------------------------------- */
 static void send_json_reply(ClientSession *cli, int msg_type, int seq_id, json_t *data) {
     json_t *env = json_object();
-    if (!env) return;
+    if (env == NULL) {
+        return;
+    }
     jset_int(env, "msg", msg_type);
     jset_int(env, "seq", seq_id);
     /* Dùng json_object_set (tăng refcount) vì caller vẫn tự quản lý vòng đời data. */
-    if (data) json_object_set(env, "data", data);
-    else jset_obj(env, "data", json_object());
+    if (data != NULL) {
+        json_object_set(env, "data", data);
+    } else {
+        jset_obj(env, "data", json_object());
+    }
 
     /* Chuyển cây JSON sang chuỗi UTF-8 gọn nhẹ (không xuống dòng thừa). */
     char *str = json_dumps(env, JSON_COMPACT | JSON_ENCODE_ANY);
     json_decref(env);
-    if (str) {
-        send_frame(cli->fd, &cli->send_lock, str, strlen(str));
-        free(str);
+    if (str == NULL) {
+        return;
     }
+    if (send_frame(cli->fd, &cli->send_lock, str, (int)strlen(str)) < 0) {
+        int saved_errno = errno;
+        if (saved_errno != EPIPE && saved_errno != ECONNRESET) {
+            char err_q[160];
+            char meta[256];
+            log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+            snprintf(meta, sizeof(meta), "op=0x%02X errno=%d err=%s", msg_type, saved_errno, err_q);
+            log_server_event("WARN", "transport", "FRAME_SEND_FAIL", cli->user_id, seq_id, cli->ip_address, meta);
+        }
+    }
+    free(str);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -170,25 +186,51 @@ void server_handle_client(ClientSession *cli) {
         /* Bước 1: Đọc 1 gói tin JSON thô hoàn chỉnh từ socket TCP. */
         int raw_len = 0;
         char *raw = recv_frame(cli->fd, &raw_len);
-        if (!raw) break;
+        if (raw == NULL) {
+            int saved_errno = errno;
+            /* Bỏ qua EOF sạch (0) và client tự ngắt đột ngột (ECONNRESET) để tránh spam */
+            if (saved_errno != 0 && saved_errno != ECONNRESET) {
+                char err_q[160];
+                char meta[256];
+                log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+                snprintf(meta, sizeof(meta), "errno=%d err=%s", saved_errno, err_q);
+                log_server_event("WARN", "transport", "FRAME_RECV_FAIL",
+                                 cli->user_id, 0, cli->ip_address, meta);
+            }
+            break;
+        }
 
         /* Bước 2: Parse byte buffer có độ dài xác định, rồi free(raw) ngay. */
-        json_t *frame = json_loadb(raw, raw_len, 0, NULL);
+        json_error_t jerr;
+        memset(&jerr, 0, sizeof(jerr));
+        json_t *frame = json_loadb(raw, (size_t)raw_len, 0, &jerr);
         free(raw);
 
         /* Bước 3: Rút trích các trường phong bì JSON (req mượn vòng đời frame). */
         int msg_type = -1;
         int seq_id = 0;
         json_t *req = NULL;
-        if (frame) {
+        if (frame != NULL) {
             msg_type = jint(frame, "msg", -1);
             seq_id = jint(frame, "seq", 0);
             req = json_object_get(frame, "data");
         }
-        if (!frame || msg_type < 0) {
-            json_decref(frame);
-            log_server_event("WARN", "router", "INVALID_FRAME", cli->user_id, seq_id,
-                             cli->ip_address, "err=\"Gói tin JSON không hợp lệ\"");
+        if (frame == NULL || msg_type < 0) {
+            if (frame == NULL) {
+                char err_q[224];
+                char meta[384];
+                const char *jmsg = (jerr.text[0] != '\0') ? jerr.text : "Invalid JSON";
+                log_quote_value(jmsg, err_q, sizeof(err_q));
+                snprintf(meta, sizeof(meta), "reason=INVALID_JSON rawLen=%d line=%d col=%d err=%s",
+                         raw_len, jerr.line, jerr.column, err_q);
+                log_server_event("WARN", "router", "INVALID_FRAME", cli->user_id, seq_id, cli->ip_address, meta);
+            } else {
+                char meta[192];
+                snprintf(meta, sizeof(meta),
+                         "reason=MISSING_MSG rawLen=%d err=\"Thiếu trường msg hợp lệ\"", raw_len);
+                log_server_event("WARN", "router", "INVALID_FRAME", cli->user_id, seq_id, cli->ip_address, meta);
+                json_decref(frame);
+            }
             /* Gói hỏng không xác định được opcode -> trả lỗi dưới OP_PONG (0xFF). */
             send_error_reply(cli, OP_PING, 0, "Gói tin JSON không hợp lệ");
             continue;
@@ -199,7 +241,7 @@ void server_handle_client(ClientSession *cli) {
 
         /* Bước 4: Tuần tự hóa truy cập SQLite bằng g_db_mutex quanh handler. */
         pthread_mutex_lock(&g_db_mutex);
-        int ok = dispatch_opcode(cli, msg_type, req, &out, err_buf, sizeof(err_buf));
+        int ok = dispatch_opcode(cli, msg_type, req, &out, err_buf, (int)sizeof(err_buf));
         pthread_mutex_unlock(&g_db_mutex);
 
         /* Bước 4.5: Xả hàng đợi broadcast ngoài g_db_mutex để tránh nghẽn DB. */
@@ -209,13 +251,34 @@ void server_handle_client(ClientSession *cli) {
         if (ok) {
             send_json_reply(cli, msg_type + 1, seq_id, out);
         } else {
-            const char *err_msg = "Lỗi xử lý yêu cầu";
-            if (err_buf[0]) err_msg = err_buf;
+            int empty_err = (err_buf[0] == '\0');
+            const char *err_msg = empty_err ? "Lỗi xử lý yêu cầu" : err_buf;
+            const char *lvl = empty_err ? "ERROR" : "WARN";
+            const char *req_action = "";
+            if (req != NULL) {
+                req_action = jstr(req, "action", "");
+                if (req_action[0] == '\0') {
+                    req_action = jstr(req, "type", "");
+                }
+            }
             char err_q[320];
-            char meta[384];
+            char meta[448];
             log_quote_value(err_msg, err_q, sizeof(err_q));
-            snprintf(meta, sizeof(meta), "op=0x%02X err=%s", msg_type, err_q);
-            log_server_event("WARN", "router", "REQ_FAIL", cli->user_id, seq_id, cli->ip_address, meta);
+            if (req_action[0] != '\0') {
+                char act_q[64];
+                log_quote_value(req_action, act_q, sizeof(act_q));
+                if (empty_err) {
+                    snprintf(meta, sizeof(meta), "op=0x%02X action=%s reason=EMPTY_ERR_BUF err=%s",
+                             msg_type, act_q, err_q);
+                } else {
+                    snprintf(meta, sizeof(meta), "op=0x%02X action=%s err=%s", msg_type, act_q, err_q);
+                }
+            } else if (empty_err) {
+                snprintf(meta, sizeof(meta), "op=0x%02X reason=EMPTY_ERR_BUF err=%s", msg_type, err_q);
+            } else {
+                snprintf(meta, sizeof(meta), "op=0x%02X err=%s", msg_type, err_q);
+            }
+            log_server_event(lvl, "router", "REQ_FAIL", cli->user_id, seq_id, cli->ip_address, meta);
             send_error_reply(cli, msg_type, seq_id, err_msg);
         }
 

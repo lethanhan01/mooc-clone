@@ -51,9 +51,9 @@ void auth_hash_password(const char *salt, const char *password, char *out_hex) {
     if (!password) password = "";
     int slen = strlen(salt);
     int plen = strlen(password);
-    unsigned char *buf = malloc(slen + plen + 1);
+    unsigned char *buf = malloc((size_t)slen + (size_t)plen + 1);
     unsigned char digest[SHA256_DIGEST_LENGTH];
-    if (!buf) {
+    if (buf == NULL) {
         /* Fallback an toàn khi hết RAM để không dereference NULL. */
         memset(out_hex, '0', 64);
         out_hex[64] = '\0';

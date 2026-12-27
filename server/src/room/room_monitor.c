@@ -287,6 +287,7 @@ void auto_finish_expired_rooms(void) {
 
     /* Khóa g_db_mutex bảo vệ kết nối SQLite dùng chung với các luồng client */
     /* Bước 1: Tự chuyển WAITING -> RUNNING cho phòng đã tới giờ mở và chưa hết giờ đóng */
+    int started_ok_cnt = 0;
     sqlite3_stmt *st_open = db_prepare(
         "SELECT id FROM exam_rooms "
         "WHERE status = 'WAITING' AND starts_epoch <= ? AND ends_epoch > ? LIMIT 32;");
@@ -297,17 +298,27 @@ void auto_finish_expired_rooms(void) {
     }
     db_close_stmt(st_open);
     for (int i = 0; i < started_cnt; i++) {
+        int rid = started_ids[i];
         sqlite3_stmt *upd = db_prepare(
             "UPDATE exam_rooms SET status = 'RUNNING' WHERE id = ? AND status = 'WAITING';");
-        db_set_int(upd, 1, started_ids[i]);
-        if (db_run_and_close(upd) > 0) {
+        db_set_int(upd, 1, rid);
+        int changed = db_run_and_close(upd);
+        if (changed > 0) {
+            started_ids[started_ok_cnt++] = rid;
             char start_meta[128];
-            snprintf(start_meta, sizeof(start_meta), "roomId=%d by=SCHEDULE", started_ids[i]);
-            log_activity(0, "ROOM_START", started_ids[i], 0, "127.0.0.1", start_meta);
+            snprintf(start_meta, sizeof(start_meta), "roomId=%d by=SCHEDULE", rid);
+            log_activity(0, "ROOM_START", rid, 0, "127.0.0.1", start_meta);
+        } else if (changed < 0) {
+            char meta[160];
+            snprintf(meta, sizeof(meta),
+                     "action=START targetRoom=%d err=\"Không thể tự động mở phòng theo lịch\"", rid);
+            log_server_event("ERROR", "monitor", "ROOM_TIMER_FAIL", 0, 0, "127.0.0.1", meta);
         }
     }
+    started_cnt = started_ok_cnt;
 
     /* Bước 2: Tự đóng cả phòng WAITING lẫn RUNNING đã quá ends_epoch */
+    int expired_ok_cnt = 0;
     sqlite3_stmt *st_exp = db_prepare(
         "SELECT id FROM exam_rooms "
         "WHERE status IN ('WAITING', 'RUNNING') AND ends_epoch > 0 AND ends_epoch <= ? LIMIT 32;");
@@ -317,8 +328,17 @@ void auto_finish_expired_rooms(void) {
     }
     db_close_stmt(st_exp);
     for (int i = 0; i < expired_cnt; i++) {
-        finish_room_by_id(expired_ids[i]);
+        int rid = expired_ids[i];
+        if (finish_room_by_id(rid)) {
+            expired_ids[expired_ok_cnt++] = rid;
+        } else {
+            char meta[160];
+            snprintf(meta, sizeof(meta),
+                     "action=FINISH targetRoom=%d err=\"Không thể tự động đóng phòng hết giờ\"", rid);
+            log_server_event("ERROR", "monitor", "ROOM_TIMER_FAIL", 0, 0, "127.0.0.1", meta);
+        }
     }
+    expired_cnt = expired_ok_cnt;
 
     /* Bước 3: Tự nộp các lượt thi cá nhân đã quá hạn deadline_epoch (cộng 2s bù trễ mạng) */
     sqlite3_stmt *st_att = db_prepare(
@@ -337,24 +357,43 @@ void auto_finish_expired_rooms(void) {
     db_close_stmt(st_att);
     /* Gom tất cả bài quá hạn cá nhân vào 1 transaction để commit nhanh trên WAL */
     if (expired_att_cnt > 0) {
-        db_run_sql("BEGIN IMMEDIATE;");
-        for (int i = 0; i < expired_att_cnt; i++) {
-            finalize_and_snapshot_attempt(expired_att_ids[i], "AUTO_SUBMITTED", now_iso);
-            sqlite3_stmt *sc_st = db_prepare("SELECT COALESCE(score10, 0.0) FROM exam_attempts WHERE id = ? LIMIT 1;");
-            db_set_int(sc_st, 1, expired_att_ids[i]);
-            if (db_next_row(sc_st)) {
-                expired_att_scores[i] = db_read_double(sc_st, 0);
+        if (db_run_sql("BEGIN IMMEDIATE;") != 0) {
+            char meta[160];
+            snprintf(meta, sizeof(meta),
+                     "action=AUTO_SUBMIT count=%d err=\"Không thể mở giao dịch tự động nộp bài\"",
+                     expired_att_cnt);
+            log_server_event("ERROR", "monitor", "ROOM_TIMER_FAIL", 0, 0, "127.0.0.1", meta);
+            expired_att_cnt = 0;
+        } else {
+            for (int i = 0; i < expired_att_cnt; i++) {
+                finalize_and_snapshot_attempt(expired_att_ids[i], "AUTO_SUBMITTED", now_iso);
+                sqlite3_stmt *sc_st = db_prepare("SELECT COALESCE(score10, 0.0) FROM exam_attempts WHERE id = ? LIMIT 1;");
+                db_set_int(sc_st, 1, expired_att_ids[i]);
+                if (db_next_row(sc_st)) {
+                    expired_att_scores[i] = db_read_double(sc_st, 0);
+                }
+                db_close_stmt(sc_st);
             }
-            db_close_stmt(sc_st);
-            if (expired_att_is_exam[i]) {
-                char meta[128];
-                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=1",
-                         expired_att_rids[i], expired_att_ids[i]);
-                log_activity(expired_att_uids[i], "FORCE_SUBMIT", expired_att_rids[i],
-                             expired_att_ids[i], "127.0.0.1", meta);
+            if (db_run_sql("COMMIT;") != 0) {
+                db_run_sql("ROLLBACK;");
+                char meta[160];
+                snprintf(meta, sizeof(meta),
+                         "action=AUTO_SUBMIT count=%d err=\"Không thể commit giao dịch tự động nộp bài\"",
+                         expired_att_cnt);
+                log_server_event("ERROR", "monitor", "ROOM_TIMER_FAIL", 0, 0, "127.0.0.1", meta);
+                expired_att_cnt = 0;
+            } else {
+                for (int i = 0; i < expired_att_cnt; i++) {
+                    if (expired_att_is_exam[i]) {
+                        char meta[128];
+                        snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=1",
+                                 expired_att_rids[i], expired_att_ids[i]);
+                        log_activity(expired_att_uids[i], "FORCE_SUBMIT", expired_att_rids[i],
+                                     expired_att_ids[i], "127.0.0.1", meta);
+                    }
+                }
             }
         }
-        db_run_sql("COMMIT;");
     }
 
     /* Bước 4: Quét thí sinh mất heartbeat (> HEARTBEAT_TIMEOUT_SEC) trong phòng EXAM RUNNING */

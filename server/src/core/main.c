@@ -193,28 +193,43 @@ int main(int argc, char **argv) {
     /* Nếu chưa có bảng users, db_init() sẽ tự chạy sql/schema.sql. */
     if (db_init("data/exam_system.db", "sql/schema.sql") != 0) return 1;
 
-    /* Tạo socket IPv4 (AF_INET) hướng kết nối TCP (SOCK_STREAM). */
-    int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-    int opt = 1;
-    /* SO_REUSEADDR cho phép bind lại cổng ngay sau restart mà không vướng TIME_WAIT. */
-    /* Nếu socket() lỗi (listen_fd < 0), setsockopt chỉ trả lỗi vô hại trước nhánh if. */
-    setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
     /* Gắn địa chỉ IPv4 0.0.0.0 (INADDR_ANY - mọi card mạng) và cổng đã chọn. */
     /* Phải đổi thứ tự byte sang Big-Endian bằng htonl() / htons(). */
-    struct sockaddr_in addr = {
-        .sin_family = AF_INET,
-        .sin_addr.s_addr = htonl(INADDR_ANY),
-        .sin_port = htons(port),
-    };
-    /* Kiểm tra gộp tạo socket, gắn địa chỉ và lắng nghe tối đa 64 kết nối hàng chờ. */
-    if (listen_fd < 0 || bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(listen_fd, 64) < 0) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons((uint16_t)port);
+
+    /* Tách riêng socket/bind/listen để giữ nguyên errno và ghi đúng giai đoạn lỗi. */
+    const char *fail_stage = NULL;
+    int saved_errno = 0;
+    int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd < 0) {
+        fail_stage = "socket";
+        saved_errno = errno;
+    } else {
+        int opt = 1;
+        /* SO_REUSEADDR cho phép bind lại cổng ngay sau restart mà không vướng TIME_WAIT. */
+        setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        if (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+            fail_stage = "bind";
+            saved_errno = errno;
+        } else if (listen(listen_fd, 64) < 0) {
+            fail_stage = "listen";
+            saved_errno = errno;
+        }
+    }
+    if (fail_stage != NULL) {
         char err_q[160];
-        char meta[256];
-        log_quote_value(strerror(errno), err_q, sizeof(err_q));
-        snprintf(meta, sizeof(meta), "port=%d errno=%d err=%s", port, errno, err_q);
+        char meta[288];
+        log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "stage=%s port=%d errno=%d err=%s",
+                 fail_stage, port, saved_errno, err_q);
         log_server_event("ERROR", "server", "LISTEN_FAIL", 0, 0, "127.0.0.1", meta);
-        if (listen_fd >= 0) close(listen_fd);
+        if (listen_fd >= 0) {
+            close(listen_fd);
+        }
         db_close();
         log_close();
         return 1;
@@ -222,9 +237,17 @@ int main(int argc, char **argv) {
 
     /* Bật luồng nền quét phòng thi hết hạn mỗi 1 giây. */
     pthread_t timer_tid;
-    pthread_create(&timer_tid, NULL, timer_thread_fn, NULL);
-    /* Detach để hệ điều hành tự thu hồi tài nguyên luồng khi kết thúc (không cần join). */
-    pthread_detach(timer_tid);
+    int timer_rc = pthread_create(&timer_tid, NULL, timer_thread_fn, NULL);
+    if (timer_rc == 0) {
+        /* Detach để hệ điều hành tự thu hồi tài nguyên luồng khi kết thúc (không cần join). */
+        pthread_detach(timer_tid);
+    } else {
+        char err_q[160];
+        char meta[256];
+        log_quote_value(strerror(timer_rc), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "thread=timer rc=%d err=%s", timer_rc, err_q);
+        log_server_event("ERROR", "server", "THREAD_CREATE_FAIL", 0, 0, "127.0.0.1", meta);
+    }
 
     char boot_meta[64];
     snprintf(boot_meta, sizeof(boot_meta), "port=%d", port);
@@ -240,7 +263,15 @@ int main(int argc, char **argv) {
         int cfd = accept(listen_fd, (struct sockaddr *)&cli_addr, &cli_len);
         if (cfd < 0) {
             /* Nếu accept() bị ngắt tạm bởi tín hiệu hệ thống (EINTR) thì tiếp tục chờ. */
-            if (errno == EINTR) continue;
+            if (errno == EINTR) {
+                continue;
+            }
+            int acc_errno = errno;
+            char err_q[160];
+            char meta[256];
+            log_quote_value(strerror(acc_errno), err_q, sizeof(err_q));
+            snprintf(meta, sizeof(meta), "errno=%d err=%s", acc_errno, err_q);
+            log_server_event("ERROR", "server", "ACCEPT_FAIL", 0, 0, "127.0.0.1", meta);
             break;
         }
 
@@ -263,20 +294,28 @@ int main(int argc, char **argv) {
         /* Điều phối sau khi chọn ô: */
         /* - Nếu đã đầy MAX_CLIENTS: đóng socket ngay để từ chối kết nối vượt tải. */
         /* - Nếu tạo luồng thành công: detach để tự thu hồi stack luồng khi client thoát. */
-        /* - Nếu pthread_create() lỗi: đóng socket và hoàn trả ô trống về g_clients. */
+        /* - Nếu pthread_create() lỗi: ghi log lỗi, đóng socket và hoàn trả ô trống. */
         pthread_t tid;
-        if (!slot) {
+        if (slot == NULL) {
             char meta[64];
             snprintf(meta, sizeof(meta), "limit=%d", MAX_CLIENTS);
             log_server_event("WARN", "server", "MAX_CLIENTS", 0, 0, ip_buf, meta);
             close(cfd);
-        } else if (pthread_create(&tid, NULL, client_thread_fn, slot) == 0) {
-            pthread_detach(tid);
         } else {
-            pthread_mutex_lock(&g_clients_mutex);
-            close(cfd);
-            reset_client_slot(slot, -1, 0, NULL);
-            pthread_mutex_unlock(&g_clients_mutex);
+            int thread_rc = pthread_create(&tid, NULL, client_thread_fn, slot);
+            if (thread_rc == 0) {
+                pthread_detach(tid);
+            } else {
+                char err_q[160];
+                char meta[256];
+                log_quote_value(strerror(thread_rc), err_q, sizeof(err_q));
+                snprintf(meta, sizeof(meta), "thread=client rc=%d err=%s", thread_rc, err_q);
+                log_server_event("ERROR", "server", "THREAD_CREATE_FAIL", 0, 0, ip_buf, meta);
+                pthread_mutex_lock(&g_clients_mutex);
+                close(cfd);
+                reset_client_slot(slot, -1, 0, NULL);
+                pthread_mutex_unlock(&g_clients_mutex);
+            }
         }
     }
 

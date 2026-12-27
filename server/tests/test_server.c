@@ -20,6 +20,7 @@
 
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2776,6 +2777,53 @@ static void test_audit_logs_text_incremental_and_index(void) {
     printf("[PASS] test_audit_logs_text_incremental_and_index\n");
 }
 
+/* Kiểm tra các nhánh lỗi vận hành (protocol.c, session.c) ghi log có mã lỗi và không nuốt lỗi */
+static void test_operational_error_logs(void) {
+    reset_test_log_dir();
+
+    /* 1. recv_frame phân biệt EOF sạch (errno=0) với khung vượt MAX_FRAME_SIZE (errno=EMSGSIZE) */
+    int sv[2];
+    ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair for recv_frame errno");
+    uint32_t bad_len = htonl((uint32_t)(MAX_FRAME_SIZE + 1));
+    ASSERT_TRUE(send_all(sv[0], &bad_len, 4) == 1, "send oversized frame header");
+    int out_len = 0;
+    errno = 0;
+    ASSERT_TRUE(recv_frame(sv[1], &out_len) == NULL, "recv_frame rejects oversized header");
+    ASSERT_TRUE(errno == EMSGSIZE, "recv_frame sets EMSGSIZE on oversized header");
+    close(sv[0]);
+    close(sv[1]);
+
+    ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair for clean EOF");
+    close(sv[0]);
+    errno = EINVAL;
+    ASSERT_TRUE(recv_frame(sv[1], &out_len) == NULL, "recv_frame returns NULL on clean EOF");
+    ASSERT_TRUE(errno == 0, "recv_frame clears errno to 0 on clean EOF");
+    close(sv[1]);
+
+    /* 2. session_queue_broadcast vượt MAX_PENDING_BROADCASTS ghi [WARN] [session] [BROADCAST_QUEUE_FULL] */
+    ClientSession dummy;
+    memset(&dummy, 0, sizeof(dummy));
+    dummy.fd = -1;
+    dummy.user_id = 1;
+    snprintf(dummy.ip_address, sizeof(dummy.ip_address), "127.0.0.1");
+    int before_qfull = count_lines_matching_in_log(0, "[WARN] [session] [BROADCAST_QUEUE_FULL]");
+    for (int i = 0; i <= MAX_PENDING_BROADCASTS; i++) {
+        json_t *ev = json_pack("{s:s}", "eventType", "TEST_OVERFLOW");
+        session_queue_broadcast(&dummy, ev);
+    }
+    ASSERT_TRUE(count_lines_matching_in_log(0, "[WARN] [session] [BROADCAST_QUEUE_FULL]") == before_qfull + 1,
+                "session_queue_broadcast logs BROADCAST_QUEUE_FULL on overflow");
+    ASSERT_TRUE(count_lines_matching_in_log(0, "eventType=\"TEST_OVERFLOW\"") >= 1,
+                "BROADCAST_QUEUE_FULL includes eventType");
+    for (int i = 0; i < dummy.pending_broadcast_count; i++) {
+        json_decref(dummy.pending_broadcasts[i]);
+        dummy.pending_broadcasts[i] = NULL;
+    }
+
+    g_pass++;
+    printf("[PASS] test_operational_error_logs\n");
+}
+
 /* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
 /* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ suite       */
@@ -2799,6 +2847,7 @@ int main(void) {
     test_per_question_grading_and_submit_modes();
     test_room_end_grading_all_cases();
     test_seed_sql_integrity();
+    test_operational_error_logs();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;
 }

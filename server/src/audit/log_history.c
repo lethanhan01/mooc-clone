@@ -14,6 +14,7 @@
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,7 @@
 static char g_log_dir[256] = "logs";
 static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
 static FILE *g_log_fp = NULL;
+static int g_log_open_warned = 0;
 
 /* Lùi khỏi byte UTF-8 dang dở ở cuối buffer [min_idx..out_i) để JSON/UTF-8 luôn hợp lệ */
 static size_t trim_incomplete_utf8(const char *buf, size_t min_idx, size_t out_i) {
@@ -120,9 +122,24 @@ static FILE *ensure_log_fp_locked(void) {
     (void)mkdir(g_log_dir, 0755);
     char path[320];
     if (!build_server_log_path(path, sizeof(path))) {
+        if (!g_log_open_warned) {
+            g_log_open_warned = 1;
+            (void)fprintf(stderr, "[ERROR] [audit] [LOG_OPEN_FAIL] err=\"Đường dẫn server.log quá dài\"\n");
+        }
         return NULL;
     }
+    errno = 0;
     g_log_fp = fopen(path, "a");
+    if (g_log_fp == NULL) {
+        if (!g_log_open_warned) {
+            int saved_errno = errno;
+            g_log_open_warned = 1;
+            (void)fprintf(stderr, "[ERROR] [audit] [LOG_OPEN_FAIL] path=\"%s\" errno=%d err=\"%s\"\n",
+                          path, saved_errno, strerror(saved_errno));
+        }
+        return NULL;
+    }
+    g_log_open_warned = 0;
     return g_log_fp;
 }
 
@@ -132,6 +149,7 @@ void log_close(void) {
         fclose(g_log_fp);
         g_log_fp = NULL;
     }
+    g_log_open_warned = 0;
     pthread_mutex_unlock(&g_log_mutex);
 }
 
@@ -141,6 +159,7 @@ void log_set_dir(const char *dir_path) {
         fclose(g_log_fp);
         g_log_fp = NULL;
     }
+    g_log_open_warned = 0;
     if (dir_path == NULL || dir_path[0] == '\0') {
         snprintf(g_log_dir, sizeof(g_log_dir), "%s", "logs");
     } else {
@@ -573,7 +592,8 @@ static int make_empty_log_response(long last_offset, json_t **out) {
 }
 
 /* Đọc tăng dần <log_dir>/server.log theo byte offset để Client tự lọc theo roomId */
-static int build_audit_logs_text_response(int room_id, long after_offset, int row_limit, json_t **out) {
+static int build_audit_logs_text_response(int room_id, long after_offset, int row_limit,
+                                          json_t **out, char *err, int err_sz) {
     if (room_id <= 0) {
         return make_empty_log_response(0, out);
     }
@@ -583,19 +603,46 @@ static int build_audit_logs_text_response(int room_id, long after_offset, int ro
     int path_ok = build_server_log_path(path, sizeof(path));
     pthread_mutex_unlock(&g_log_mutex);
     if (!path_ok) {
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1",
+                         "reason=PATH_TOO_LONG err=\"Đường dẫn server.log quá dài\"");
         return make_empty_log_response(0, out);
     }
 
+    errno = 0;
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
+        int saved_errno = errno;
+        if (saved_errno != ENOENT) {
+            char err_q[160];
+            char meta[256];
+            log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+            snprintf(meta, sizeof(meta), "errno=%d err=%s", saved_errno, err_q);
+            log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1", meta);
+        }
         return make_empty_log_response(0, out);
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
+        int saved_errno = errno;
         fclose(fp);
+        char err_q[160];
+        char meta[256];
+        log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "reason=FSEEK_FAIL errno=%d err=%s", saved_errno, err_q);
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1", meta);
         return make_empty_log_response(0, out);
     }
     long file_size = ftell(fp);
-    if (file_size <= 0) {
+    if (file_size < 0) {
+        int saved_errno = errno;
+        fclose(fp);
+        char err_q[160];
+        char meta[256];
+        log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "reason=FTELL_FAIL errno=%d err=%s", saved_errno, err_q);
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1", meta);
+        return make_empty_log_response(0, out);
+    }
+    if (file_size == 0) {
         fclose(fp);
         return make_empty_log_response(0, out);
     }
@@ -607,13 +654,24 @@ static int build_audit_logs_text_response(int room_id, long after_offset, int ro
         return make_empty_log_response(file_size, out);
     }
     if (fseek(fp, after_offset, SEEK_SET) != 0) {
+        int saved_errno = errno;
         fclose(fp);
+        char err_q[160];
+        char meta[256];
+        log_quote_value(strerror(saved_errno), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "reason=FSEEK_FAIL errno=%d err=%s", saved_errno, err_q);
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1", meta);
         return make_empty_log_response(after_offset, out);
     }
 
     char *buf = malloc(AUDIT_LOG_TEXT_INIT_CAP);
     if (buf == NULL) {
         fclose(fp);
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1",
+                         "reason=OOM err=\"Không đủ bộ nhớ đọc nhật ký máy chủ\"");
+        if (err != NULL && err_sz > 0) {
+            snprintf(err, (size_t)err_sz, "Không đủ bộ nhớ đọc nhật ký máy chủ");
+        }
         return 0;
     }
     buf[0] = '\0';
@@ -666,6 +724,11 @@ static int build_audit_logs_text_response(int room_id, long after_offset, int ro
 
     if (!alloc_ok) {
         free(buf);
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1",
+                         "reason=OOM err=\"Không đủ bộ nhớ ghép nhật ký máy chủ\"");
+        if (err != NULL && err_sz > 0) {
+            snprintf(err, (size_t)err_sz, "Không đủ bộ nhớ đọc nhật ký máy chủ");
+        }
         return 0;
     }
     if (!has_more && last_offset < file_size) {
@@ -675,6 +738,11 @@ static int build_audit_logs_text_response(int room_id, long after_offset, int ro
     *out = json_object();
     if (*out == NULL) {
         free(buf);
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1",
+                         "reason=OOM err=\"Không thể tạo đối tượng JSON nhật ký\"");
+        if (err != NULL && err_sz > 0) {
+            snprintf(err, (size_t)err_sz, "Không đủ bộ nhớ tạo phản hồi nhật ký");
+        }
         return 0;
     }
     json_t *text_val = json_string(buf);
@@ -682,6 +750,11 @@ static int build_audit_logs_text_response(int room_id, long after_offset, int ro
     if (text_val == NULL) {
         json_decref(*out);
         *out = NULL;
+        log_server_event("ERROR", "audit", "LOG_READ_FAIL", 0, 0, "127.0.0.1",
+                         "reason=JSON_UTF8_FAIL err=\"Không thể đóng gói chuỗi nhật ký UTF-8\"");
+        if (err != NULL && err_sz > 0) {
+            snprintf(err, (size_t)err_sz, "Không thể đóng gói chuỗi nhật ký máy chủ");
+        }
         return 0;
     }
     json_object_set_new(*out, "text", text_val);
@@ -709,7 +782,7 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
     } else if (row_limit > AUDIT_LOG_TEXT_DEFAULT_LIMIT) {
         row_limit = AUDIT_LOG_TEXT_DEFAULT_LIMIT;
     }
-    return build_audit_logs_text_response(room_id, after_offset, row_limit, out);
+    return build_audit_logs_text_response(room_id, after_offset, row_limit, out, err, err_sz);
 }
 
 /* ------------------------------------------------------------------------- */

@@ -96,14 +96,33 @@ int recv_all(int fd, void *buf, int len) {
 /* ------------------------------------------------------------------------- */
 int send_frame(int fd, pthread_mutex_t *send_lock, const char *buf, int len) {
     /* Kiểm tra đầu vào sớm để tránh gửi header rác hoặc cấp phát/đọc quá biên. */
-    if (fd < 0 || !buf || len <= 0 || len > MAX_FRAME_SIZE) return -1;
+    if (fd < 0 || buf == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (len <= 0 || len > MAX_FRAME_SIZE) {
+        errno = EMSGSIZE;
+        return -1;
+    }
     /* Lưu ý: htonl() thao tác 32-bit; vì 1 <= len <= 4 MiB nên luôn dương. */
-    int net_len = htonl(len);
+    uint32_t net_len = htonl((uint32_t)len);
     int rc = 1;
+    int saved_errno = 0;
     /* Giữ send_lock suốt 2 lần send_all() để đảm bảo tính nguyên tử của khung. */
-    if (send_lock) pthread_mutex_lock(send_lock);
-    if (send_all(fd, &net_len, 4) < 0 || send_all(fd, buf, len) < 0) rc = -1;
-    if (send_lock) pthread_mutex_unlock(send_lock);
+    if (send_lock != NULL) {
+        pthread_mutex_lock(send_lock);
+    }
+    errno = 0;
+    if (send_all(fd, &net_len, 4) < 0 || send_all(fd, buf, len) < 0) {
+        rc = -1;
+        saved_errno = (errno != 0) ? errno : EPIPE;
+    }
+    if (send_lock != NULL) {
+        pthread_mutex_unlock(send_lock);
+    }
+    if (rc < 0) {
+        errno = saved_errno;
+    }
     return rc;
 }
 
@@ -116,28 +135,53 @@ int send_frame(int fd, pthread_mutex_t *send_lock, const char *buf, int len) {
 /* Đầu ra:                                                                   */
 /*   - Con trỏ heap chứa len + 1 byte (đã gắn '\0' ở buf[len]).              */
 /*     QUẢN LÝ BỘ NHỚ: Người gọi BẮT BUỘC phải gọi free() sau khi dùng.      */
-/*   - NULL nếu EOF, lỗi mạng, độ dài khung không hợp lệ hoặc malloc() lỗi.  */
+/*   - NULL nếu EOF (errno=0), lỗi mạng (errno gốc/ECONNRESET), kích thước   */
+/*     không hợp lệ (errno=EMSGSIZE) hoặc hết RAM (errno=ENOMEM).            */
 /* Lưu ý an toàn: Chặn len <= 0 hoặc len > MAX_FRAME_SIZE (4 MiB) trước khi  */
 /*   gọi malloc() để tránh tấn công làm cạn RAM bằng header độ dài giả.      */
 /* ------------------------------------------------------------------------- */
 char *recv_frame(int fd, int *out_len) {
     /* Bước 1: Đọc đúng 4 byte header độ dài. */
-    int net_len = 0;
-    if (recv_all(fd, &net_len, 4) <= 0) return NULL;
+    uint32_t net_len = 0;
+    errno = 0;
+    int hdr_rc = recv_all(fd, &net_len, 4);
+    if (hdr_rc == 0) {
+        errno = 0;
+        return NULL;
+    }
+    if (hdr_rc < 0) {
+        if (errno == 0) {
+            errno = ECONNRESET;
+        }
+        return NULL;
+    }
     /* Bước 2: Chuyển độ dài từ Big-Endian (mạng) về thứ tự byte máy hiện tại. */
-    int len = ntohl(net_len);
-    if (len <= 0 || len > MAX_FRAME_SIZE) return NULL;
+    uint32_t ulen = ntohl(net_len);
+    if (ulen == 0 || ulen > (uint32_t)MAX_FRAME_SIZE) {
+        errno = EMSGSIZE;
+        return NULL;
+    }
+    int len = (int)ulen;
 
     /* Bước 3: Cấp phát len + 1 byte để chừa chỗ cho ký tự kết thúc chuỗi '\0'. */
-    char *buf = malloc(len + 1);
-    if (!buf || recv_all(fd, buf, len) <= 0) {
-        /* An toàn gọi free(NULL) nếu malloc() thất bại; không rò rỉ khi recv lỗi. */
+    char *buf = malloc((size_t)len + 1);
+    if (buf == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    errno = 0;
+    int body_rc = recv_all(fd, buf, len);
+    if (body_rc <= 0) {
+        int saved_errno = errno;
         free(buf);
+        errno = (saved_errno != 0) ? saved_errno : ECONNRESET;
         return NULL;
     }
     /* Bước 4: Đóng chuỗi an toàn trước khi trả về cho bộ phân tích JSON. */
     buf[len] = '\0';
-    if (out_len) *out_len = len;
+    if (out_len != NULL) {
+        *out_len = len;
+    }
     return buf;
 }
 

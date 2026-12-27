@@ -13,7 +13,6 @@
 /* Phụ thuộc: db.h, <sqlite3.h>, <stdio.h>, <stdlib.h>, <sys/stat.h>.        */
 /* ========================================================================= */
 #include "db.h"
-#include "handlers.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -32,9 +31,13 @@ sqlite3 *g_db = NULL;
 /* ------------------------------------------------------------------------- */
 sqlite3_stmt *db_prepare(const char *sql) {
     sqlite3_stmt *st = NULL;
-    if (!g_db || !sql) return NULL;
+    if (g_db == NULL || sql == NULL) {
+        return NULL;
+    }
     /* Tham số -1 báo SQLite tự đọc tới ký tự '\0' kết thúc chuỗi sql. */
-    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) return NULL;
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) {
+        return NULL;
+    }
     return st;
 }
 
@@ -45,7 +48,7 @@ sqlite3_stmt *db_prepare(const char *sql) {
 /* Đầu ra: 1 nếu có dòng dữ liệu mới (SQLITE_ROW); 0 nếu hết dòng hoặc lỗi.  */
 /* ------------------------------------------------------------------------- */
 int db_next_row(sqlite3_stmt *st) {
-    return st && sqlite3_step(st) == SQLITE_ROW;
+    return st != NULL && sqlite3_step(st) == SQLITE_ROW;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -56,7 +59,9 @@ int db_next_row(sqlite3_stmt *st) {
 /* Đầu ra: Không (void).                                                     */
 /* ------------------------------------------------------------------------- */
 void db_close_stmt(sqlite3_stmt *st) {
-    if (st) sqlite3_finalize(st);
+    if (st != NULL) {
+        sqlite3_finalize(st);
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -67,9 +72,10 @@ void db_close_stmt(sqlite3_stmt *st) {
 /* Đầu ra: 0 nếu SQLITE_OK; -1 nếu g_db/sql NULL hoặc lỗi thực thi.          */
 /* ------------------------------------------------------------------------- */
 int db_run_sql(const char *sql) {
-    if (!g_db || !sql) return -1;
-    if (sqlite3_exec(g_db, sql, NULL, NULL, NULL) == SQLITE_OK) return 0;
-    return -1;
+    if (g_db == NULL || sql == NULL) {
+        return -1;
+    }
+    return sqlite3_exec(g_db, sql, NULL, NULL, NULL) == SQLITE_OK ? 0 : -1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -82,7 +88,9 @@ int db_run_sql(const char *sql) {
 /*   - -1 nếu st NULL hoặc lỗi ràng buộc/SQL (ví dụ vi phạm FOREIGN KEY).    */
 /* ------------------------------------------------------------------------- */
 int db_run_and_close(sqlite3_stmt *st) {
-    if (!st) return -1;
+    if (st == NULL) {
+        return -1;
+    }
     int rc = sqlite3_step(st);
     /* Luôn finalize dù thành công hay lỗi để không rò rỉ tài nguyên SQLite. */
     sqlite3_finalize(st);
@@ -99,11 +107,15 @@ int db_run_and_close(sqlite3_stmt *st) {
 /* Đầu ra: ID vừa sinh (sqlite3_last_insert_rowid) nếu SQLITE_DONE; 0 nếu lỗi*/
 /* ------------------------------------------------------------------------- */
 int db_insert_and_close(sqlite3_stmt *st) {
-    if (!st) return 0;
+    if (st == NULL) {
+        return 0;
+    }
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);
     /* Nếu trigger RAISE(IGNORE) bỏ qua dòng INSERT thì sqlite3_changes() == 0 */
-    if (rc == SQLITE_DONE && sqlite3_changes(g_db) > 0) return (int)sqlite3_last_insert_rowid(g_db);
+    if (rc == SQLITE_DONE && sqlite3_changes(g_db) > 0) {
+        return (int)sqlite3_last_insert_rowid(g_db);
+    }
     return 0;
 }
 
@@ -114,9 +126,13 @@ int db_insert_and_close(sqlite3_stmt *st) {
 /* Đầu ra: Giá trị nguyên cột 0 của dòng đầu tiên; 0 nếu rỗng hoặc st NULL.  */
 /* ------------------------------------------------------------------------- */
 int db_get_int_and_close(sqlite3_stmt *st) {
-    if (!st) return 0;
+    if (st == NULL) {
+        return 0;
+    }
     int val = 0;
-    if (sqlite3_step(st) == SQLITE_ROW) val = sqlite3_column_int(st, 0);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        val = sqlite3_column_int(st, 0);
+    }
     sqlite3_finalize(st);
     return val;
 }
@@ -270,11 +286,7 @@ int db_init(const char *db_path, const char *schema_path) {
     mkdir("data", 0755);
     mkdir("logs", 0755);
     if (sqlite3_open(db_path, &g_db) != SQLITE_OK) {
-        char path_q[160];
-        char meta[256];
-        log_quote_value(db_path, path_q, sizeof(path_q));
-        snprintf(meta, sizeof(meta), "path=%s", path_q);
-        log_server_event("ERROR", "db", "DB_OPEN_FAIL", 0, 0, "127.0.0.1", meta);
+        db_close();
         return -1;
     }
 
@@ -289,41 +301,21 @@ int db_init(const char *db_path, const char *schema_path) {
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users';"));
     if (has_users == 0) {
         char *sql = read_file_text(schema_path);
-        if (!sql) {
-            char path_q[160];
-            char meta[256];
-            log_quote_value(schema_path, path_q, sizeof(path_q));
-            snprintf(meta, sizeof(meta), "schema=%s reason=READ_FAIL", path_q);
-            log_server_event("ERROR", "db", "DB_SCHEMA_FAIL", 0, 0, "127.0.0.1", meta);
+        if (sql == NULL) {
             db_close();
             return -1;
         }
-        char *errmsg = NULL;
-        int rc = sqlite3_exec(g_db, sql, NULL, NULL, &errmsg);
+        int rc = sqlite3_exec(g_db, sql, NULL, NULL, NULL);
         free(sql);
         if (rc != SQLITE_OK) {
-            const char *msg = errmsg ? errmsg : "";
-            char err_q[256];
-            char meta[320];
-            log_quote_value(msg, err_q, sizeof(err_q));
-            snprintf(meta, sizeof(meta), "err=%s", err_q);
-            log_server_event("ERROR", "db", "DB_SCHEMA_FAIL", 0, 0, "127.0.0.1", meta);
-            /* Thông báo lỗi do SQLite cấp phát phải giải phóng bằng sqlite3_free(). */
-            sqlite3_free(errmsg);
             db_close();
             return -1;
         }
-        char init_meta[128];
-        snprintf(init_meta, sizeof(init_meta), "version=%d", DB_SCHEMA_VERSION);
-        log_server_event("INFO", "db", "DB_INIT", 0, 0, "127.0.0.1", init_meta);
         printf("[DB] Đã khởi tạo SQLite WAL (v%d) từ %s\n", DB_SCHEMA_VERSION, schema_path);
     } else {
         /* CSDL đã tồn tại: đối chiếu PRAGMA user_version với hằng DB_SCHEMA_VERSION. */
         int ver = db_get_user_version();
         if (ver != DB_SCHEMA_VERSION) {
-            char meta[128];
-            snprintf(meta, sizeof(meta), "fileVer=%d expectedVer=%d", ver, DB_SCHEMA_VERSION);
-            log_server_event("ERROR", "db", "DB_VERSION_MISMATCH", 0, 0, "127.0.0.1", meta);
             db_close();
             return -1;
         }

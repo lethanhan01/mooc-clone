@@ -14,6 +14,7 @@
 #include "handlers.h"
 #include "protocol.h"
 #include "server.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@
 /* ------------------------------------------------------------------------- */
 void session_save(int user_id, const char *username, const char *display_name,
                   const char *role, const char *token) {
+    int saved = 0;
     pthread_mutex_lock(&g_clients_mutex);
     for (int i = 0; i < MAX_SESSIONS; i++) {
         /* Ưu tiên ô trống đầu tiên hoặc ghi đè ô đang mang đúng token này. */
@@ -45,10 +47,16 @@ void session_save(int user_id, const char *username, const char *display_name,
             snprintf(g_sessions[i].display_name, sizeof(g_sessions[i].display_name), "%s", display_name);
             snprintf(g_sessions[i].role, sizeof(g_sessions[i].role), "%s", role);
             snprintf(g_sessions[i].token, sizeof(g_sessions[i].token), "%s", token);
+            saved = 1;
             break;
         }
     }
     pthread_mutex_unlock(&g_clients_mutex);
+    if (!saved) {
+        char meta[128];
+        snprintf(meta, sizeof(meta), "limit=%d err=\"Bảng phiên đăng nhập đầy\"", MAX_SESSIONS);
+        log_server_event("WARN", "session", "MAX_SESSIONS", user_id, 0, "127.0.0.1", meta);
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -210,10 +218,12 @@ int require_teacher(ClientSession *cli, const json_t *req, int *out_uid,
 /*   3. Giải phóng chuỗi JSON bằng free(msg).                                */
 /* ------------------------------------------------------------------------- */
 void broadcast_all(json_t *event_payload) {
-    if (!event_payload) return;
+    if (event_payload == NULL) {
+        return;
+    }
 
     json_t *env = json_object();
-    if (!env) {
+    if (env == NULL) {
         /* Phải giải phóng event_payload nếu cấp phát env lỗi để tránh leak. */
         json_decref(event_payload);
         return;
@@ -227,18 +237,42 @@ void broadcast_all(json_t *event_payload) {
     char *msg = json_dumps(env, JSON_COMPACT | JSON_ENCODE_ANY);
     /* Giải phóng env sẽ tự giảm refcount và giải phóng luôn event_payload. */
     json_decref(env);
-    if (!msg) return;
+    if (msg == NULL) {
+        return;
+    }
 
-    int len = strlen(msg);
+    int len = (int)strlen(msg);
+    /* Gom tối đa 8 lỗi gửi bất thường để log ngoài g_clients_mutex, giữ đúng thứ tự khóa */
+    int fail_uids[8];
+    int fail_errnos[8];
+    char fail_ips[8][64];
+    int fail_cnt = 0;
+
     pthread_mutex_lock(&g_clients_mutex);
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (g_clients[i].active && g_clients[i].fd >= 0) {
             /* send_frame khóa g_clients[i].send_lock để không đè RPC đang gửi. */
-            send_frame(g_clients[i].fd, &g_clients[i].send_lock, msg, len);
+            if (send_frame(g_clients[i].fd, &g_clients[i].send_lock, msg, len) < 0) {
+                int saved_errno = errno;
+                if (saved_errno != EPIPE && saved_errno != ECONNRESET && fail_cnt < 8) {
+                    fail_uids[fail_cnt] = g_clients[i].user_id;
+                    fail_errnos[fail_cnt] = saved_errno;
+                    snprintf(fail_ips[fail_cnt], sizeof(fail_ips[fail_cnt]), "%s", g_clients[i].ip_address);
+                    fail_cnt++;
+                }
+            }
         }
     }
     pthread_mutex_unlock(&g_clients_mutex);
     free(msg);
+
+    for (int i = 0; i < fail_cnt; i++) {
+        char err_q[160];
+        char meta[256];
+        log_quote_value(strerror(fail_errnos[i]), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "op=0x%02X errno=%d err=%s", OP_SERVER_BROADCAST, fail_errnos[i], err_q);
+        log_server_event("WARN", "transport", "FRAME_SEND_FAIL", fail_uids[i], 0, fail_ips[i], meta);
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -255,14 +289,23 @@ void broadcast_all(json_t *event_payload) {
 /* Lưu ý đa luồng: Chỉ nên gọi từ luồng của chính cli (đang giữ g_db_mutex). */
 /* ------------------------------------------------------------------------- */
 void session_queue_broadcast(ClientSession *cli, json_t *event_payload) {
-    if (!event_payload) return;
-    if (!cli) {
+    if (event_payload == NULL) {
+        return;
+    }
+    if (cli == NULL) {
         broadcast_all(event_payload);
         return;
     }
     if (cli->pending_broadcast_count < MAX_PENDING_BROADCASTS) {
         cli->pending_broadcasts[cli->pending_broadcast_count++] = event_payload;
     } else {
+        char ev_q[64];
+        char meta[192];
+        log_quote_value(jstr(event_payload, "eventType", "-"), ev_q, sizeof(ev_q));
+        snprintf(meta, sizeof(meta), "limit=%d eventType=%s err=\"Hàng đợi broadcast đầy\"",
+                 MAX_PENDING_BROADCASTS, ev_q);
+        log_server_event("WARN", "session", "BROADCAST_QUEUE_FULL",
+                         cli->user_id, 0, cli->ip_address, meta);
         json_decref(event_payload);
     }
 }
