@@ -1,18 +1,20 @@
 /* ========================================================================= */
 /* Tệp: server/src/audit/log_history.c                                       */
-/* Tầng: Audit & History (Ghi nhật ký thuần tệp và đọc lịch sử làm bài thi)  */
+/* Tầng: Audit & History (Ghi nhật ký 1 tệp server.log và lịch sử làm bài)   */
 /* Mục đích:                                                                 */
-/*   - Ghi nhật ký theo từng phòng vào <log_dir>/room_<roomId>.log (hoặc     */
-/*     <log_dir>/server.log nếu room_id <= 0) theo giờ Việt Nam (UTC+7).     */
+/*   - Ghi toàn bộ nhật ký (audit + operational) vào 1 tệp duy nhất          */
+/*     <log_dir>/server.log theo giờ Việt Nam ISO-8601 có mili-giây (+07:00),*/
+/*     KHÔNG truy vấn DB, dùng persistent FILE* bảo vệ bởi g_log_mutex.      */
 /*   - Ghi sự kiện ONLINE khi sinh viên quay lại phòng EXAM sau OFFLINE.     */
-/*   - Đọc tăng dần nhật ký phòng từ tệp theo byte offset (afterId/lastId).  */
+/*   - Stream tăng dần <log_dir>/server.log theo byte offset (afterId/lastId)*/
+/*     để Client tự lọc/tách theo roomId.                                    */
 /*   - Trả lịch sử thi/luyện tập của chính sinh viên trong 1 truy vấn SQL.   */
-/* Lưu ý đa luồng: Các hàm trong tệp phải được gọi khi giữ g_db_mutex.       */
-/* Phụ thuộc: db.h, handlers.h, server.h, <stdio.h>, <string.h>, <sys/stat.h>*/
+/* Phụ thuộc: db.h, handlers.h, server.h, <pthread.h>, <stdio.h>, <time.h>.  */
 /* ========================================================================= */
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,8 +28,34 @@
 #define AUDIT_LOG_LINE_BUF_SZ 1536
 #define AUDIT_VN_OFFSET_SEC (7 * 3600)
 
-/* Thư mục gốc lưu tệp log (mặc định "logs"; unit test đổi sang /tmp/...) */
+/* Thư mục gốc lưu server.log (mặc định "logs"; unit test đổi sang /tmp/...) */
 static char g_log_dir[256] = "logs";
+static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
+static FILE *g_log_fp = NULL;
+
+/* Lùi khỏi byte UTF-8 dang dở ở cuối buffer [min_idx..out_i) để JSON/UTF-8 luôn hợp lệ */
+static size_t trim_incomplete_utf8(const char *buf, size_t min_idx, size_t out_i) {
+    if (out_i <= min_idx) {
+        return out_i;
+    }
+    size_t lead = out_i - 1;
+    while (lead > min_idx && ((unsigned char)buf[lead] & 0xC0U) == 0x80U) {
+        lead--;
+    }
+    unsigned char first = (unsigned char)buf[lead];
+    if ((first & 0xC0U) == 0x80U) {
+        return lead;
+    }
+    size_t expected_len = 1;
+    if ((first & 0xE0U) == 0xC0U) {
+        expected_len = 2;
+    } else if ((first & 0xF0U) == 0xE0U) {
+        expected_len = 3;
+    } else if ((first & 0xF8U) == 0xF0U) {
+        expected_len = 4;
+    }
+    return (out_i - lead < expected_len) ? lead : out_i;
+}
 
 /* Sao chép trường log, thay ký tự điều khiển < 0x20 bằng khoảng trắng và không cắt giữa ký tự UTF-8 */
 static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const char *fallback) {
@@ -39,93 +67,120 @@ static void sanitize_log_field(char *dst, size_t dst_sz, const char *src, const 
         dst[0] = '\0';
         return;
     }
-    size_t i = 0;
     size_t out_i = 0;
-    while (input[i] != '\0' && out_i + 1 < dst_sz) {
+    for (size_t i = 0; input[i] != '\0' && out_i + 1 < dst_sz; i++) {
         unsigned char uch = (unsigned char)input[i];
-        if (uch < 0x20U) {
-            dst[out_i] = ' ';
-        } else {
-            dst[out_i] = (char)uch;
-        }
-        out_i++;
-        i++;
+        dst[out_i++] = (uch < 0x20U) ? ' ' : (char)uch;
     }
-    /* Luôn lùi khỏi byte UTF-8 dang dở ở cuối chuỗi để json_string() không bao giờ lỗi encode */
-    if (out_i > 0) {
-        size_t lead = out_i - 1;
-        while (lead > 0 && ((unsigned char)dst[lead] & 0xC0U) == 0x80U) {
-            lead--;
-        }
-        unsigned char first = (unsigned char)dst[lead];
-        size_t expected_len = 1;
-        if ((first & 0xC0U) == 0x80U) {
-            out_i = lead;
-        } else {
-            if ((first & 0xE0U) == 0xC0U) {
-                expected_len = 2;
-            } else if ((first & 0xF0U) == 0xE0U) {
-                expected_len = 3;
-            } else if ((first & 0xF8U) == 0xF0U) {
-                expected_len = 4;
-            }
-            if (out_i - lead < expected_len) {
-                out_i = lead;
-            }
-        }
-    }
+    out_i = trim_incomplete_utf8(dst, 0, out_i);
     dst[out_i] = '\0';
 }
 
+void log_quote_value(const char *src, char *dst, size_t dst_sz) {
+    if (dst == NULL || dst_sz == 0) {
+        return;
+    }
+    if (dst_sz < 3) {
+        dst[0] = '\0';
+        return;
+    }
+    const char *input = (src != NULL && src[0] != '\0') ? src : "-";
+    dst[0] = '"';
+    size_t out_i = 1;
+    size_t limit = dst_sz - 2;
+    for (size_t i = 0; input[i] != '\0' && out_i < limit; i++) {
+        unsigned char uch = (unsigned char)input[i];
+        if (uch < 0x20U) {
+            dst[out_i++] = ' ';
+        } else if (uch == '"' || uch == '\\') {
+            if (out_i + 1 >= limit) {
+                break;
+            }
+            dst[out_i++] = '\\';
+            dst[out_i++] = (char)uch;
+        } else {
+            dst[out_i++] = (char)uch;
+        }
+    }
+    out_i = trim_incomplete_utf8(dst, 1, out_i);
+    dst[out_i++] = '"';
+    dst[out_i] = '\0';
+}
+
+static int build_server_log_path(char *path, size_t path_sz) {
+    int written = snprintf(path, path_sz, "%s/server.log", g_log_dir);
+    return (written > 0 && (size_t)written < path_sz) ? 1 : 0;
+}
+
+/* Phải gọi khi đang giữ g_log_mutex */
+static FILE *ensure_log_fp_locked(void) {
+    if (g_log_fp != NULL) {
+        return g_log_fp;
+    }
+    (void)mkdir(g_log_dir, 0755);
+    char path[320];
+    if (!build_server_log_path(path, sizeof(path))) {
+        return NULL;
+    }
+    g_log_fp = fopen(path, "a");
+    return g_log_fp;
+}
+
+void log_close(void) {
+    pthread_mutex_lock(&g_log_mutex);
+    if (g_log_fp != NULL) {
+        fclose(g_log_fp);
+        g_log_fp = NULL;
+    }
+    pthread_mutex_unlock(&g_log_mutex);
+}
+
 void log_set_dir(const char *dir_path) {
+    pthread_mutex_lock(&g_log_mutex);
+    if (g_log_fp != NULL) {
+        fclose(g_log_fp);
+        g_log_fp = NULL;
+    }
     if (dir_path == NULL || dir_path[0] == '\0') {
         snprintf(g_log_dir, sizeof(g_log_dir), "%s", "logs");
     } else {
         snprintf(g_log_dir, sizeof(g_log_dir), "%s", dir_path);
     }
     (void)mkdir(g_log_dir, 0755);
+    pthread_mutex_unlock(&g_log_mutex);
 }
 
-/* Tra và làm sạch tên hiển thị của actor trực tiếp từ SQLite (tránh cắt cụt trung gian) */
-static void resolve_actor_display_name(int actor_user_id, char *dst, size_t dst_sz) {
-    if (actor_user_id <= 0 || g_db == NULL) {
-        sanitize_log_field(dst, dst_sz, NULL, "Hệ thống");
-        return;
+/* Định dạng mốc thời gian ISO-8601 có mili-giây theo giờ Việt Nam (+07:00) độc lập TZ */
+static void format_vn_iso_ms(char *buf, size_t sz) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        ts.tv_sec = time(NULL);
+        ts.tv_nsec = 0;
     }
-    sqlite3_stmt *st = db_prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1;");
-    if (st == NULL) {
-        sanitize_log_field(dst, dst_sz, NULL, "Hệ thống");
-        return;
-    }
-    db_set_int(st, 1, actor_user_id);
-    if (db_next_row(st)) {
-        sanitize_log_field(dst, dst_sz, db_read_text(st, 0), "Hệ thống");
-    } else {
-        sanitize_log_field(dst, dst_sz, NULL, "Hệ thống");
-    }
-    db_close_stmt(st);
-}
-
-/* Tạo đường dẫn tệp log đích theo room_id (> 0: room_<id>.log; <= 0: server.log) */
-static int build_log_file_path(int room_id, char *path, size_t path_sz) {
-    int written = 0;
-    if (room_id > 0) {
-        written = snprintf(path, path_sz, "%s/room_%d.log", g_log_dir, room_id);
-    } else {
-        written = snprintf(path, path_sz, "%s/server.log", g_log_dir);
-    }
-    return (written > 0 && (size_t)written < path_sz) ? 1 : 0;
-}
-
-/* Định dạng mốc thời gian sang giờ Việt Nam (UTC+7) độc lập biến môi trường TZ */
-static void format_vn_log_timestamp(time_t t, char *buf, size_t sz) {
-    time_t vn_t = t + AUDIT_VN_OFFSET_SEC;
+    time_t vn_sec = ts.tv_sec + AUDIT_VN_OFFSET_SEC;
     struct tm tm_vn;
-    if (gmtime_r(&vn_t, &tm_vn) == NULL) {
+    if (gmtime_r(&vn_sec, &tm_vn) == NULL) {
         buf[0] = '\0';
         return;
     }
-    strftime(buf, sz, "%Y-%m-%d %H:%M:%S", &tm_vn);
+    int ms = (int)(ts.tv_nsec / 1000000L);
+    if (ms < 0) ms = 0;
+    if (ms > 999) ms = 999;
+    snprintf(buf, sz, "%04d-%02d-%02dT%02d:%02d:%02d.%03d+07:00",
+             tm_vn.tm_year + 1900, tm_vn.tm_mon + 1, tm_vn.tm_mday,
+             tm_vn.tm_hour, tm_vn.tm_min, tm_vn.tm_sec, ms);
+}
+
+static const char *infer_audit_level(const char *action) {
+    if (strcmp(action, "TAB_SWITCH") == 0 ||
+        strcmp(action, "HEARTBEAT_TIMEOUT") == 0 ||
+        strcmp(action, "OFFLINE") == 0 ||
+        strcmp(action, "FORCE_SUBMIT") == 0 ||
+        strcmp(action, "AUTO_ZERO") == 0 ||
+        strcmp(action, "ROOM_DELETE") == 0) {
+        return "WARN";
+    }
+    return "INFO";
 }
 
 void log_activity(int actor_user_id, const char *action, int room_id,
@@ -135,11 +190,8 @@ void log_activity(int actor_user_id, const char *action, int room_id,
         return;
     }
 
-    char now_vn[32];
-    format_vn_log_timestamp(time(NULL), now_vn, sizeof(now_vn));
-
-    char actor_clean[128];
-    resolve_actor_display_name(actor_user_id, actor_clean, sizeof(actor_clean));
+    char now_vn[40];
+    format_vn_iso_ms(now_vn, sizeof(now_vn));
 
     char act_clean[48];
     char ip_clean[64];
@@ -148,19 +200,79 @@ void log_activity(int actor_user_id, const char *action, int room_id,
     sanitize_log_field(ip_clean, sizeof(ip_clean), ip_address, "127.0.0.1");
     sanitize_log_field(meta_clean, sizeof(meta_clean), metadata_text, "-");
 
-    (void)mkdir(g_log_dir, 0755);
-    char path[320];
-    if (!build_log_file_path(room_id, path, sizeof(path))) {
+    /* Bảo đảm mọi sự kiện phòng (room_id > 0) luôn có token roomId=<id> để Client tách lọc */
+    char meta_final[576];
+    if (room_id > 0 && strstr(meta_clean, "roomId=") == NULL) {
+        if (strcmp(meta_clean, "-") == 0) {
+            snprintf(meta_final, sizeof(meta_final), "roomId=%d", room_id);
+        } else {
+            snprintf(meta_final, sizeof(meta_final), "roomId=%d %s", room_id, meta_clean);
+        }
+    } else {
+        snprintf(meta_final, sizeof(meta_final), "%s", meta_clean);
+    }
+
+    int uid = (actor_user_id > 0) ? actor_user_id : 0;
+    const char *level = infer_audit_level(act_clean);
+
+    pthread_mutex_lock(&g_log_mutex);
+    FILE *fp = ensure_log_fp_locked();
+    if (fp != NULL) {
+        (void)fprintf(fp, "[%s] [%s] [%s] userId=%d | %s | %s\n",
+                      now_vn, level, act_clean, uid, ip_clean, meta_final);
+        (void)fflush(fp);
+    }
+    pthread_mutex_unlock(&g_log_mutex);
+}
+
+void log_server_event(const char *level, const char *component, const char *action,
+                      int user_id, int seq_id, const char *ip_address,
+                      const char *metadata_text) {
+    if (action == NULL || action[0] == '\0') {
         return;
     }
 
-    FILE *fp = fopen(path, "a");
-    if (fp == NULL) {
-        return;
+    char now_vn[40];
+    format_vn_iso_ms(now_vn, sizeof(now_vn));
+
+    char lvl_clean[16];
+    char comp_clean[32];
+    char act_clean[48];
+    char ip_clean[64];
+    char meta_clean[512];
+    sanitize_log_field(lvl_clean, sizeof(lvl_clean), level, "INFO");
+    sanitize_log_field(comp_clean, sizeof(comp_clean), component, "server");
+    sanitize_log_field(act_clean, sizeof(act_clean), action, "EVENT");
+    sanitize_log_field(ip_clean, sizeof(ip_clean), ip_address, "127.0.0.1");
+    sanitize_log_field(meta_clean, sizeof(meta_clean), metadata_text, "-");
+
+    int uid = (user_id > 0) ? user_id : 0;
+    int mirror_stderr = (strcmp(lvl_clean, "WARN") == 0 || strcmp(lvl_clean, "ERROR") == 0);
+
+    pthread_mutex_lock(&g_log_mutex);
+    FILE *fp = ensure_log_fp_locked();
+    if (seq_id > 0) {
+        if (fp != NULL) {
+            (void)fprintf(fp, "[%s] [%s] [%s] [%s] userId=%d seq=%d | %s | %s\n",
+                          now_vn, lvl_clean, comp_clean, act_clean, uid, seq_id, ip_clean, meta_clean);
+            (void)fflush(fp);
+        }
+        if (mirror_stderr) {
+            (void)fprintf(stderr, "[%s] [%s] [%s] [%s] userId=%d seq=%d | %s | %s\n",
+                          now_vn, lvl_clean, comp_clean, act_clean, uid, seq_id, ip_clean, meta_clean);
+        }
+    } else {
+        if (fp != NULL) {
+            (void)fprintf(fp, "[%s] [%s] [%s] [%s] userId=%d | %s | %s\n",
+                          now_vn, lvl_clean, comp_clean, act_clean, uid, ip_clean, meta_clean);
+            (void)fflush(fp);
+        }
+        if (mirror_stderr) {
+            (void)fprintf(stderr, "[%s] [%s] [%s] [%s] userId=%d | %s | %s\n",
+                          now_vn, lvl_clean, comp_clean, act_clean, uid, ip_clean, meta_clean);
+        }
     }
-    (void)fprintf(fp, "[%s] [%s] %s | %s | %s\n",
-                  now_vn, act_clean, actor_clean, ip_clean, meta_clean);
-    fclose(fp);
+    pthread_mutex_unlock(&g_log_mutex);
 }
 
 /* Ghi sự kiện ONLINE nếu sinh viên đang có lượt thi IN_PROGRESS trong phòng EXAM */
@@ -460,14 +572,17 @@ static int make_empty_log_response(long last_offset, json_t **out) {
     return 1;
 }
 
-/* Đọc log phòng tăng dần theo byte offset từ <log_dir>/room_<roomId>.log */
+/* Đọc tăng dần <log_dir>/server.log theo byte offset để Client tự lọc theo roomId */
 static int build_audit_logs_text_response(int room_id, long after_offset, int row_limit, json_t **out) {
     if (room_id <= 0) {
         return make_empty_log_response(0, out);
     }
 
     char path[320];
-    if (!build_log_file_path(room_id, path, sizeof(path))) {
+    pthread_mutex_lock(&g_log_mutex);
+    int path_ok = build_server_log_path(path, sizeof(path));
+    pthread_mutex_unlock(&g_log_mutex);
+    if (!path_ok) {
         return make_empty_log_response(0, out);
     }
 

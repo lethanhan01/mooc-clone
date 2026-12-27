@@ -380,13 +380,25 @@ int handle_auth_login(ClientSession *cli, const json_t *req,
     }
     db_close_stmt(st);
 
+    const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+
     /* Xác thực mật khẩu; dùng thông báo chung để không lộ username nào tồn tại. */
     if (user_id <= 0 || !auth_verify_password(salt, password, expected_hash)) {
+        char key_q[160];
+        char meta[256];
+        log_quote_value(key, key_q, sizeof(key_q));
+        snprintf(meta, sizeof(meta), "key=%s reason=INVALID_CREDENTIALS", key_q);
+        log_server_event("WARN", "auth", "AUTH_LOGIN_FAIL", user_id, 0, ip, meta);
         snprintf(err, err_sz, "Tài khoản hoặc mật khẩu không chính xác");
         return 0;
     }
     /* Chặn tài khoản có trạng thái SUSPENDED (khác ACTIVE). */
     if (strcmp(status, "ACTIVE") != 0) {
+        char key_q[160];
+        char meta[256];
+        log_quote_value(key, key_q, sizeof(key_q));
+        snprintf(meta, sizeof(meta), "key=%s reason=SUSPENDED", key_q);
+        log_server_event("WARN", "auth", "AUTH_LOGIN_FAIL", user_id, 0, ip, meta);
         snprintf(err, err_sz, "Tài khoản hiện đang bị khóa");
         return 0;
     }
@@ -397,6 +409,10 @@ int handle_auth_login(ClientSession *cli, const json_t *req,
 
     session_save(user_id, username, display_name, role, token);
     save_client_session(cli, user_id, username, display_name, role, token);
+
+    char login_meta[64];
+    snprintf(login_meta, sizeof(login_meta), "role=%s", role);
+    log_server_event("INFO", "auth", "AUTH_LOGIN_OK", user_id, 0, ip, login_meta);
 
     /* Đóng gói dữ liệu đăng nhập trả về (lưu ý dùng khóa "userId" thay vì "id"). */
     *out = json_object();

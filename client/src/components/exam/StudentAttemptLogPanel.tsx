@@ -24,14 +24,13 @@ export function StudentAttemptLogPanel({
   username,
   roomId,
   attemptId,
-  startedAt,
 }: Readonly<StudentAttemptLogPanelProps>) {
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState<StudentLogFilterGroup>('all')
 
   const lines = useMemo(
-    () => readStudentExamLogLines(username, roomId, attemptId, startedAt),
-    [username, roomId, attemptId, startedAt]
+    () => readStudentExamLogLines(username, roomId, attemptId),
+    [username, roomId, attemptId]
   )
   const filteredLines = useMemo(() => filterStudentLogLines(lines, group, query), [lines, group, query])
   const filteredText = useMemo(() => filteredLines.join('\n'), [filteredLines])
@@ -47,7 +46,7 @@ export function StudentAttemptLogPanel({
     <PlainTextLogViewer
       sectionAriaLabel="Nhật ký bài làm sinh viên"
       searchInputId="student-attempt-logs-search"
-      searchPlaceholder="Lọc theo số câu (Câu 5), mã câu (Q#12), đáp án, lỗi..."
+      searchPlaceholder="Lọc theo mã câu (qId=12), đáp án (ans=...), sự kiện, lỗi..."
       query={query}
       onQueryChange={setQuery}
       filterGroup={group}

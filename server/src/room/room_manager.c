@@ -684,10 +684,12 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
     }
 
     const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
-    char meta[384];
+    char name_q[160];
+    log_quote_value(eff_name, name_q, sizeof(name_q));
+    char meta[448];
     snprintf(meta, sizeof(meta),
              "roomId=%d name=%s mode=%s status=%s bankId=%d questions=%d/%d/%d duration=%ds",
-             req_id, eff_name, eff_mode, cur_status, eff_bank_id, eff_easy, eff_med, eff_hard, eff_dur);
+             req_id, name_q, eff_mode, cur_status, eff_bank_id, eff_easy, eff_med, eff_hard, eff_dur);
     log_activity(teacher_id, "ROOM_UPDATE", req_id, 0, ip, meta);
 
     *out = build_room_summary_by_id(req_id);
@@ -749,8 +751,10 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
         }
         if (deleted_rows > 0) {
             const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
+            char name_q[160];
+            log_quote_value(del_name[0] ? del_name : "-", name_q, sizeof(name_q));
             char meta[256];
-            snprintf(meta, sizeof(meta), "roomId=%d name=%s", req_id, del_name[0] ? del_name : "-");
+            snprintf(meta, sizeof(meta), "roomId=%d name=%s", req_id, name_q);
             log_activity(teacher_id, "ROOM_DELETE", req_id, 0, ip, meta);
         }
         *out = json_object();
@@ -892,10 +896,12 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
     db_run_sql("COMMIT;");
 
     const char *ip = (cli != NULL && cli->ip_address[0] != '\0') ? cli->ip_address : "127.0.0.1";
-    char create_meta[384];
+    char name_q[160];
+    log_quote_value(name, name_q, sizeof(name_q));
+    char create_meta[448];
     snprintf(create_meta, sizeof(create_meta),
              "roomId=%d name=%s mode=%s bankId=%d questions=%d/%d/%d duration=%ds assigned=%d",
-             new_rid, name, mode, bank_id, easy_cnt, med_cnt, hard_cnt, duration_sec, an);
+             new_rid, name_q, mode, bank_id, easy_cnt, med_cnt, hard_cnt, duration_sec, an);
     log_activity(teacher_id, "ROOM_CREATE", new_rid, 0, ip, create_meta);
 
     json_t *room = build_room_summary_by_id(new_rid);

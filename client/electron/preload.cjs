@@ -76,9 +76,9 @@ contextBridge.exposeInMainWorld('gatewayApi', {
   deleteSessionFile: () => ipcRenderer.sendSync('exam-session:delete'),
 
   /**
-   * Nối đồng bộ 1 hoặc nhiều dòng log vào tệp `.txt` theo vai trò (`client/data/logs/<role>/<logKey>.txt`).
+   * Nối đồng bộ 1 hoặc nhiều dòng log vào tệp `.log` của sinh viên (`client/data/logs/student/<logKey>.log`).
    *
-   * @param {'student' | 'teacher'} role Thư mục vai trò đích.
+   * @param {'student'} role Thư mục vai trò đích.
    * @param {string} logKey Khóa tệp hợp lệ (chỉ gồm `[a-zA-Z0-9._-]`).
    * @param {string} content Dòng hoặc khối log văn bản thuần.
    * @returns {boolean} `true` nếu ghi thành công, `false` nếu khóa không hợp lệ hoặc lỗi I/O.
@@ -86,19 +86,9 @@ contextBridge.exposeInMainWorld('gatewayApi', {
   appendRoleLog: (role, logKey, content) => ipcRenderer.sendSync('role-log:append', role, logKey, content),
 
   /**
-   * Ghi đè sạch toàn bộ nội dung tệp `.txt` theo vai trò (`client/data/logs/<role>/<logKey>.txt`).
+   * Đọc đồng bộ nội dung tệp `.log` nhật ký của sinh viên.
    *
-   * @param {'student' | 'teacher'} role Thư mục vai trò đích.
-   * @param {string} logKey Khóa tệp hợp lệ.
-   * @param {string} content Toàn bộ nội dung log cần lưu.
-   * @returns {boolean} `true` nếu ghi thành công, `false` nếu lỗi.
-   */
-  writeRoleLog: (role, logKey, content) => ipcRenderer.sendSync('role-log:write', role, logKey, content),
-
-  /**
-   * Đọc đồng bộ nội dung tệp `.txt` nhật ký theo vai trò.
-   *
-   * @param {'student' | 'teacher'} role Thư mục vai trò nguồn.
+   * @param {'student'} role Thư mục vai trò nguồn.
    * @param {string} logKey Khóa tệp hợp lệ.
    * @returns {string | null} Nội dung tệp log hoặc `null` nếu chưa tồn tại.
    */

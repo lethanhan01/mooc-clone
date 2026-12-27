@@ -6,7 +6,7 @@ Tài liệu mô tả **đầy đủ toàn bộ chức năng, quy tắc nghiệp 
 
 ## 1. Giới thiệu chung & Tài khoản khởi tạo
 
-Hệ thống phục vụ tổ chức thi trắc nghiệm trực tuyến theo phòng thi (có giám sát và tính giờ) và phòng luyện tập do giáo viên tạo. Hệ thống **không chứa dữ liệu mẫu/mock data** trong mã nguồn hay CSDL — mọi môn học, ngân hàng đề, câu hỏi, phòng thi và danh sách sinh viên đều do người dùng tạo thực tế trên SQLite. Hệ thống phân chia **2 vai trò chính** sau khi đăng nhập:
+Hệ thống phục vụ tổ chức thi trắc nghiệm trực tuyến theo phòng thi (có giám sát và tính giờ) và phòng luyện tập do giáo viên tạo. Khi khởi chạy mặc định trên CSDL trống, hệ thống tự khởi tạo schema SQLite3 cùng tài khoản quản trị duy nhất `admin` / `admin` để người dùng tự tạo môn học, ngân hàng đề, câu hỏi, phòng thi và danh sách sinh viên *(ngoài ra repo có sẵn lệnh `make seed` trong `server/` để nạp nhanh dữ liệu mẫu phục vụ kiểm thử/demo)*. Hệ thống phân chia **2 vai trò chính** sau khi đăng nhập:
 
 1. **Học sinh / Sinh viên**: Tự đăng ký tài khoản hoặc dùng tài khoản do giáo viên cấp; vào phòng thi, làm bài thi trực tuyến có đếm ngược thời gian, xem kết quả và đáp án chi tiết, luyện tập trong phòng do giáo viên giao, xem lịch sử làm bài, quản lý hồ sơ và đổi mật khẩu.
 2. **Giáo viên**: Thêm môn học, quản lý ngân hàng câu hỏi (nhập tay hoặc Excel `.xlsx`), tạo & điều phối phòng thi (công khai hoặc riêng tư), quản lý & phân công danh sách sinh viên, mở/đóng phòng thi, giám sát tiến độ & cảnh báo gian lận trực tiếp, xem bảng điểm, xuất kết quả và xuất log phòng thi ra Excel (`.xlsx`).
@@ -21,7 +21,136 @@ Sau khi đăng nhập bằng `admin`, giáo viên tự tạo **Môn học** (`Th
 
 ---
 
-## 2. Phân công công việc theo người
+## 2. Hướng dẫn cài đặt & chạy dự án
+
+Dự án gồm **2 thành phần C11** (`server/` và cầu nối TCP `client/native/`) biên dịch và chạy trên **Linux / WSL2 Ubuntu**, kết hợp với **giao diện Desktop Electron + React** (`client/`) chạy trên **Windows** (hoặc Linux). Trên Windows, Electron tự động gọi binary `client/native/build/exam_client` thông qua `wsl`.
+
+Xem thêm chi tiết cấu trúc và tùy chọn nâng cao tại [Makefile](Makefile), [server/README.md](server/README.md) và [client/README.md](client/README.md).
+
+### 2.1. Yêu cầu môi trường & cài đặt phụ thuộc (chỉ làm lần đầu)
+
+- **Windows + WSL2 (Ubuntu)** *(môi trường chính)*:
+  - Đã cài **WSL2 (Ubuntu)** để biên dịch và chạy Server C + Client Native C.
+  - Đã cài **Node.js (>= 18) & npm** trên Windows để chạy ứng dụng Electron Desktop.
+- **Linux thuần**: cài chung các gói C và Node.js trực tiếp trên cùng hệ điều hành; mọi lệnh WSL bên dưới chạy trực tiếp trong terminal Linux.
+
+**Bước 1 — Cài thư viện C trong WSL2 (Ubuntu) hoặc Linux:**
+
+```bash
+sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev libjansson-dev libssl-dev
+```
+
+*(Nếu muốn chạy `make seed` bằng CLI `sqlite3` thay vì fallback `python3`, có thể cài thêm `sqlite3`.)*
+
+**Bước 2 — Cài gói Node.js cho Client Desktop (PowerShell trên Windows hoặc terminal Linux):**
+
+```powershell
+cd client
+npm install
+```
+
+### 2.2. Biên dịch & chạy dự án (Local)
+
+**Bước 1 — Biên dịch Server C và Client Native C (trong WSL2 / Linux, tại thư mục gốc repo):**
+
+```bash
+make
+```
+
+- Lệnh `make` ở gốc gọi lần lượt `make -C server all` (tạo `server/build/exam_server`) và `make -C client/native all` (tạo `client/native/build/exam_client`).
+- **NOTE**: Cần chạy lại `make` (hoặc riêng `make server` / `make client-native`) sau mỗi lần `git pull` hoặc chỉnh sửa mã nguồn C. Nếu `client/native/build/exam_client` cũ hơn mã nguồn, Electron sẽ tiếp tục chạy binary cũ.
+
+**Bước 2 — Khởi chạy Server C (trong WSL2 / Linux):**
+
+```bash
+cd server
+make run
+```
+
+- Server mặc định lắng nghe tại `0.0.0.0:8080` (tự tạo `server/data/exam_system.db` và `server/logs/` nếu chưa có).
+- Để chạy ở cổng khác (ví dụ `18080`):
+
+```bash
+cd server
+./build/exam_server 18080
+```
+
+- Giữ nguyên terminal Server đang chạy.
+
+**Bước 3 — Build giao diện React & khởi chạy Client Electron Desktop (mở terminal mới — PowerShell trên Windows hoặc terminal Linux):**
+
+```powershell
+cd client
+npm run build
+npm run desktop:open
+```
+
+- Hoặc chạy gộp hai lệnh trên bằng `npm run desktop` (`tsc && vite build` rồi mở Electron).
+- Sau khi đã có `client/dist/`, có thể chạy `npm run desktop:open` nhiều lần trên các terminal khác nhau để mở đồng thời nhiều cửa sổ (ví dụ 1 Giáo viên + nhiều Sinh viên); từ cửa sổ thứ 2 trở đi Electron tự tách thư mục `userData` riêng để tránh xung đột cache Windows.
+- `npm run dev`: chỉ chạy Vite dev server trên trình duyệt để phát triển giao diện UI (không qua cầu nối Electron IPC -> `exam_client`).
+
+### 2.3. Kết nối nhiều máy trong mạng LAN (Windows + WSL2)
+
+Server C đã lắng nghe sẵn trên `0.0.0.0:8080`. Khi Server chạy trong **WSL2 trên Windows** và cần cho các máy Client khác trong cùng mạng LAN kết nối vào:
+
+1. **Lấy IPv4 LAN của máy chủ Windows**: chạy `ipconfig` trong PowerShell và lấy địa chỉ `IPv4 Address` (ví dụ `192.168.1.10`).
+2. **Chuyển tiếp cổng `8080` vào WSL2** (chọn 1 trong 2 cách):
+   - **Windows 11 22H2+ (khuyên dùng)**: bật `networkingMode=mirrored` trong file `.wslconfig` ở thư mục người dùng Windows (`%USERPROFILE%\.wslconfig`), chạy `wsl --shutdown` rồi bật lại server.
+   - **WSL2 NAT mặc định**: lấy IP nội bộ bằng `hostname -I` trong WSL rồi chạy PowerShell quyền Administrator:
+     ```powershell
+     netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8080 connectaddress=<WSL_IP> connectport=8080
+     ```
+3. **Mở cổng TCP `8080` trên Windows Defender Firewall** (PowerShell quyền Administrator):
+   ```powershell
+   New-NetFirewallRule -DisplayName "MOOC Exam Server 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow
+   ```
+4. **Trỏ Client tới máy chủ LAN**:
+   - Mở Electron trên máy Client, nhập `<IP_LAN_SERVER>` và cổng `8080` ở màn hình kết nối hoặc bấm **Đổi máy chủ** tại trang Đăng nhập (cấu hình được lưu vào `client/data/server_config.json`).
+   - Hoặc truyền trực tiếp lúc khởi chạy bằng biến môi trường `EXAM_SERVER_HOST` / `EXAM_SERVER_PORT` hoặc cờ `--server-host=` / `--server-port=`.
+
+Chi tiết cấu hình WSL2/LAN xem thêm tại [server/README.md](server/README.md).
+
+### 2.4. Khởi tạo & reset cơ sở dữ liệu (SQLite3)
+
+- **Chạy CSDL trống mặc định (`admin` / `admin`)**: khi chạy `cd server && make run` mà chưa có file DB, server tự nạp [server/sql/schema.sql](server/sql/schema.sql) và tạo duy nhất tài khoản giáo viên `admin` / `admin`.
+- **Reset sạch về CSDL trống**: dừng server, xóa các tệp DB hiện tại rồi chạy lại `make run`:
+  ```bash
+  rm -f server/data/exam_system.db server/data/exam_system.db-wal server/data/exam_system.db-shm
+  ```
+- **Nạp dữ liệu mẫu cho môi trường dev/demo (tùy chọn)**:
+  ```bash
+  cd server
+  make seed
+  ```
+  **WARN**: `make seed` sẽ xóa toàn bộ dữ liệu hiện có trong `server/data/exam_system.db` và nạp lại schema + dữ liệu mẫu từ [server/sql/seed.sql](server/sql/seed.sql) (tài khoản demo, học kỳ, môn học/ngân hàng và 25 câu hỏi mẫu).
+
+### 2.5. Chạy bộ kiểm thử & kiểm tra kiểu
+
+- **Unit test phần C (Server + Client Native)** — chạy trong WSL2 / Linux tại thư mục gốc:
+  ```bash
+  make test
+  ```
+  *(Hoặc chạy riêng từng phần: `make test-server`, `make test-client`.)*
+- **Kiểm tra TypeScript & Unit test phần Client** — chạy trong thư mục `client/`:
+  ```powershell
+  cd client
+  npm run type-check
+  npx vitest run
+  ```
+
+### 2.6. Xử lý lỗi thường gặp (Troubleshooting)
+
+| Triệu chứng / Lỗi | Nguyên nhân phổ biến | Cách khắc phục |
+| :--- | :--- | :--- |
+| Electron báo thiếu `exam_client` hoặc không kết nối được dù server đang chạy | Chưa biên dịch `client/native/build/exam_client` | Vào WSL chạy `make client-native` (hoặc `make` ở gốc repo) rồi mở lại `npm run desktop`. |
+| Server báo `bind: Address already in use` | Cổng `8080` đang có tiến trình `exam_server` cũ chiếm dụng | Tắt tiến trình cũ (`pkill exam_server` hoặc kiểm tra bằng `ss -tulpn \| grep 8080`), hoặc chạy server ở cổng khác (`./build/exam_server 18080`). |
+| Trên Windows, Electron không spawn được `exam_client` qua WSL | Chưa cài WSL2 mặc định hoặc distro mặc định chưa cài `libjansson-dev` | Kiểm tra `wsl --status` trong PowerShell; đảm bảo distro WSL mặc định là Ubuntu đã cài `libjansson-dev` và đã build `client/native/build/exam_client`. |
+| Máy cùng mạng LAN không kết nối được tới Server trong WSL2 | Chưa mở Windows Firewall cổng `8080`, hoặc đổi IP WSL2 ở chế độ NAT sau khi reboot | Kiểm tra lại rule Firewall cổng `8080`, cấu hình `networkingMode=mirrored` hoặc cập nhật lại lệnh `netsh interface portproxy` với `hostname -I` mới nhất. |
+| Muốn biên dịch sạch lại toàn bộ phần C sau khi đổi header/môi trường | File `.o` cũ trong `build/` | Chạy `make clean && make` trong WSL2 / Linux tại thư mục gốc repo (không ảnh hưởng dữ liệu trong `server/data/`). |
+
+---
+
+## 3. Phân công công việc theo người
 
 Toàn bộ nghiệp vụ hệ thống được chia đều cho **3 thành viên** theo từng nhóm chức năng rõ ràng:
 
@@ -33,7 +162,7 @@ Toàn bộ nghiệp vụ hệ thống được chia đều cho **3 thành viên*
 
 ---
 
-## 3. Chi tiết nghiệp vụ & Logic theo từng đối tượng sử dụng
+## 4. Chi tiết nghiệp vụ & Logic theo từng đối tượng sử dụng
 
 ### A. Người chưa đăng nhập (Khách)
 
@@ -214,7 +343,7 @@ Toàn bộ nghiệp vụ hệ thống được chia đều cho **3 thành viên*
 
 ---
 
-## 4. Lưu ý nghiệp vụ thực tế người dùng cần biết
+## 5. Lưu ý nghiệp vụ thực tế người dùng cần biết
 
 1. **Bắt đầu làm bài ở phòng chờ**: Giáo viên cần thống nhất giờ bấm **Mở phòng thi** tại mục *Sửa đề* để kích hoạt đồng hồ đếm ngược chung cho phòng và gửi thông báo tới phòng chờ (hiện hệ thống chỉ chặn bắt đầu làm bài khi phòng đã **Kết thúc** hoặc **Hủy**; mốc giờ mở/đóng dự kiến mang tính thông tin hiển thị cho phòng).
 2. **Chỉnh sửa câu hỏi nhanh trong phòng vs Ngân hàng đề**: Mục *Sửa đề* trong phòng thi phù hợp để thêm câu hỏi mới hoặc xóa câu cũ trước giờ thi; khi cần sửa nội dung/đáp án của một câu đã có sẵn mà không tạo bản mới, giáo viên thao tác trong mục **Ngân hàng câu hỏi**.

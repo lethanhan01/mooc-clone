@@ -1,48 +1,53 @@
 /**
  * @file student-exam-log.ts
- * @description Tiện ích ghi/đọc/lọc nhật ký bài làm sinh viên tại client theo giờ Việt Nam (`UTC+7`)
- * (`[YYYY-MM-DD HH:mm:ss] [ACTION] <username> | CLIENT | <detail>`), đồng nhất với Server C11 và UI.
- * Lưu cục bộ tại `client/data/logs/student/` qua Electron IPC, fallback `localStorage`.
+ * @description Tiện ích ghi/đọc/lọc nhật ký cục bộ của sinh viên vào 1 tệp duy nhất
+ * `client/data/logs/student/student.log` (fallback `localStorage['mooc_student_exam_log:student']`).
+ * Định dạng đồng nhất chuẩn Server C11:
+ * `[YYYY-MM-DDTHH:MM:SS.mmm+07:00] [LEVEL] [ACTION] <username> | CLIENT | <logfmt-metadata>`.
  */
-import type { AttemptQuestionResponse, SubmitAnswerRequest } from '@/types'
 
 export type StudentExamLogAction =
+  | 'AUTH_LOGIN_OK'
+  | 'AUTH_LOGIN_FAIL'
+  | 'AUTH_LOGOUT'
+  | 'JOIN_ROOM'
+  | 'LEAVE_ROOM'
   | 'SESSION_START'
-  | 'SESSION_RESUME'
   | 'ANSWER_SUBMIT_OK'
   | 'ANSWER_SUBMIT_ERROR'
+  | 'FLAG_TOGGLE'
+  | 'TAB_SWITCH'
   | 'NETWORK_DISCONNECTED'
   | 'NETWORK_RECONNECTED'
   | 'EXAM_SUBMIT_OK'
   | 'EXAM_SUBMIT_ERROR'
 
+export type StudentLogLevel = 'INFO' | 'WARN' | 'ERROR'
+
 export type StudentLogFilterGroup = 'all' | 'answer' | 'error' | 'network' | 'submit'
+
+export const STUDENT_LOG_FILE_KEY = 'student'
+export const STUDENT_LOG_STORAGE_KEY = 'mooc_student_exam_log:student'
 
 export const STUDENT_LOG_FILTER_OPTIONS: Array<{ value: StudentLogFilterGroup; label: string }> = [
   { value: 'all', label: 'Tất cả sự kiện' },
-  { value: 'answer', label: 'Submit câu hỏi' },
-  { value: 'error', label: 'Lỗi / Offline' },
+  { value: 'answer', label: 'Câu hỏi / Đáp án / Cờ' },
+  { value: 'error', label: 'Lỗi / Cảnh báo / Rời tab' },
   { value: 'network', label: 'Đường truyền (Mất / Có mạng)' },
   { value: 'submit', label: 'Phiên thi & Nộp bài' },
 ]
 
 const GROUP_ACTION_TOKENS: Record<Exclude<StudentLogFilterGroup, 'all'>, readonly string[]> = {
-  answer: ['] [ANSWER_SUBMIT_OK] ', '] [ANSWER_SUBMIT_ERROR] '],
+  answer: ['] [ANSWER_SUBMIT_OK] ', '] [ANSWER_SUBMIT_ERROR] ', '] [FLAG_TOGGLE] '],
   error: [
     '] [ANSWER_SUBMIT_ERROR] ',
     '] [NETWORK_DISCONNECTED] ',
     '] [EXAM_SUBMIT_ERROR] ',
+    '] [TAB_SWITCH] ',
   ],
   network: ['] [NETWORK_DISCONNECTED] ', '] [NETWORK_RECONNECTED] '],
-  submit: [
-    '] [EXAM_SUBMIT_OK] ',
-    '] [EXAM_SUBMIT_ERROR] ',
-    '] [SESSION_START] ',
-    '] [SESSION_RESUME] ',
-  ],
+  submit: ['] [EXAM_SUBMIT_OK] ', '] [EXAM_SUBMIT_ERROR] ', '] [SESSION_START] '],
 }
-
-const LOCAL_STORAGE_PREFIX = 'mooc_student_exam_log:'
 
 /** Múi giờ Việt Nam (UTC+7) tính theo mili-giây để quy đổi bằng số nguyên, tránh chi phí Intl. */
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000
@@ -52,41 +57,23 @@ function flattenSingleLine(value: string): string {
 }
 
 /**
- * Chuẩn hóa khóa tệp log an toàn (`<safeUsername>_room-<roomId>_attempt-<attemptId>_<startedAt>`)
- * lưu tại `client/data/logs/student/` để mỗi lượt làm bài (kể cả luyện tập lặp lại) là 1 file riêng.
+ * Bọc giá trị chuỗi trong ngoặc kép chuẩn logfmt, loại bỏ xuống dòng và escape `\` / `"`.
  */
-export function buildStudentExamLogKey(
-  username: string | null | undefined,
-  roomId: number | null | undefined,
-  attemptId: number | null | undefined,
-  startedAt: string | null | undefined
-): string | null {
-  if (!username || !Number.isInteger(attemptId) || (attemptId ?? 0) <= 0 || !startedAt) return null
-  const safeUser = username
-    .trim()
-    .replace(/\.\.+/g, '_')
-    .replace(/[^a-zA-Z0-9._-]+/g, '_')
-    .replace(/^[._-]+|[._-]+$/g, '')
-    .slice(0, 64)
-  const safeRoomId = Number.isInteger(roomId) && (roomId ?? 0) > 0 ? Number(roomId) : 0
-  const safeStartedAt = startedAt
-    .trim()
-    .replace(/[^a-zA-Z0-9]+/g, '')
-    .slice(0, 24)
-  if (!safeUser || !safeStartedAt) return null
-  return `${safeUser}_room-${safeRoomId}_attempt-${attemptId}_${safeStartedAt}`
+export function quoteLogValue(value: string): string {
+  const clean = flattenSingleLine(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return `"${clean || '-'}"`
 }
 
 /**
- * Định dạng mốc thời gian theo giờ Việt Nam (`UTC+7`, `YYYY-MM-DD HH:mm:ss`) đồng nhất với Server C11.
+ * Định dạng mốc thời gian ISO-8601 có mili-giây theo giờ Việt Nam (`+07:00`), đồng nhất với Server C11.
  */
 export function formatVnLogTimestamp(date: Date = new Date()): string {
-  return new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ')
+  return `${new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 23)}+07:00`
 }
 
 /**
  * Quy đổi tiền tố thời gian ISO UTC cũ `[2026-12-22T08:15:30Z]` sang giờ Việt Nam `[2026-12-22 15:15:30]`.
- * Trả nguyên dòng nếu đã là giờ VN `[YYYY-MM-DD HH:mm:ss]` hoặc không đúng định dạng ISO UTC.
+ * Trả nguyên dòng nếu đã là giờ VN (`+07:00` hoặc `[YYYY-MM-DD HH:mm:ss]`) hay không đúng dạng ISO UTC `Z`.
  */
 export function formatLogLineToVnTime(line: string): string {
   if (!line.startsWith('[')) return line
@@ -100,132 +87,122 @@ export function formatLogLineToVnTime(line: string): string {
   return `[${vnStamp}${line.slice(closeIdx)}`
 }
 
+export function inferStudentLogLevel(action: StudentExamLogAction): StudentLogLevel {
+  if (action === 'ANSWER_SUBMIT_ERROR' || action === 'EXAM_SUBMIT_ERROR') return 'ERROR'
+  if (action === 'AUTH_LOGIN_FAIL' || action === 'TAB_SWITCH' || action === 'NETWORK_DISCONNECTED') return 'WARN'
+  return 'INFO'
+}
+
 /**
- * Định dạng 1 dòng log text thuần theo giờ Việt Nam (`UTC+7`):
- * `[YYYY-MM-DD HH:mm:ss] [ACTION] <username> | CLIENT | <detail>`.
+ * Kiểm tra khớp chính xác biên token `key=value` (tránh `attemptId=1` khớp nhầm `attemptId=10`).
+ */
+export function hasExactLogToken(line: string, token: string): boolean {
+  let idx = line.indexOf(token)
+  while (idx !== -1) {
+    const beforeOk = idx === 0 || line[idx - 1] === ' ' || line[idx - 1] === '|'
+    const afterIdx = idx + token.length
+    const afterOk = afterIdx === line.length || line[afterIdx] === ' ' || line[afterIdx] === '\r'
+    if (beforeOk && afterOk) return true
+    idx = line.indexOf(token, idx + 1)
+  }
+  return false
+}
+
+/**
+ * Định dạng 1 dòng log chuẩn đồng nhất Server:
+ * `[YYYY-MM-DDTHH:MM:SS.mmm+07:00] [LEVEL] [ACTION] <username> | CLIENT | <metadata>`.
  */
 export function formatStudentExamLogLine(params: {
   action: StudentExamLogAction
-  username: string
-  detail: string
+  username?: string | null
+  roomId?: number | null
+  attemptId?: number | null
+  detail?: string
   now?: Date
 }): string {
-  const actor = flattenSingleLine(params.username) || 'student'
-  const detail = flattenSingleLine(params.detail) || '-'
-  return `[${formatVnLogTimestamp(params.now)}] [${params.action}] ${actor} | CLIENT | ${detail}`
+  const actor = flattenSingleLine(params.username ?? '') || 'student'
+  const rawDetail = flattenSingleLine(params.detail ?? '')
+  const parts: string[] = []
+  if (typeof params.roomId === 'number' && Number.isInteger(params.roomId) && params.roomId > 0) {
+    const token = `roomId=${params.roomId}`
+    if (!hasExactLogToken(rawDetail, token)) parts.push(token)
+  }
+  if (typeof params.attemptId === 'number' && Number.isInteger(params.attemptId) && params.attemptId > 0) {
+    const token = `attemptId=${params.attemptId}`
+    if (!hasExactLogToken(rawDetail, token)) parts.push(token)
+  }
+  if (rawDetail && rawDetail !== '-') parts.push(rawDetail)
+  const meta = parts.length > 0 ? parts.join(' ') : '-'
+  const level = inferStudentLogLevel(params.action)
+  return `[${formatVnLogTimestamp(params.now)}] [${level}] [${params.action}] ${actor} | CLIENT | ${meta}`
 }
 
 /**
- * Chuyển đáp án sinh viên chọn thành chuỗi dễ đối chiếu (`A (id=101)` hoặc `A, C (ids=101,103)`).
- */
-export function formatSelectedAnswerDetail(
-  question: AttemptQuestionResponse | undefined,
-  payload: SubmitAnswerRequest
-): string {
-  const optionLabel = (optionId: number): string | null => {
-    if (!question?.options) return null
-    const idx = question.options.findIndex((opt) => opt.id === optionId)
-    return idx >= 0 ? String.fromCharCode(65 + idx) : null
-  }
-
-  if (Array.isArray(payload.selectedOptionIds)) {
-    const ids = payload.selectedOptionIds
-    if (ids.length === 0) return 'Chưa chọn'
-    const labels = ids.map(optionLabel).filter((lbl): lbl is string => lbl !== null)
-    return labels.length === ids.length ? `${labels.join(', ')} (ids=${ids.join(',')})` : `optionIds=${ids.join(',')}`
-  }
-
-  if (typeof payload.selectedOptionId === 'number') {
-    const label = optionLabel(payload.selectedOptionId)
-    return label ? `${label} (id=${payload.selectedOptionId})` : `optionId=${payload.selectedOptionId}`
-  }
-
-  return 'Chưa chọn'
-}
-
-/**
- * Nối 1 dòng log vào tệp `.txt` cục bộ (`client/data/logs/student/`) hoặc `localStorage`.
+ * Nối trực tiếp 1 dòng sự kiện vào tệp `client/data/logs/student/student.log` (hoặc `localStorage`).
  */
 export function appendStudentExamLog(params: {
   username?: string | null
   roomId?: number | null
-  attemptId: number | null | undefined
-  startedAt: string | null | undefined
+  attemptId?: number | null
+  startedAt?: string | null
   action: StudentExamLogAction
-  detail: string
+  detail?: string
   now?: Date
 }): boolean {
-  const key = buildStudentExamLogKey(params.username, params.roomId, params.attemptId, params.startedAt)
-  if (!key) return false
-  const line = formatStudentExamLogLine({
-    action: params.action,
-    username: params.username ?? 'student',
-    detail: params.detail,
-    now: params.now,
-  })
-
+  const line = formatStudentExamLogLine(params)
   if (typeof window !== 'undefined' && window.gatewayApi?.appendRoleLog) {
-    return window.gatewayApi.appendRoleLog('student', key, line)
+    return window.gatewayApi.appendRoleLog('student', STUDENT_LOG_FILE_KEY, line)
   }
-
   try {
-    const storageKey = `${LOCAL_STORAGE_PREFIX}${key}`
-    const prev = localStorage.getItem(storageKey) ?? ''
-    localStorage.setItem(storageKey, `${prev}${line}\n`)
+    const prev = localStorage.getItem(STUDENT_LOG_STORAGE_KEY) ?? ''
+    localStorage.setItem(STUDENT_LOG_STORAGE_KEY, `${prev}${line}\n`)
     return true
   } catch {
     return false
   }
 }
 
-function readRawStudentExamLog(
-  username: string | null | undefined,
-  roomId: number | null | undefined,
-  attemptId: number | null | undefined,
-  startedAt: string | null | undefined
-): string {
-  const key = buildStudentExamLogKey(username, roomId, attemptId, startedAt)
-  if (!key) return ''
+function readRawStudentLog(): string {
   if (typeof window !== 'undefined' && window.gatewayApi?.readRoleLog) {
-    return window.gatewayApi.readRoleLog('student', key) ?? ''
+    return window.gatewayApi.readRoleLog('student', STUDENT_LOG_FILE_KEY) ?? ''
   }
   try {
-    return localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${key}`) ?? ''
+    return localStorage.getItem(STUDENT_LOG_STORAGE_KEY) ?? ''
   } catch {
     return ''
   }
 }
 
 /**
- * Đọc toàn bộ dòng log của lượt thi, đổi giờ UTC -> UTC+7 và đảo ngược sang thứ tự **mới nhất trên cùng**.
+ * Đọc `student.log`, lọc các dòng thuộc đúng bộ 3 `(username + roomId + attemptId)`
+ * và trả mảng theo thứ tự **mới nhất trên cùng**.
  */
 export function readStudentExamLogLines(
   username: string | null | undefined,
   roomId: number | null | undefined,
   attemptId: number | null | undefined,
-  startedAt: string | null | undefined
+  _startedAt?: string | null
 ): string[] {
-  const raw = readRawStudentExamLog(username, roomId, attemptId, startedAt)
+  if (!Number.isInteger(attemptId) || (attemptId ?? 0) <= 0) return []
+  const raw = readRawStudentLog()
   if (!raw.trim()) return []
+
+  const cleanUser = flattenSingleLine(username ?? '')
+  const userMarker = cleanUser ? `] ${cleanUser} | CLIENT |` : null
+  const roomToken = Number.isInteger(roomId) && (roomId ?? 0) > 0 ? `roomId=${roomId}` : null
+  const attemptToken = `attemptId=${attemptId}`
+
   const split = raw.split(/\r?\n/)
   const newestFirst: string[] = []
   for (let i = split.length - 1; i >= 0; i--) {
     const line = split[i]
-    if (line.length > 0) newestFirst.push(formatLogLineToVnTime(line))
+    if (line.length === 0) continue
+    if (!hasExactLogToken(line, attemptToken)) continue
+    if (roomToken && !hasExactLogToken(line, roomToken)) continue
+    if (userMarker && !line.includes(userMarker)) continue
+    newestFirst.push(formatLogLineToVnTime(line))
   }
   return newestFirst
-}
-
-/**
- * Kiểm tra lượt thi đã có dòng log nào trên máy hiện tại chưa (dùng phân biệt `SESSION_START` vs `SESSION_RESUME`).
- */
-export function hasStudentExamLog(
-  username: string | null | undefined,
-  roomId: number | null | undefined,
-  attemptId: number | null | undefined,
-  startedAt: string | null | undefined
-): boolean {
-  return readRawStudentExamLog(username, roomId, attemptId, startedAt).trim().length > 0
 }
 
 /**

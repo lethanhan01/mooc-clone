@@ -26,7 +26,7 @@ import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
 import { attemptService, gatewayClient, roomService, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
-import { appendStudentExamLog } from '@/utils/student-exam-log'
+import { appendStudentExamLog, quoteLogValue } from '@/utils/student-exam-log'
 import { toast } from '@/utils/toast'
 
 /**
@@ -187,9 +187,8 @@ export default function StudentLiveExamPage() {
               username: useAuthStore.getState().user?.username,
               roomId: res.roomId ?? resolvedRoomId,
               attemptId: matchingAttemptId,
-              startedAt: res.startedAt ?? attemptData?.startedAt,
               action: 'EXAM_SUBMIT_OK',
-              detail: `mode=FORCE | event=${ev.eventType}`,
+              detail: `mode=FORCE event=${ev.eventType}`,
             })
             navigate(resultUrlForAttempt(res.attemptId))
           })
@@ -199,15 +198,14 @@ export default function StudentLiveExamPage() {
               username: useAuthStore.getState().user?.username,
               roomId: resolvedRoomId,
               attemptId: matchingAttemptId,
-              startedAt: attemptData?.startedAt,
               action: 'EXAM_SUBMIT_ERROR',
-              detail: `mode=FORCE | event=${ev.eventType} | Lỗi: ${errMsg}`,
+              detail: `mode=FORCE event=${ev.eventType} err=${quoteLogValue(errMsg)}`,
             })
             navigate(resultUrlForAttempt(matchingAttemptId))
           })
       }
     })
-  }, [resolvedRoomId, matchingAttemptId, attemptData?.startedAt, submitExamMutation, navigate, resultUrlForAttempt])
+  }, [resolvedRoomId, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
 
   // Effect 5: Gửi heartbeat 15s + báo rời tab (`TAB_SWITCH`) lên server
   useEffect(() => {
@@ -219,6 +217,13 @@ export default function StudentLiveExamPage() {
 
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'hidden') return
+      appendStudentExamLog({
+        username: useAuthStore.getState().user?.username,
+        roomId: resolvedRoomId,
+        attemptId: matchingAttemptId,
+        action: 'TAB_SWITCH',
+        detail: '-',
+      })
       void attemptService.reportTabSwitch(matchingAttemptId).catch(() => {})
       toast.warning('Hệ thống đã ghi nhận thao tác rời cửa sổ thi!')
     }

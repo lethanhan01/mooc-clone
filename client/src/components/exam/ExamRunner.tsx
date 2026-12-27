@@ -37,7 +37,7 @@ import { answerSignature, extractInitialAnswersFromAttempt, isMultipleChoice } f
 import { attemptService, gatewayClient, useSubmitAnswerMutation, useSubmitExamMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
 import { formatDuration } from '@/utils/room-status'
-import { appendStudentExamLog, formatSelectedAnswerDetail, hasStudentExamLog, type StudentExamLogAction } from '@/utils/student-exam-log'
+import { appendStudentExamLog, quoteLogValue, type StudentExamLogAction } from '@/utils/student-exam-log'
 import { toast } from '@/utils/toast'
 import type { AttemptQuestionResponse, AttemptResultResponse, SubmitAnswerRequest } from '@/types'
 
@@ -144,12 +144,11 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         username: user?.username,
         roomId: attemptData?.roomId ?? roomId ?? useExamStore.getState().cachedAttempt?.roomId ?? 0,
         attemptId: targetAttemptId,
-        startedAt: attemptData?.startedAt ?? useExamStore.getState().cachedAttempt?.startedAt,
         action,
         detail,
       })
     },
-    [roomId, user?.username, attemptData?.roomId, attemptData?.startedAt]
+    [roomId, user?.username, attemptData?.roomId]
   )
 
   // Ghi nhận sự kiện mất/khôi phục kết nối TCP từ tầng native vào log cục bộ sinh viên
@@ -159,9 +158,9 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; message?: string }
       if (ev.eventType === 'SERVER_DISCONNECTED') {
-        logExamEvent(attemptId, 'NETWORK_DISCONNECTED', ev.message || 'Mất kết nối tới server')
+        logExamEvent(attemptId, 'NETWORK_DISCONNECTED', `err=${quoteLogValue(ev.message || 'Mất kết nối tới server')}`)
       } else if (ev.eventType === 'SERVER_RECONNECTED') {
-        logExamEvent(attemptId, 'NETWORK_RECONNECTED', 'Đã khôi phục kết nối tới server')
+        logExamEvent(attemptId, 'NETWORK_RECONNECTED', '-')
       }
     })
   }, [attemptId, logExamEvent])
@@ -172,13 +171,13 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       const res = await submitExamMutation.mutateAsync({ attemptId: targetAttemptId, autoSubmit: isAuto })
       const submittedNow = Object.keys(useExamStore.getState().submittedAnswers).length
       const totalNow = attemptData?.questions?.length ?? 0
-      logExamEvent(targetAttemptId, 'EXAM_SUBMIT_OK', `mode=${modeTag} | submitted=${submittedNow}/${totalNow}`)
+      logExamEvent(targetAttemptId, 'EXAM_SUBMIT_OK', `mode=${modeTag} submitted=${submittedNow}/${totalNow}`)
       if (isAuto) toast.warning(autoSubmitMessage)
       else toast.success(manualSubmitSuccessMessage)
       navigate(resultUrlForAttempt(res.attemptId))
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Có lỗi khi nộp bài'
-      logExamEvent(targetAttemptId, 'EXAM_SUBMIT_ERROR', `mode=${modeTag} | Lỗi: ${errMsg}`)
+      logExamEvent(targetAttemptId, 'EXAM_SUBMIT_ERROR', `mode=${modeTag} err=${quoteLogValue(errMsg)}`)
       if (isAuto) {
         navigate(resultUrlForAttempt(targetAttemptId))
       } else {
@@ -210,21 +209,13 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     hydratedRef.current = attemptData.attemptId
   }, [attemptData, roomId, fallbackDurationSeconds, endsAt, serverNow, navigate, resultUrlForAttempt, hydratedRef])
 
-  // Effect 1b: Ghi SESSION_START/SESSION_RESUME độc lập với hydratedRef (tránh bị bỏ qua khi trang cha hydrate sẵn)
+  // Effect 1b: Ghi SESSION_START độc lập với hydratedRef (không đọc đĩa trước khi ghi)
   useEffect(() => {
     if (!attemptData || attemptData.status !== 'IN_PROGRESS') return
     if (loggedSessionAttemptRef.current === attemptData.attemptId) return
-    const targetRoomId = attemptData.roomId ?? roomId ?? 0
-    const sessionAction = hasStudentExamLog(user?.username, targetRoomId, attemptData.attemptId, attemptData.startedAt)
-      ? 'SESSION_RESUME'
-      : 'SESSION_START'
-    logExamEvent(
-      attemptData.attemptId,
-      sessionAction,
-      `roomId=${targetRoomId} attemptId=${attemptData.attemptId} | ${title}`
-    )
+    logExamEvent(attemptData.attemptId, 'SESSION_START', title ? `title=${quoteLogValue(title)}` : '-')
     loggedSessionAttemptRef.current = attemptData.attemptId
-  }, [attemptData, roomId, user?.username, logExamEvent, title])
+  }, [attemptData, logExamEvent, title])
 
   // Effect 2: Nhịp đồng hồ đếm ngược 1 giây (tắt khi chế độ không giới hạn thời gian).
   // Trong store, `decrementTimer()` tính lại từ `endsAtMs - (Date.now() + clockOffsetMs)`
@@ -294,8 +285,12 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
       ? { questionId: question.id, selectedOptionIds: multiAnswers[question.id] ?? [] }
       : { questionId: question.id, selectedOptionId: answers[question.id] }
 
-    const questionNumber = questions.findIndex((q) => q.id === question.id) + 1
-    const baseDetail = `Câu ${questionNumber} (Q#${question.id}) | Đáp án: ${formatSelectedAnswerDetail(question, payload)}`
+    const rawAns = Array.isArray(payload.selectedOptionIds)
+      ? payload.selectedOptionIds.join(',') || '-'
+      : typeof payload.selectedOptionId === 'number'
+        ? String(payload.selectedOptionId)
+        : '-'
+    const baseDetail = `qId=${question.id} ans=${rawAns}`
 
     setSubmittingIds((prev) => (prev.includes(question.id) ? prev : [...prev, question.id]))
     store.markSubmittedAnswer(question.id, sig)
@@ -309,7 +304,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
         onError: (err) => {
           const errMsg = err instanceof Error ? err.message : 'Không thể gửi câu trả lời lên máy chủ'
           store.markSubmittedAnswer(question.id, prevSig)
-          logExamEvent(attemptId, 'ANSWER_SUBMIT_ERROR', `${baseDetail} | Lỗi: ${errMsg}`)
+          logExamEvent(attemptId, 'ANSWER_SUBMIT_ERROR', `${baseDetail} err=${quoteLogValue(errMsg)}`)
           if (onAnswerError) onAnswerError(errMsg)
           else toast.error(errMsg)
         },
@@ -322,6 +317,7 @@ export function ExamRunner(props: Readonly<ExamRunnerProps>) {
     if (!attemptId) return
     const nextFlagged = !flaggedQuestionIds.includes(questionId)
     store.toggleFlag(questionId)
+    logExamEvent(attemptId, 'FLAG_TOGGLE', `qId=${questionId} flagged=${nextFlagged}`)
     attemptService.toggleFlag(attemptId, questionId, nextFlagged).catch(() => {})
   }
 

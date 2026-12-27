@@ -122,7 +122,7 @@ describe('TeacherRoomMonitorPage query sync, error resilience & Log tab integrat
     mockRoomQueryState = { data: makeRoom('RUNNING'), isLoading: false, isError: false, refetch: mockRefetchRoom }
     mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
     mockGetRoomLogsText.mockResolvedValue({
-      text: '[2026-12-22T08:05:00Z] [TAB_SWITCH] SV1 | 10.0.0.1 | count=1',
+      text: '[2026-12-22T08:05:00Z] [WARN] [TAB_SWITCH] userId=2 | 10.0.0.1 | roomId=42 count=1',
       lastId: 7,
       count: 1,
       hasMore: false,
@@ -136,35 +136,38 @@ describe('TeacherRoomMonitorPage query sync, error resilience & Log tab integrat
     await waitFor(() => {
       expect(mockGetRoomLogsText).toHaveBeenCalledWith(42, 0)
     })
-    expect((await screen.findByTestId('room-logs-pre')).textContent).toContain('[TAB_SWITCH] SV1')
+    expect((await screen.findByTestId('room-logs-pre')).textContent).toContain('[TAB_SWITCH] userId=2')
   })
 
-  it('opens Log tab directly from ?tab=logs and triggers incremental log refresh from header button', async () => {
+  it('opens Log tab directly from ?tab=logs and triggers full log reload from header button', async () => {
     mockRoomQueryState = { data: makeRoom('ENDED'), isLoading: false, isError: false, refetch: mockRefetchRoom }
     mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
     mockGetRoomLogsText
       .mockResolvedValueOnce({
-        text: '[2026-12-22T08:05:00Z] [START_EXAM] SV1 | 10.0.0.1 | -',
+        text: '[2026-12-22T08:05:00Z] [INFO] [START_EXAM] userId=2 | 10.0.0.1 | roomId=42',
         lastId: 7,
         count: 1,
         hasMore: false,
       })
       .mockResolvedValueOnce({
-        text: '[2026-12-22T08:06:00Z] [SUBMIT_EXAM] SV1 | 10.0.0.1 | -',
-        lastId: 8,
-        count: 1,
+        text: [
+          '[2026-12-22T08:05:00Z] [INFO] [START_EXAM] userId=2 | 10.0.0.1 | roomId=42',
+          '[2026-12-22T08:06:00Z] [INFO] [SUBMIT_EXAM] userId=2 | 10.0.0.1 | roomId=42',
+        ].join('\n'),
+        lastId: 15,
+        count: 2,
         hasMore: false,
       })
 
     renderPage('/teacher/rooms/42/monitor?tab=logs')
 
     await waitFor(() => {
-      expect(mockGetRoomLogsText).toHaveBeenCalledWith(42, 0)
+      expect(mockGetRoomLogsText).toHaveBeenNthCalledWith(1, 42, 0)
     })
 
     fireEvent.click(screen.getByRole('button', { name: /Cập nhật/i }))
     await waitFor(() => {
-      expect(mockGetRoomLogsText).toHaveBeenCalledWith(42, 7)
+      expect(mockGetRoomLogsText).toHaveBeenNthCalledWith(2, 42, 0)
     })
   })
 })

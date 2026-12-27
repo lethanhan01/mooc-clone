@@ -81,9 +81,8 @@ describe('StudentExamSummaryPage tabs', () => {
       username: 'sv01',
       roomId: 5,
       attemptId: 42,
-      startedAt: '2026-12-22T08:00:00Z',
       action: 'ANSWER_SUBMIT_ERROR',
-      detail: 'Câu 4 (Q#20) | Đáp án: C (id=303) | Lỗi mạng',
+      detail: 'qId=20 ans=303 err="Lỗi mạng"',
       now: new Date(Date.UTC(2026, 11, 22, 8, 12, 0)),
     })
 
@@ -135,9 +134,8 @@ describe('StudentExamSummaryPage tabs', () => {
       username: 'sv01',
       roomId: 9,
       attemptId: 55,
-      startedAt: '2026-12-22T08:00:00Z',
       action: 'SESSION_START',
-      detail: 'roomId=9 attemptId=55 | Luyện tập chương 2',
+      detail: 'title="Luyện tập chương 2"',
       now: new Date(Date.UTC(2026, 11, 22, 8, 0, 0)),
     })
 

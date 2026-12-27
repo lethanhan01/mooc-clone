@@ -187,6 +187,8 @@ void server_handle_client(ClientSession *cli) {
         }
         if (!frame || msg_type < 0) {
             json_decref(frame);
+            log_server_event("WARN", "router", "INVALID_FRAME", cli->user_id, seq_id,
+                             cli->ip_address, "err=\"Gói tin JSON không hợp lệ\"");
             /* Gói hỏng không xác định được opcode -> trả lỗi dưới OP_PONG (0xFF). */
             send_error_reply(cli, OP_PING, 0, "Gói tin JSON không hợp lệ");
             continue;
@@ -209,6 +211,11 @@ void server_handle_client(ClientSession *cli) {
         } else {
             const char *err_msg = "Lỗi xử lý yêu cầu";
             if (err_buf[0]) err_msg = err_buf;
+            char err_q[320];
+            char meta[384];
+            log_quote_value(err_msg, err_q, sizeof(err_q));
+            snprintf(meta, sizeof(meta), "op=0x%02X err=%s", msg_type, err_q);
+            log_server_event("WARN", "router", "REQ_FAIL", cli->user_id, seq_id, cli->ip_address, meta);
             send_error_reply(cli, msg_type, seq_id, err_msg);
         }
 

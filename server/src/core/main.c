@@ -209,9 +209,14 @@ int main(int argc, char **argv) {
     };
     /* Kiểm tra gộp tạo socket, gắn địa chỉ và lắng nghe tối đa 64 kết nối hàng chờ. */
     if (listen_fd < 0 || bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(listen_fd, 64) < 0) {
-        perror("socket/bind/listen");
+        char err_q[160];
+        char meta[256];
+        log_quote_value(strerror(errno), err_q, sizeof(err_q));
+        snprintf(meta, sizeof(meta), "port=%d errno=%d err=%s", port, errno, err_q);
+        log_server_event("ERROR", "server", "LISTEN_FAIL", 0, 0, "127.0.0.1", meta);
         if (listen_fd >= 0) close(listen_fd);
         db_close();
+        log_close();
         return 1;
     }
 
@@ -221,6 +226,9 @@ int main(int argc, char **argv) {
     /* Detach để hệ điều hành tự thu hồi tài nguyên luồng khi kết thúc (không cần join). */
     pthread_detach(timer_tid);
 
+    char boot_meta[64];
+    snprintf(boot_meta, sizeof(boot_meta), "port=%d", port);
+    log_server_event("INFO", "server", "SERVER_BOOT", 0, 0, "127.0.0.1", boot_meta);
     printf("[SERVER] Đang lắng nghe TCP cổng %d\n", port);
     fflush(stdout);
 
@@ -258,6 +266,9 @@ int main(int argc, char **argv) {
         /* - Nếu pthread_create() lỗi: đóng socket và hoàn trả ô trống về g_clients. */
         pthread_t tid;
         if (!slot) {
+            char meta[64];
+            snprintf(meta, sizeof(meta), "limit=%d", MAX_CLIENTS);
+            log_server_event("WARN", "server", "MAX_CLIENTS", 0, 0, ip_buf, meta);
             close(cfd);
         } else if (pthread_create(&tid, NULL, client_thread_fn, slot) == 0) {
             pthread_detach(tid);
@@ -271,5 +282,6 @@ int main(int argc, char **argv) {
 
     /* Đóng CSDL khi thoát vòng lặp accept() (khi xảy ra lỗi không phải EINTR). */
     db_close();
+    log_close();
     return 0;
 }

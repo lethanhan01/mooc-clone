@@ -220,9 +220,9 @@ describe('ExamRunner per-question submit & autoSubmit contract', () => {
 
     renderRunner(false, { preHydrated: true, unlimitedTime: true })
 
-    const lines = readStudentExamLogLines('sv01', 12, 99, SAMPLE_ATTEMPT.startedAt)
+    const lines = readStudentExamLogLines('sv01', 12, 99)
     expect(lines).toHaveLength(1)
-    expect(lines[0]).toContain('[SESSION_START] sv01 | CLIENT | roomId=12 attemptId=99')
+    expect(lines[0]).toContain('[INFO] [SESSION_START] sv01 | CLIENT | roomId=12 attemptId=99')
   })
 
   it('logs NETWORK_DISCONNECTED and NETWORK_RECONNECTED on gateway connection pushes', () => {
@@ -237,8 +237,8 @@ describe('ExamRunner per-question submit & autoSubmit contract', () => {
     broadcastHandler?.({ eventType: 'SERVER_DISCONNECTED', message: 'Mất TCP' })
     broadcastHandler?.({ eventType: 'SERVER_RECONNECTED' })
 
-    const lines = readStudentExamLogLines('sv01', 12, 99, SAMPLE_ATTEMPT.startedAt)
-    expect(lines.some((l) => l.includes('[NETWORK_DISCONNECTED]') && l.includes('Mất TCP'))).toBe(true)
-    expect(lines.some((l) => l.includes('[NETWORK_RECONNECTED]'))).toBe(true)
+    const lines = readStudentExamLogLines('sv01', 12, 99)
+    expect(lines.some((l) => l.includes('[WARN] [NETWORK_DISCONNECTED]') && l.includes('Mất TCP'))).toBe(true)
+    expect(lines.some((l) => l.includes('[INFO] [NETWORK_RECONNECTED]'))).toBe(true)
   })
 })

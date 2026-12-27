@@ -2,19 +2,16 @@
 /**
  * @file room-logs.utils.test.ts
  * @description Kiểm thử thuần cho quy đổi múi giờ UTC+7, ghép batch log mới lên đầu, lọc theo nhóm [ACTION]
- * (bao gồm nhóm Quản trị phòng thi của Teacher) và lưu đồng bộ tệp log Teacher không trùng dòng.
+ * (bao gồm nhóm Quản trị phòng thi của Teacher) và tách lọc theo đúng biên token `roomId=<id>`.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
-  beginTeacherRoomSnapshot,
-  buildTeacherRoomLogKey,
-  commitTeacherRoomSnapshot,
+  extractRoomLogChunk,
   filterLogLines,
   formatLogLineToVnTime,
   matchLogLineGroup,
-  persistTeacherRoomLogChunk,
+  matchLogLineRoom,
   prependNewLogChunk,
-  resetTeacherRoomLogSyncState,
 } from './room-logs.utils'
 
 describe('formatLogLineToVnTime', () => {
@@ -115,78 +112,31 @@ describe('matchLogLineGroup & filterLogLines', () => {
   })
 })
 
-describe('persistTeacherRoomLogChunk', () => {
-  afterEach(() => {
-    localStorage.clear()
-    resetTeacherRoomLogSyncState()
-    delete window.gatewayApi
-    vi.restoreAllMocks()
+describe('matchLogLineRoom & extractRoomLogChunk', () => {
+  const mixedChunk = [
+    '[2026-12-27T16:23:19.123+07:00] [INFO] [server] [SERVER_BOOT] userId=0 | 127.0.0.1 | port=8080',
+    '[2026-12-27T16:23:20.001+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1:55776 | roomId=1 name="thi aws"',
+    '[2026-12-27T16:23:25.002+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1:55776 | roomId=10 name="thi mang"',
+    '[2026-12-27T16:24:00.050+07:00] [WARN] [TAB_SWITCH] userId=2 | 10.0.0.2:4001 | roomId=1 attemptId=5',
+    '[2026-12-27T16:24:10.090+07:00] [WARN] [router] [REQ_FAIL] userId=2 seq=9 | 10.0.0.2:4001 | op=0x05 err="Denied"',
+  ].join('\n')
+
+  it('matches exact roomId token boundaries so roomId=1 does not match roomId=10', () => {
+    expect(matchLogLineRoom(mixedChunk.split('\n')[0], 1)).toBe(false)
+    expect(matchLogLineRoom(mixedChunk.split('\n')[1], 1)).toBe(true)
+    expect(matchLogLineRoom(mixedChunk.split('\n')[2], 1)).toBe(false)
+    expect(matchLogLineRoom(mixedChunk.split('\n')[2], 10)).toBe(true)
+    expect(matchLogLineRoom(mixedChunk.split('\n')[3], 1)).toBe(true)
+    expect(matchLogLineRoom(mixedChunk.split('\n')[4], 1)).toBe(false)
   })
 
-  it('builds valid teacher room log keys and rejects invalid roomIds', () => {
-    expect(buildTeacherRoomLogKey(42)).toBe('room-42')
-    expect(buildTeacherRoomLogKey(0)).toBeNull()
-    expect(buildTeacherRoomLogKey(-1)).toBeNull()
-    expect(buildTeacherRoomLogKey(undefined)).toBeNull()
-  })
-
-  it('writes cleanly on initial sync (replaceFile=true) and appends incremental chunks via role-log IPC', () => {
-    const writeRoleLog = vi.fn(() => true)
-    const appendRoleLog = vi.fn(() => true)
-    window.gatewayApi = {
-      isDesktop: true,
-      request: vi.fn(),
-      onPush: vi.fn(() => () => {}),
-      readSessionFile: vi.fn(() => null),
-      writeSessionFile: vi.fn(() => true),
-      deleteSessionFile: vi.fn(() => true),
-      writeRoleLog,
-      appendRoleLog,
-      readRoleLog: vi.fn(() => null),
-    }
-
-    const chunk1 = '[2026-12-22T08:00:00Z] [ROOM_CREATE] Admin | 127.0.0.1 | roomId=42'
-    const chunk2 = '[2026-12-22T08:01:00Z] [START_EXAM] SV1 | 10.0.0.1 | roomId=42'
-    expect(persistTeacherRoomLogChunk(42, chunk1, true, 65)).toBe(true)
-    expect(persistTeacherRoomLogChunk(42, chunk2, false, 128)).toBe(true)
-    // Bỏ qua append lặp có offset <= lastWrittenOffset (chống race giữa snapshot nền và panel)
-    expect(persistTeacherRoomLogChunk(42, chunk2, false, 128)).toBe(false)
-
-    expect(writeRoleLog).toHaveBeenCalledWith('teacher', 'room-42', chunk1)
-    expect(appendRoleLog).toHaveBeenCalledTimes(1)
-    expect(appendRoleLog).toHaveBeenCalledWith('teacher', 'room-42', chunk2)
-  })
-
-  it('drops stale concurrent snapshots and prevents panel append from duplicating committed snapshot lines', () => {
-    const writeRoleLog = vi.fn(() => true)
-    const appendRoleLog = vi.fn(() => true)
-    window.gatewayApi = {
-      isDesktop: true,
-      request: vi.fn(),
-      onPush: vi.fn(() => () => {}),
-      readSessionFile: vi.fn(() => null),
-      writeSessionFile: vi.fn(() => true),
-      deleteSessionFile: vi.fn(() => true),
-      writeRoleLog,
-      appendRoleLog,
-      readRoleLog: vi.fn(() => null),
-    }
-
-    const genOld = beginTeacherRoomSnapshot(55)
-    const genNew = beginTeacherRoomSnapshot(55)
-    // Snapshot cũ hoàn tất muộn bị loại bỏ, không ghi đè dữ liệu mới
-    expect(commitTeacherRoomSnapshot(55, genOld, '[2026-12-22T08:00:00Z] [ROOM_UPDATE] A | 127.0.0.1 | old', 60)).toBe(false)
-    expect(
-      commitTeacherRoomSnapshot(
-        55,
-        genNew,
-        '[2026-12-22T08:00:00Z] [ROOM_UPDATE] A | 127.0.0.1 | old\n[2026-12-22T08:01:00Z] [ROOM_END] A | 127.0.0.1 | manual',
-        130
-      )
-    ).toBe(true)
-    expect(writeRoleLog).toHaveBeenCalledTimes(1)
-    // Panel kéo trùng delta tới offset 130 bị bỏ qua, không nhân đôi dòng [ROOM_END]
-    expect(persistTeacherRoomLogChunk(55, '[2026-12-22T08:01:00Z] [ROOM_END] A | 127.0.0.1 | manual', false, 130)).toBe(false)
-    expect(appendRoleLog).not.toHaveBeenCalled()
+  it('extracts only lines belonging to target roomId from mixed server.log chunk', () => {
+    expect(extractRoomLogChunk(mixedChunk, 1)).toBe(
+      [
+        '[2026-12-27T16:23:20.001+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1:55776 | roomId=1 name="thi aws"',
+        '[2026-12-27T16:24:00.050+07:00] [WARN] [TAB_SWITCH] userId=2 | 10.0.0.2:4001 | roomId=1 attemptId=5',
+      ].join('\n')
+    )
+    expect(extractRoomLogChunk(mixedChunk, 999)).toBe('')
   })
 })

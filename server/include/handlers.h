@@ -88,14 +88,14 @@ json_t *topic_stats_to_json(const TopicStat *stats, int cnt);
 /* ==== Nhóm 3: Nhật ký hoạt động, xác thực, quản trị sinh viên & lịch sử thi ==== */
 
 /**
- * @brief Ghi một sự kiện nhật ký ra tệp văn bản theo chuẩn ISO UTC.
+ * @brief Ghi một sự kiện nhật ký nghiệp vụ vào `<log_dir>/server.log` (0 truy vấn DB, thread-safe).
  *
- * Khi `room_id > 0` sẽ ghi vào `<log_dir>/room_<room_id>.log`, ngược lại ghi vào
- * `<log_dir>/server.log`. Phải được gọi khi đang giữ `g_db_mutex`.
+ * Dùng 1 tệp `server.log` duy nhất với con trỏ `FILE*` mở sẵn và `g_log_mutex`.
+ * Định dạng: `[YYYY-MM-DDTHH:MM:SS.mmm+07:00] [LEVEL] [ACTION] userId=<id> | <ip> | <metadata>`.
  *
- * @param[in] actor_user_id ID người thực hiện (`<= 0` hiển thị `"Hệ thống"`).
+ * @param[in] actor_user_id ID người thực hiện (`<= 0` ghi `userId=0`).
  * @param[in] action        Mã hành động bắt buộc (ví dụ `"ROOM_CREATE"`, `"OFFLINE"`); NULL/rỗng bỏ qua.
- * @param[in] room_id       ID phòng thi liên quan (`<= 0` ghi vào `server.log`).
+ * @param[in] room_id       ID phòng thi liên quan (`> 0` bảo đảm có token `roomId=<id>` để Client lọc).
  * @param[in] attempt_id    ID lượt làm bài liên quan (thông tin phụ, không bắt buộc).
  * @param[in] ip_address    Địa chỉ IP client; NULL/rỗng mặc định thành `"127.0.0.1"`.
  * @param[in] metadata_text Chuỗi mô tả bổ sung; NULL đổi thành `"-"`.
@@ -105,8 +105,36 @@ void log_activity(int actor_user_id, const char *action, int room_id,
                   int attempt_id, const char *ip_address, const char *metadata_text);
 
 /**
- * @brief Đặt thư mục gốc lưu tệp log server (mặc định `"logs"`).
+ * @brief Ghi một sự kiện vận hành/lỗi (operational log) vào `<log_dir>/server.log` (thread-safe).
  *
+ * Các dòng mức `WARN`/`ERROR` được in đồng thời ra `stderr`.
+ *
+ * @param[in] level         Mức độ (`"INFO"`, `"WARN"`, `"ERROR"`).
+ * @param[in] component     Tên module nguồn (`"server"`, `"db"`, `"router"`, `"auth"`).
+ * @param[in] action        Mã sự kiện (`"SERVER_BOOT"`, `"REQ_FAIL"`, `"AUTH_LOGIN_FAIL"`, ...).
+ * @param[in] user_id       ID người dùng liên quan (`<= 0` ghi `userId=0`).
+ * @param[in] seq_id        Số thứ tự gói request (`> 0` mới ghi `seq=<seq_id>`).
+ * @param[in] ip_address    Địa chỉ IP client; NULL/rỗng mặc định `"127.0.0.1"`.
+ * @param[in] metadata_text Chuỗi chi tiết dạng logfmt; NULL đổi thành `"-"`.
+ */
+void log_server_event(const char *level, const char *component, const char *action,
+                      int user_id, int seq_id, const char *ip_address,
+                      const char *metadata_text);
+
+/**
+ * @brief Bọc chuỗi giá trị metadata trong dấu ngoặc kép `"..."`, làm sạch control chars và escape `"`/`\`.
+ */
+void log_quote_value(const char *src, char *dst, size_t dst_sz);
+
+/**
+ * @brief Đóng con trỏ tệp `server.log` đang mở (gọi khi tắt server hoặc dọn tài nguyên).
+ */
+void log_close(void);
+
+/**
+ * @brief Đặt thư mục gốc lưu tệp `server.log` (mặc định `"logs"`).
+ *
+ * Đóng handle tệp cũ nếu đang mở để các lần ghi kế tiếp chuyển sang thư mục mới.
  * Dùng trong unit test để cô lập log vào thư mục tạm (ví dụ `"/tmp/mooc_test_logs"`).
  *
  * @param[in] dir_path Đường dẫn thư mục đích (NULL/rỗng sẽ đặt lại về `"logs"`).

@@ -50,14 +50,26 @@ static void reset_test_log_dir(void) {
     presence_reset_all();
 }
 
-/* Đếm số dòng chứa chuỗi needle trong tệp log phòng (room_id > 0) hoặc server.log (<= 0) */
+/* Kiểm tra 1 dòng log có khớp chính xác biên token roomId=<room_id> hay không */
+static int line_matches_room_id(const char *line, int room_id) {
+    char token[32];
+    int tlen = snprintf(token, sizeof(token), "roomId=%d", room_id);
+    if (tlen <= 0) return 0;
+    const char *p = line;
+    while ((p = strstr(p, token)) != NULL) {
+        int before_ok = (p == line || p[-1] == ' ' || p[-1] == '|');
+        char after = p[tlen];
+        int after_ok = (after == '\0' || after == ' ' || after == '\r' || after == '\n');
+        if (before_ok && after_ok) return 1;
+        p += tlen;
+    }
+    return 0;
+}
+
+/* Đếm số dòng chứa chuỗi needle trong <TEST_LOG_DIR>/server.log (lọc thêm roomId nếu room_id > 0) */
 static int count_lines_matching_in_log(int room_id, const char *needle) {
     char path[320];
-    if (room_id > 0) {
-        snprintf(path, sizeof(path), "%s/room_%d.log", TEST_LOG_DIR, room_id);
-    } else {
-        snprintf(path, sizeof(path), "%s/server.log", TEST_LOG_DIR);
-    }
+    snprintf(path, sizeof(path), "%s/server.log", TEST_LOG_DIR);
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
         return 0;
@@ -65,6 +77,9 @@ static int count_lines_matching_in_log(int room_id, const char *needle) {
     int count = 0;
     char line[2048];
     while (fgets(line, sizeof(line), fp) != NULL) {
+        if (room_id > 0 && !line_matches_room_id(line, room_id)) {
+            continue;
+        }
         if (strstr(line, needle) != NULL) {
             count++;
         }
@@ -702,10 +717,10 @@ static void test_business_modules_and_timer(void) {
 
     req = json_pack("{s:s, s:i}", "action", "logs", "roomId", prac_rid);
     ASSERT_TRUE(handle_get_audit_logs(&teacher_cli, req, &out, err, sizeof(err)) == 1, "PRAC1 logs query");
-    const char *prac_text = jstr(out, "text", "");
-    ASSERT_TRUE(strstr(prac_text, "[ROOM_CREATE]") != NULL, "PRACTICE records Teacher ROOM_CREATE");
-    ASSERT_TRUE(strstr(prac_text, "[START_EXAM]") == NULL && strstr(prac_text, "[ANSWER_CHANGE]") == NULL &&
-                strstr(prac_text, "[SUBMIT_EXAM]") == NULL,
+    ASSERT_TRUE(count_lines_matching_in_log(prac_rid, "[ROOM_CREATE]") == 1, "PRACTICE records Teacher ROOM_CREATE");
+    ASSERT_TRUE(count_lines_matching_in_log(prac_rid, "[START_EXAM]") == 0 &&
+                count_lines_matching_in_log(prac_rid, "[ANSWER_CHANGE]") == 0 &&
+                count_lines_matching_in_log(prac_rid, "[SUBMIT_EXAM]") == 0,
                 "PRACTICE must NOT create student exam logs on server");
     json_decref(req); json_decref(out); out = NULL;
 
@@ -2562,25 +2577,34 @@ static void test_audit_logs_text_incremental_and_index(void) {
     json_decref(out);
     out = NULL;
 
-    /* Kiểm tra log ngoài phòng (room_id <= 0) đi vào server.log thay vì room_<id>.log */
-    log_activity(0, "SERVER_BOOT", 0, 0, "127.0.0.1", "port=8080");
-    ASSERT_TRUE(count_lines_matching_in_log(0, "[SERVER_BOOT]") == 1, "room_id <= 0 writes to server.log");
+    /* Kiểm tra operational log (log_server_event) đi vào server.log với [LEVEL] [component] [ACTION] */
+    log_server_event("INFO", "server", "SERVER_BOOT", 0, 0, "127.0.0.1", "port=8080");
+    ASSERT_TRUE(count_lines_matching_in_log(0, "[INFO] [server] [SERVER_BOOT] userId=0") == 1,
+                "log_server_event writes structured operational line to server.log");
 
-    /* Đọc trước phần log Teacher (3 dòng: ROOM_CREATE, ROOM_UPDATE, ROOM_ASSIGN) để test phân lô 5 dòng SV */
+    /* Xác nhận KHÔNG tạo file tách room_<id>.log trên server */
+    char legacy_room_path[320];
+    snprintf(legacy_room_path, sizeof(legacy_room_path), "%s/room_%d.log", TEST_LOG_DIR, rid);
+    FILE *legacy_fp = fopen(legacy_room_path, "rb");
+    ASSERT_TRUE(legacy_fp == NULL, "server no longer creates per-room log files");
+
+    /* Đọc toàn bộ log hiện có từ server.log (gồm DB_INIT, ROOM_CREATE, ROOM_UPDATE, ROOM_ASSIGN, SERVER_BOOT) */
     req = json_pack("{s:s, s:i, s:s, s:i}", "action", "logs", "roomId", rid, "format", "text", "afterId", 0);
-    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "read teacher room actions");
-    ASSERT_TRUE(jint(out, "count", 0) == 3, "3 teacher room action lines");
+    ASSERT_TRUE(handle_get_audit_logs(&tcli, req, &out, err, sizeof(err)) == 1, "read server.log initial chunk");
+    ASSERT_TRUE(jint(out, "count", 0) >= 4, "server.log has room actions + operational logs");
     const char *t_text = jstr(out, "text", "");
-    ASSERT_TRUE(strstr(t_text, "[ROOM_CREATE]") != NULL, "teacher ROOM_CREATE present");
-    ASSERT_TRUE(strstr(t_text, "[ROOM_UPDATE]") != NULL, "teacher ROOM_UPDATE present");
-    ASSERT_TRUE(strstr(t_text, "[ROOM_ASSIGN]") != NULL, "teacher ROOM_ASSIGN present");
+    ASSERT_TRUE(strstr(t_text, "[INFO] [ROOM_CREATE]") != NULL, "teacher ROOM_CREATE present with [INFO]");
+    ASSERT_TRUE(strstr(t_text, "[INFO] [ROOM_UPDATE]") != NULL, "teacher ROOM_UPDATE present with [INFO]");
+    ASSERT_TRUE(strstr(t_text, "name=\"Log Text Room Updated\"") != NULL, "room name with spaces is quoted");
+    ASSERT_TRUE(strstr(t_text, "[INFO] [ROOM_ASSIGN]") != NULL, "teacher ROOM_ASSIGN present with [INFO]");
+    ASSERT_TRUE(strstr(t_text, "[INFO] [server] [SERVER_BOOT]") != NULL, "operational SERVER_BOOT streamed in server.log");
     int teacher_offset = jint(out, "lastId", 0);
     ASSERT_TRUE(teacher_offset > 0, "teacher_offset > 0");
     json_decref(req);
     json_decref(out);
     out = NULL;
 
-    /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata, kiểm tra mốc giờ UTC+7 */
+    /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata, kiểm tra mốc giờ ISO+07:00 có ms */
     time_t log_before = time(NULL);
     log_activity(student_uid, "JOIN_ROOM", rid, 0, "10.0.0.1:1001", "step=1");
     time_t log_after = time(NULL);
@@ -2599,7 +2623,7 @@ static void test_audit_logs_text_incremental_and_index(void) {
     int last_id_1 = jint(out, "lastId", 0);
     ASSERT_TRUE(last_id_1 > 0, "batch 1 lastId > 0");
     const char *text_1 = jstr(out, "text", "");
-    /* Khớp tiền tố [YYYY-MM-DD HH:MM:SS] theo múi giờ Việt Nam UTC+7 (không còn dạng T...Z) */
+    /* Khớp tiền tố [YYYY-MM-DDTHH:MM:SS.mmm+07:00] theo giờ Việt Nam UTC+7 */
     char vn_prefix_before[32];
     char vn_prefix_after[32];
     struct tm tm_vn_before;
@@ -2608,16 +2632,18 @@ static void test_audit_logs_text_incremental_and_index(void) {
     time_t t_vn_after = log_after + 7 * 3600;
     gmtime_r(&t_vn_before, &tm_vn_before);
     gmtime_r(&t_vn_after, &tm_vn_after);
-    strftime(vn_prefix_before, sizeof(vn_prefix_before), "[%Y-%m-%d %H:%M:%S] ", &tm_vn_before);
-    strftime(vn_prefix_after, sizeof(vn_prefix_after), "[%Y-%m-%d %H:%M:%S] ", &tm_vn_after);
+    strftime(vn_prefix_before, sizeof(vn_prefix_before), "[%Y-%m-%dT%H:%M:%S.", &tm_vn_before);
+    strftime(vn_prefix_after, sizeof(vn_prefix_after), "[%Y-%m-%dT%H:%M:%S.", &tm_vn_after);
     ASSERT_TRUE(strncmp(text_1, vn_prefix_before, strlen(vn_prefix_before)) == 0 ||
                 strncmp(text_1, vn_prefix_after, strlen(vn_prefix_after)) == 0,
-                "batch 1 uses fixed UTC+7 [YYYY-MM-DD HH:MM:SS] prefix");
+                "batch 1 uses ISO-8601 UTC+7 with milliseconds prefix");
+    ASSERT_TRUE(strstr(text_1, "+07:00] [INFO] [JOIN_ROOM]") != NULL, "batch 1 has +07:00, [INFO], [JOIN_ROOM]");
     ASSERT_TRUE(strstr(text_1, "Z] [") == NULL, "batch 1 no longer writes UTC Z suffix");
     ASSERT_TRUE(strchr(text_1, '\r') == NULL, "batch 1 has no CR");
-    ASSERT_TRUE(strstr(text_1, "[JOIN_ROOM]") != NULL, "batch 1 has JOIN_ROOM");
+    char expected_actor[48];
+    snprintf(expected_actor, sizeof(expected_actor), "userId=%d | 10.0.0.1:1001 | roomId=%d ", student_uid, rid);
+    ASSERT_TRUE(strstr(text_1, expected_actor) != NULL, "batch 1 logs userId and auto-prepends roomId");
     ASSERT_TRUE(strstr(text_1, "[START_EXAM]") != NULL, "batch 1 has START_EXAM");
-    ASSERT_TRUE(strstr(text_1, "Nguyen Van A") != NULL, "displayName newlines sanitized");
     int nl_count_1 = 0;
     for (size_t idx = 0; text_1[idx] != '\0'; idx++) {
         if (text_1[idx] == '\n') {
@@ -2638,8 +2664,8 @@ static void test_audit_logs_text_incremental_and_index(void) {
     int last_id_2 = jint(out, "lastId", 0);
     ASSERT_TRUE(last_id_2 > last_id_1, "batch 2 lastId advances");
     const char *text_2 = jstr(out, "text", "");
-    ASSERT_TRUE(strstr(text_2, "[ANSWER_CHANGE]") != NULL, "batch 2 has ANSWER_CHANGE");
-    ASSERT_TRUE(strstr(text_2, "[TAB_SWITCH]") != NULL, "batch 2 has TAB_SWITCH");
+    ASSERT_TRUE(strstr(text_2, "[INFO] [ANSWER_CHANGE]") != NULL, "batch 2 has [INFO] [ANSWER_CHANGE]");
+    ASSERT_TRUE(strstr(text_2, "[WARN] [TAB_SWITCH]") != NULL, "batch 2 has [WARN] [TAB_SWITCH]");
     json_decref(req);
     json_decref(out);
     out = NULL;
@@ -2673,14 +2699,11 @@ static void test_audit_logs_text_incremental_and_index(void) {
     json_decref(out);
     out = NULL;
 
-    /* 8. Cắt chuỗi UTF-8 nhiều byte đúng giữa ký tự (126 byte 'a' + "ệ" 3 byte -> cắt tại byte 127) & ký tự < 0x20 */
-    char long_vn_name[140];
-    memset(long_vn_name, 'a', 126);
-    memcpy(long_vn_name + 126, "ệ", 4);
-    sqlite3_stmt *upd_u = db_prepare("UPDATE users SET display_name = ? WHERE id = ?;");
-    db_set_text(upd_u, 1, long_vn_name);
-    db_set_int(upd_u, 2, student_uid);
-    db_run_and_close(upd_u);
+    /* 8. Cắt chuỗi UTF-8 nhiều byte trong metadata & ký tự điều khiển < 0x20 */
+    char long_vn_meta[560];
+    memset(long_vn_meta, 'a', 509);
+    memcpy(long_vn_meta + 509, "ệ", 4);
+    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", long_vn_meta);
     log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "ctrl\x01\x07ok");
 
     req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
@@ -2701,11 +2724,12 @@ static void test_audit_logs_text_incremental_and_index(void) {
     big_meta[sizeof(big_meta) - 1] = '\0';
     const int bulk_rows = 2400;
     char bulk_path[320];
-    snprintf(bulk_path, sizeof(bulk_path), "%s/room_%d.log", TEST_LOG_DIR, rid);
+    snprintf(bulk_path, sizeof(bulk_path), "%s/server.log", TEST_LOG_DIR);
     FILE *bfp = fopen(bulk_path, "a");
-    ASSERT_TRUE(bfp != NULL, "open room log for bulk append");
+    ASSERT_TRUE(bfp != NULL, "open server.log for bulk append");
     for (int b = 0; b < bulk_rows; b++) {
-        fprintf(bfp, "[2026-12-22T08:00:00Z] [ANSWER_CHANGE] sv_log1 | 10.0.0.1 | %s\n", big_meta);
+        fprintf(bfp, "[2026-12-22T15:00:00.000+07:00] [INFO] [ANSWER_CHANGE] userId=2 | 10.0.0.1 | roomId=%d %s\n",
+                rid, big_meta);
     }
     fclose(bfp);
 

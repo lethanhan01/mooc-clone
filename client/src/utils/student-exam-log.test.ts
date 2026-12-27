@@ -1,115 +1,72 @@
 // @vitest-environment jsdom
 /**
  * @file student-exam-log.test.ts
- * @description Unit test cho tiện ích ghi/đọc/lọc log bài làm sinh viên tại client.
+ * @description Kiểm thử ghi/đọc/lọc nhật ký cục bộ của sinh viên trên 1 tệp duy nhất `student.log`
+ * (key `'student'`), định dạng ISO-8601 +07:00 có mili-giây, `[LEVEL]`, và lọc biên `(username + roomId + attemptId)`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AttemptQuestionResponse } from '@/types'
 import {
   appendStudentExamLog,
-  buildStudentExamLogKey,
   filterStudentLogLines,
-  formatSelectedAnswerDetail,
   formatStudentExamLogLine,
-  hasStudentExamLog,
+  hasExactLogToken,
+  quoteLogValue,
   readStudentExamLogLines,
+  STUDENT_LOG_FILE_KEY,
+  STUDENT_LOG_STORAGE_KEY,
 } from './student-exam-log'
-
-function makeQuestion(id: number, optionIds: number[]): AttemptQuestionResponse {
-  return {
-    id,
-    content: `Câu hỏi ${id}`,
-    difficulty: 'EASY',
-    questionType: 'SINGLE_CHOICE',
-    topic: 'Mạng máy tính',
-    status: 'ACTIVE',
-    options: optionIds.map((oid, idx) => ({ id: oid, content: `Phương án ${idx + 1}`, position: idx })),
-  }
-}
 
 describe('student-exam-log', () => {
   afterEach(() => {
     localStorage.clear()
     delete window.gatewayApi
-    vi.restoreAllMocks()
   })
 
-  it('sanitizes dangerous characters in buildStudentExamLogKey and rejects invalid inputs', () => {
-    expect(buildStudentExamLogKey('sv01', 5, 42, '2026-12-22T09:00:01Z')).toBe(
-      'sv01_room-5_attempt-42_20261222T090001Z'
+  it('formats lines in ISO-8601 +07:00 with ms, auto [LEVEL], roomId and attemptId tokens', () => {
+    const t = new Date(Date.UTC(2026, 11, 27, 11, 6, 34, 123))
+    expect(
+      formatStudentExamLogLine({
+        action: 'ANSWER_SUBMIT_OK',
+        username: 'sv01',
+        roomId: 12,
+        attemptId: 99,
+        detail: 'qId=31 ans=123',
+        now: t,
+      })
+    ).toBe('[2026-12-27T18:06:34.123+07:00] [INFO] [ANSWER_SUBMIT_OK] sv01 | CLIENT | roomId=12 attemptId=99 qId=31 ans=123')
+
+    expect(
+      formatStudentExamLogLine({
+        action: 'ANSWER_SUBMIT_ERROR',
+        username: 'sv01',
+        roomId: 12,
+        attemptId: 99,
+        detail: `qId=31 ans=123 err=${quoteLogValue('Mất\nkết "nối"')}`,
+        now: t,
+      })
+    ).toBe(
+      '[2026-12-27T18:06:34.123+07:00] [ERROR] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | roomId=12 attemptId=99 qId=31 ans=123 err="Mất kết \\"nối\\""'
     )
-    expect(buildStudentExamLogKey('../sv 01/evil\\path', 9, 12, '2026-12-22T09:00:01Z')).toBe(
-      'sv_01_evil_path_room-9_attempt-12_20261222T090001Z'
-    )
-    expect(buildStudentExamLogKey('sv01', undefined, 42, '2026-12-22T09:00:01Z')).toBe(
-      'sv01_room-0_attempt-42_20261222T090001Z'
-    )
-    expect(buildStudentExamLogKey('', 5, 10, '2026-12-22T09:00:01Z')).toBeNull()
-    expect(buildStudentExamLogKey('sv01', 5, 0, '2026-12-22T09:00:01Z')).toBeNull()
-    expect(buildStudentExamLogKey('sv01', 5, -5, '2026-12-22T09:00:01Z')).toBeNull()
-    expect(buildStudentExamLogKey('sv01', 5, 42, '')).toBeNull()
-    expect(buildStudentExamLogKey('sv01', 5, 42, undefined)).toBeNull()
+
+    expect(
+      formatStudentExamLogLine({
+        action: 'TAB_SWITCH',
+        username: 'sv01',
+        roomId: 12,
+        attemptId: 99,
+        now: t,
+      })
+    ).toBe('[2026-12-27T18:06:34.123+07:00] [WARN] [TAB_SWITCH] sv01 | CLIENT | roomId=12 attemptId=99')
   })
 
-  it('isolates logs for two attempts sharing the same attemptId across DB resets via startedAt', () => {
-    const oldStartedAt = '2026-12-22T09:49:08Z'
-    const newStartedAt = '2026-12-22T12:10:03Z'
-
-    appendStudentExamLog({
-      username: 'student_alice',
-      roomId: 1,
-      attemptId: 1,
-      startedAt: oldStartedAt,
-      action: 'SESSION_START',
-      detail: 'roomId=1 attemptId=1 | Lớp LTM thứ 2',
-      now: new Date(Date.UTC(2026, 11, 22, 9, 49, 8)),
+  it('appends all student events to a single Electron key "student" and reads back filtered by attempt', () => {
+    let stored = ''
+    const appendRoleLog = vi.fn((_role: 'student', _key: string, content: string) => {
+      stored += `${content}\n`
+      return true
     })
+    const readRoleLog = vi.fn(() => stored)
 
-    expect(hasStudentExamLog('student_alice', 1, 1, oldStartedAt)).toBe(true)
-    expect(hasStudentExamLog('student_alice', 1, 1, newStartedAt)).toBe(false)
-
-    appendStudentExamLog({
-      username: 'student_alice',
-      roomId: 1,
-      attemptId: 1,
-      startedAt: newStartedAt,
-      action: 'SESSION_START',
-      detail: 'roomId=1 attemptId=1 | thi cuối kì điện toán đám mây',
-      now: new Date(Date.UTC(2026, 11, 22, 12, 10, 3)),
-    })
-
-    expect(readStudentExamLogLines('student_alice', 1, 1, newStartedAt)).toEqual([
-      '[2026-12-22 19:10:03] [SESSION_START] student_alice | CLIENT | roomId=1 attemptId=1 | thi cuối kì điện toán đám mây',
-    ])
-    expect(readStudentExamLogLines('student_alice', 1, 1, oldStartedAt)).toEqual([
-      '[2026-12-22 16:49:08] [SESSION_START] student_alice | CLIENT | roomId=1 attemptId=1 | Lớp LTM thứ 2',
-    ])
-  })
-
-  it('formats log lines in UTC+7 on disk and flattens newlines', () => {
-    const fixedDate = new Date(Date.UTC(2026, 11, 22, 8, 4, 9))
-    const line = formatStudentExamLogLine({
-      action: 'ANSWER_SUBMIT_ERROR',
-      username: 'sv01\r\n',
-      detail: 'Câu 3 (Q#12) | Từ chối:\nAttempt closed\r\nnow',
-      now: fixedDate,
-    })
-
-    expect(line).toBe('[2026-12-22 15:04:09] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Từ chối: Attempt closed now')
-    expect(line.includes('\n')).toBe(false)
-    expect(line.includes('\r')).toBe(false)
-  })
-
-  it('formats selected answers for single-choice, multi-choice, and fallback without question', () => {
-    const q = makeQuestion(12, [101, 102, 103])
-    expect(formatSelectedAnswerDetail(q, { questionId: 12, selectedOptionId: 101 })).toBe('A (id=101)')
-    expect(formatSelectedAnswerDetail(q, { questionId: 12, selectedOptionIds: [101, 103] })).toBe('A, C (ids=101,103)')
-    expect(formatSelectedAnswerDetail(undefined, { questionId: 12, selectedOptionId: 102 })).toBe('optionId=102')
-    expect(formatSelectedAnswerDetail(undefined, { questionId: 12, selectedOptionIds: [102, 103] })).toBe('optionIds=102,103')
-  })
-
-  it('appends ISO UTC and reads newest-first in UTC+7 via Electron role-log gatewayApi', () => {
-    const files = new Map<string, string>()
     window.gatewayApi = {
       isDesktop: true,
       request: vi.fn(),
@@ -117,97 +74,78 @@ describe('student-exam-log', () => {
       readSessionFile: vi.fn(() => null),
       writeSessionFile: vi.fn(() => true),
       deleteSessionFile: vi.fn(() => true),
-      appendRoleLog: vi.fn((role: 'student' | 'teacher', key: string, line: string) => {
-        const pathKey = `${role}/${key}`
-        files.set(pathKey, `${files.get(pathKey) ?? ''}${line}\n`)
-        return true
-      }),
-      writeRoleLog: vi.fn(() => true),
-      readRoleLog: vi.fn((role: 'student' | 'teacher', key: string) => files.get(`${role}/${key}`) ?? null),
+      appendRoleLog,
+      readRoleLog,
     }
 
-    const startedAt = '2026-12-22T02:00:01Z'
-    expect(hasStudentExamLog('sv01', 5, 7, startedAt)).toBe(false)
-
-    const ok1 = appendStudentExamLog({
+    appendStudentExamLog({
+      username: 'sv01',
+      action: 'AUTH_LOGIN_OK',
+      detail: 'role=STUDENT',
+      now: new Date(Date.UTC(2026, 11, 27, 1, 0, 0, 0)),
+    })
+    appendStudentExamLog({
       username: 'sv01',
       roomId: 5,
       attemptId: 7,
-      startedAt,
       action: 'SESSION_START',
-      detail: 'roomId=5 attemptId=7 | Thi giữa kỳ',
-      now: new Date(Date.UTC(2026, 11, 22, 2, 0, 1)),
+      detail: 'title="Thi GK"',
+      now: new Date(Date.UTC(2026, 11, 27, 1, 1, 0, 10)),
     })
-    const ok2 = appendStudentExamLog({
+    appendStudentExamLog({
+      username: 'sv01',
+      roomId: 5,
+      attemptId: 70,
+      action: 'ANSWER_SUBMIT_OK',
+      detail: 'qId=9 ans=90',
+      now: new Date(Date.UTC(2026, 11, 27, 1, 2, 0, 20)),
+    })
+    appendStudentExamLog({
+      username: 'sv02',
+      roomId: 5,
+      attemptId: 7,
+      action: 'ANSWER_SUBMIT_OK',
+      detail: 'qId=8 ans=80',
+      now: new Date(Date.UTC(2026, 11, 27, 1, 3, 0, 30)),
+    })
+    appendStudentExamLog({
       username: 'sv01',
       roomId: 5,
       attemptId: 7,
-      startedAt,
-      action: 'ANSWER_SUBMIT_ERROR',
-      detail: 'Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
-      now: new Date(Date.UTC(2026, 11, 22, 2, 1, 2)),
+      action: 'ANSWER_SUBMIT_OK',
+      detail: 'qId=1 ans=11',
+      now: new Date(Date.UTC(2026, 11, 27, 1, 4, 0, 40)),
     })
 
-    expect(ok1).toBe(true)
-    expect(ok2).toBe(true)
-    expect(hasStudentExamLog('sv01', 5, 7, startedAt)).toBe(true)
-    expect(window.gatewayApi.appendRoleLog).toHaveBeenCalledTimes(2)
-    expect(window.gatewayApi.appendRoleLog).toHaveBeenNthCalledWith(
-      1,
-      'student',
-      'sv01_room-5_attempt-7_20261222T020001Z',
-      '[2026-12-22 09:00:01] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 | Thi giữa kỳ'
-    )
+    expect(appendRoleLog).toHaveBeenCalledTimes(5)
+    for (let i = 1; i <= 5; i++) {
+      expect(appendRoleLog).toHaveBeenNthCalledWith(i, 'student', STUDENT_LOG_FILE_KEY, expect.any(String))
+    }
 
-    const lines = readStudentExamLogLines('sv01', 5, 7, startedAt)
+    const lines = readStudentExamLogLines('sv01', 5, 7)
     expect(lines).toEqual([
-      '[2026-12-22 09:01:02] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: A (id=101) | Lỗi mạng: mất kết nối',
-      '[2026-12-22 09:00:01] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 | Thi giữa kỳ',
+      '[2026-12-27T08:04:00.040+07:00] [INFO] [ANSWER_SUBMIT_OK] sv01 | CLIENT | roomId=5 attemptId=7 qId=1 ans=11',
+      '[2026-12-27T08:01:00.010+07:00] [INFO] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=7 title="Thi GK"',
     ])
   })
 
-  it('falls back to localStorage when gatewayApi is unavailable', () => {
-    const startedAt = '2026-12-22T03:00:00Z'
+  it('falls back to single localStorage key and matches exact token boundaries', () => {
+    expect(hasExactLogToken('roomId=1 attemptId=10 qId=1', 'attemptId=1')).toBe(false)
+    expect(hasExactLogToken('roomId=1 attemptId=1 qId=1', 'attemptId=1')).toBe(true)
+
     appendStudentExamLog({
       username: 'sv02',
       roomId: 8,
       attemptId: 15,
-      startedAt,
-      action: 'NETWORK_DISCONNECTED',
-      detail: 'Mất kết nối tới server',
-      now: new Date(Date.UTC(2026, 11, 22, 3, 0, 0)),
+      action: 'FLAG_TOGGLE',
+      detail: 'qId=4 flagged=true',
+      now: new Date(Date.UTC(2026, 11, 27, 2, 0, 0, 0)),
     })
-    appendStudentExamLog({
-      username: 'sv02',
-      roomId: 8,
-      attemptId: 15,
-      startedAt,
-      action: 'NETWORK_RECONNECTED',
-      detail: 'Đã khôi phục kết nối tới server',
-      now: new Date(Date.UTC(2026, 11, 22, 3, 0, 10)),
-    })
+    expect(localStorage.getItem(STUDENT_LOG_STORAGE_KEY)).toContain('[FLAG_TOGGLE]')
 
-    expect(hasStudentExamLog('sv02', 8, 15, startedAt)).toBe(true)
-    expect(readStudentExamLogLines('sv02', 8, 15, startedAt)).toEqual([
-      '[2026-12-22 10:00:10] [NETWORK_RECONNECTED] sv02 | CLIENT | Đã khôi phục kết nối tới server',
-      '[2026-12-22 10:00:00] [NETWORK_DISCONNECTED] sv02 | CLIENT | Mất kết nối tới server',
-    ])
-  })
-
-  it('filters log lines accurately by action group tokens and case-insensitive query', () => {
-    const lines = [
-      '[2026-12-22 10:05:00] [EXAM_SUBMIT_OK] sv01 | CLIENT | mode=MANUAL | submitted=10/10',
-      '[2026-12-22 10:03:00] [NETWORK_RECONNECTED] sv01 | CLIENT | Đã khôi phục kết nối',
-      '[2026-12-22 10:02:00] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Đáp án: A (id=101) | Lỗi mạng',
-      '[2026-12-22 10:01:00] [NETWORK_DISCONNECTED] sv01 | CLIENT | Mất kết nối [ANSWER_SUBMIT_OK]',
-      '[2026-12-22 10:00:00] [ANSWER_SUBMIT_OK] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: B (id=99)',
-    ]
-
-    expect(filterStudentLogLines(lines, 'all', '')).toHaveLength(5)
-    expect(filterStudentLogLines(lines, 'answer', '')).toHaveLength(2)
-    expect(filterStudentLogLines(lines, 'error', '')).toHaveLength(2)
-    expect(filterStudentLogLines(lines, 'network', '')).toHaveLength(2)
-    expect(filterStudentLogLines(lines, 'submit', '')).toHaveLength(1)
-    expect(filterStudentLogLines(lines, 'error', 'câu 3')).toEqual([lines[2]])
+    const lines = readStudentExamLogLines('sv02', 8, 15)
+    expect(lines).toHaveLength(1)
+    expect(filterStudentLogLines(lines, 'answer', '')).toEqual(lines)
+    expect(filterStudentLogLines(lines, 'error', '')).toEqual([])
   })
 })

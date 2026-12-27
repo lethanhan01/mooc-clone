@@ -1,10 +1,10 @@
 /**
  * @file room-logs.utils.ts
- * @description Các hàm thuần xử lý luồng log phòng thi giáo viên: đổi giờ UTC->UTC+7 khi hiển thị,
- * nối log mới lên đầu (mới nhất trên cùng), lọc theo token `[ACTION]` + từ khóa, lưu đồng bộ xuống
- * `client/data/logs/teacher/room-<roomId>.txt` (không trùng dòng) và tải tệp `.txt`.
+ * @description Các hàm thuần xử lý luồng log phòng thi giáo viên đọc trực tiếp từ máy chủ:
+ * tách dòng thuộc đúng `roomId`, đổi giờ UTC->UTC+7 khi hiển thị (tương thích dòng cũ),
+ * nối log mới lên đầu (mới nhất trên cùng), lọc theo token `[ACTION]` + từ khóa và tải tệp `.txt`.
  */
-import { downloadTextFile, formatLogLineToVnTime } from '@/utils/student-exam-log'
+import { downloadTextFile, formatLogLineToVnTime, hasExactLogToken } from '@/utils/student-exam-log'
 
 /** Nhóm lọc sự kiện log trên giao diện giám sát. */
 export type LogFilterGroup = 'all' | 'teacher' | 'tab' | 'presence' | 'answer' | 'exam' | 'room'
@@ -37,132 +37,29 @@ const GROUP_ACTION_TOKENS: Record<Exclude<LogFilterGroup, 'all'>, readonly strin
   room: ['] [JOIN_ROOM] ', '] [LEAVE_ROOM] '],
 }
 
-const TEACHER_LOG_STORAGE_PREFIX = 'mooc_teacher_room_log:'
-
-interface TeacherRoomSyncState {
-  gen: number
-  lastWrittenOffset: number
-}
-
-const teacherSyncState = new Map<number, TeacherRoomSyncState>()
-
-function getOrInitSyncState(roomId: number): TeacherRoomSyncState {
-  let state = teacherSyncState.get(roomId)
-  if (!state) {
-    state = { gen: 0, lastWrittenOffset: 0 }
-    teacherSyncState.set(roomId, state)
-  }
-  return state
-}
-
-/** Reset bộ đếm đồng bộ log giáo viên (chỉ dùng trong unit test). */
-export function resetTeacherRoomLogSyncState(): void {
-  teacherSyncState.clear()
+/**
+ * Kiểm tra một dòng trong luồng `server.log` có thuộc phòng `roomId` hay không.
+ * Khớp chính xác biên token `roomId=<id>` để tránh khớp nhầm `roomId=10` khi tìm `roomId=1`.
+ */
+export function matchLogLineRoom(line: string, roomId: number): boolean {
+  if (!Number.isInteger(roomId) || roomId <= 0) return false
+  return hasExactLogToken(line, `roomId=${roomId}`)
 }
 
 /**
- * Tạo khóa tệp log phòng thi cho giáo viên (`room-<roomId>` -> `client/data/logs/teacher/room-<roomId>.txt`).
+ * Tách từ khối `server.log` thô chỉ các dòng thuộc phòng `roomId` (giữ nguyên thứ tự gốc).
  */
-export function buildTeacherRoomLogKey(roomId: number | null | undefined): string | null {
-  if (!Number.isInteger(roomId) || (roomId ?? 0) <= 0) return null
-  return `room-${roomId}`
-}
-
-function writeTeacherLogStorage(key: string, rawUtcChunk: string, replaceFile: boolean): boolean {
-  if (typeof window !== 'undefined') {
-    if (replaceFile && window.gatewayApi?.writeRoleLog) {
-      return window.gatewayApi.writeRoleLog('teacher', key, rawUtcChunk)
-    }
-    if (!replaceFile && window.gatewayApi?.appendRoleLog) {
-      return window.gatewayApi.appendRoleLog('teacher', key, rawUtcChunk)
+export function extractRoomLogChunk(rawServerChunk: string, roomId: number): string {
+  if (!rawServerChunk.trim() || !Number.isInteger(roomId) || roomId <= 0) return ''
+  const rawLines = rawServerChunk.split(/\r?\n/)
+  const matched: string[] = []
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i]
+    if (line.length > 0 && matchLogLineRoom(line, roomId)) {
+      matched.push(line)
     }
   }
-
-  try {
-    const storageKey = `${TEACHER_LOG_STORAGE_PREFIX}${key}`
-    const normalized = rawUtcChunk
-      .replace(/\r\n/g, '\n')
-      .replace(/\r/g, '\n')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .join('\n')
-    if (!normalized) return false
-    if (replaceFile) {
-      localStorage.setItem(storageKey, `${normalized}\n`)
-    } else {
-      const prev = localStorage.getItem(storageKey) ?? ''
-      localStorage.setItem(storageKey, `${prev}${normalized}\n`)
-    }
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * Bắt đầu 1 lượt đồng bộ toàn bộ snapshot từ Server cho `roomId` và trả mã thế hệ `gen`
- * để loại bỏ lượt đồng bộ cũ nếu có mutation/sync mới hơn chen vào.
- */
-export function beginTeacherRoomSnapshot(roomId: number): number {
-  const state = getOrInitSyncState(roomId)
-  state.gen += 1
-  return state.gen
-}
-
-/**
- * Ghi nguyên tử toàn bộ nội dung snapshot vào `client/data/logs/teacher/room-<roomId>.txt`
- * nếu `gen` vẫn là mới nhất, đồng thời cập nhật `lastWrittenOffset` để chặn append trùng.
- */
-export function commitTeacherRoomSnapshot(
-  roomId: number,
-  gen: number,
-  fullUtcText: string,
-  finalOffset: number
-): boolean {
-  const key = buildTeacherRoomLogKey(roomId)
-  if (!key || !fullUtcText.trim()) return false
-  const state = teacherSyncState.get(roomId)
-  if (!state || state.gen !== gen) return false
-  const ok = writeTeacherLogStorage(key, fullUtcText, true)
-  if (ok) {
-    state.lastWrittenOffset = Math.max(0, finalOffset)
-  }
-  return ok
-}
-
-/**
- * Lưu khối log chuẩn ISO UTC nhận từ Server xuống tệp cục bộ `client/data/logs/teacher/room-<roomId>.txt`.
- * Khi `replaceFile === true` (lần kéo đầu từ offset 0) sẽ tăng `gen` hủy snapshot nền cũ và ghi đè sạch;
- * khi `replaceFile === false` sẽ bỏ qua nếu `newLastId <= lastWrittenOffset` để chống trùng dòng tuyệt đối.
- */
-export function persistTeacherRoomLogChunk(
-  roomId: number | null | undefined,
-  rawUtcChunk: string,
-  replaceFile: boolean,
-  newLastId?: number
-): boolean {
-  const key = buildTeacherRoomLogKey(roomId)
-  if (!key || !rawUtcChunk.trim() || !roomId) return false
-
-  const state = getOrInitSyncState(roomId)
-  if (replaceFile) {
-    state.gen += 1
-    const ok = writeTeacherLogStorage(key, rawUtcChunk, true)
-    if (ok && typeof newLastId === 'number') {
-      state.lastWrittenOffset = Math.max(0, newLastId)
-    }
-    return ok
-  }
-
-  if (typeof newLastId === 'number' && newLastId <= state.lastWrittenOffset) {
-    return false
-  }
-  const ok = writeTeacherLogStorage(key, rawUtcChunk, false)
-  if (ok && typeof newLastId === 'number') {
-    state.lastWrittenOffset = Math.max(state.lastWrittenOffset, newLastId)
-  }
-  return ok
+  return matched.join('\n')
 }
 
 /**

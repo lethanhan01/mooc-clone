@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * @file StudentAttemptLogPanel.test.tsx
- * @description Kiểm thử panel hiển thị nhật ký bài làm sinh viên lưu tại client.
+ * @description Kiểm thử panel hiển thị nhật ký bài làm sinh viên lọc từ `student.log` chung.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,56 +14,66 @@ describe('StudentAttemptLogPanel', () => {
     localStorage.clear()
   })
 
-  it('renders client logs newest-first in UTC+7 and filters by error group and search query', () => {
-    const startedAt = '2026-12-22T01:00:00Z'
+  it('filters single student.log by (username + roomId + attemptId), renders newest-first and supports search', () => {
+    appendStudentExamLog({
+      username: 'sv01',
+      action: 'AUTH_LOGIN_OK',
+      detail: 'role=STUDENT',
+      now: new Date(Date.UTC(2026, 11, 22, 0, 59, 0, 0)),
+    })
     appendStudentExamLog({
       username: 'sv01',
       roomId: 5,
-      attemptId: 21,
-      startedAt,
+      attemptId: 210,
       action: 'SESSION_START',
-      detail: 'roomId=5 attemptId=21 | Thi cuối kỳ',
-      now: new Date(Date.UTC(2026, 11, 22, 1, 0, 0)),
+      detail: 'title="Other Attempt"',
+      now: new Date(Date.UTC(2026, 11, 22, 0, 59, 30, 0)),
     })
     appendStudentExamLog({
       username: 'sv01',
       roomId: 5,
       attemptId: 21,
-      startedAt,
+      action: 'SESSION_START',
+      detail: 'title="Thi cuối kỳ"',
+      now: new Date(Date.UTC(2026, 11, 22, 1, 0, 0, 100)),
+    })
+    appendStudentExamLog({
+      username: 'sv01',
+      roomId: 5,
+      attemptId: 21,
       action: 'ANSWER_SUBMIT_OK',
-      detail: 'Câu 1 (Q#10) | Đáp án: A (id=101)',
-      now: new Date(Date.UTC(2026, 11, 22, 1, 1, 0)),
+      detail: 'qId=10 ans=101',
+      now: new Date(Date.UTC(2026, 11, 22, 1, 1, 0, 200)),
     })
     appendStudentExamLog({
       username: 'sv01',
       roomId: 5,
       attemptId: 21,
-      startedAt,
       action: 'ANSWER_SUBMIT_ERROR',
-      detail: 'Câu 3 (Q#12) | Đáp án: B (id=102) | Lỗi mạng: mất kết nối',
-      now: new Date(Date.UTC(2026, 11, 22, 1, 2, 0)),
+      detail: 'qId=12 ans=102 err="Mất kết nối"',
+      now: new Date(Date.UTC(2026, 11, 22, 1, 2, 0, 300)),
     })
 
-    render(<StudentAttemptLogPanel username="sv01" roomId={5} attemptId={21} startedAt={startedAt} />)
+    render(<StudentAttemptLogPanel username="sv01" roomId={5} attemptId={21} />)
 
     const pre = screen.getByTestId('student-logs-pre')
     expect(pre.textContent).toBe(
       [
-        '[2026-12-22 08:02:00] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | Câu 3 (Q#12) | Đáp án: B (id=102) | Lỗi mạng: mất kết nối',
-        '[2026-12-22 08:01:00] [ANSWER_SUBMIT_OK] sv01 | CLIENT | Câu 1 (Q#10) | Đáp án: A (id=101)',
-        '[2026-12-22 08:00:00] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=21 | Thi cuối kỳ',
+        '[2026-12-22T08:02:00.300+07:00] [ERROR] [ANSWER_SUBMIT_ERROR] sv01 | CLIENT | roomId=5 attemptId=21 qId=12 ans=102 err="Mất kết nối"',
+        '[2026-12-22T08:01:00.200+07:00] [INFO] [ANSWER_SUBMIT_OK] sv01 | CLIENT | roomId=5 attemptId=21 qId=10 ans=101',
+        '[2026-12-22T08:00:00.100+07:00] [INFO] [SESSION_START] sv01 | CLIENT | roomId=5 attemptId=21 title="Thi cuối kỳ"',
       ].join('\n')
     )
     expect(screen.getByText('3/3 dòng')).toBeTruthy()
 
     const searchInput = screen.getByLabelText('Lọc nhanh log theo từ khóa')
-    fireEvent.change(searchInput, { target: { value: 'Câu 3' } })
+    fireEvent.change(searchInput, { target: { value: 'qId=12' } })
     expect(screen.getByText('1/3 dòng')).toBeTruthy()
     expect(screen.getByTestId('student-logs-pre').textContent).toContain('[ANSWER_SUBMIT_ERROR]')
   })
 
   it('shows clear empty message and disables download button when no local log exists', () => {
-    render(<StudentAttemptLogPanel username="sv01" roomId={5} attemptId={999} startedAt="2026-12-22T01:00:00Z" />)
+    render(<StudentAttemptLogPanel username="sv01" roomId={5} attemptId={999} />)
 
     expect(screen.queryByTestId('student-logs-pre')).toBeNull()
     const emptyEl = screen.getByText(/Chưa có tệp nhật ký cục bộ trên máy này/i)

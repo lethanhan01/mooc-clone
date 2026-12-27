@@ -254,7 +254,7 @@ export default function TeacherRoomMonitorPage() {
       </div>
 
       {activeTab === 'logs' ? (
-        <TeacherRoomLogsPanel roomId={room.id} isEnded={isEnded} refreshSignal={logRefreshSignal} />
+        <TeacherRoomLogsPanel roomId={room.id} refreshSignal={logRefreshSignal} />
       ) : (
         <TeacherRoomMonitorTable
           roomId={room.id}

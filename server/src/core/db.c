@@ -13,6 +13,7 @@
 /* Phụ thuộc: db.h, <sqlite3.h>, <stdio.h>, <stdlib.h>, <sys/stat.h>.        */
 /* ========================================================================= */
 #include "db.h"
+#include "handlers.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -268,7 +269,14 @@ int db_get_user_version(void) {
 int db_init(const char *db_path, const char *schema_path) {
     mkdir("data", 0755);
     mkdir("logs", 0755);
-    if (sqlite3_open(db_path, &g_db) != SQLITE_OK) return -1;
+    if (sqlite3_open(db_path, &g_db) != SQLITE_OK) {
+        char path_q[160];
+        char meta[256];
+        log_quote_value(db_path, path_q, sizeof(path_q));
+        snprintf(meta, sizeof(meta), "path=%s", path_q);
+        log_server_event("ERROR", "db", "DB_OPEN_FAIL", 0, 0, "127.0.0.1", meta);
+        return -1;
+    }
 
     /* Chờ tối đa 5 giây nếu CSDL tạm thời bận khóa ghi từ tiến trình khác. */
     sqlite3_busy_timeout(g_db, 5000);
@@ -282,6 +290,11 @@ int db_init(const char *db_path, const char *schema_path) {
     if (has_users == 0) {
         char *sql = read_file_text(schema_path);
         if (!sql) {
+            char path_q[160];
+            char meta[256];
+            log_quote_value(schema_path, path_q, sizeof(path_q));
+            snprintf(meta, sizeof(meta), "schema=%s reason=READ_FAIL", path_q);
+            log_server_event("ERROR", "db", "DB_SCHEMA_FAIL", 0, 0, "127.0.0.1", meta);
             db_close();
             return -1;
         }
@@ -289,23 +302,28 @@ int db_init(const char *db_path, const char *schema_path) {
         int rc = sqlite3_exec(g_db, sql, NULL, NULL, &errmsg);
         free(sql);
         if (rc != SQLITE_OK) {
-            const char *msg = "";
-            if (errmsg) msg = errmsg;
-            fprintf(stderr, "[DB] Lỗi schema.sql: %s\n", msg);
+            const char *msg = errmsg ? errmsg : "";
+            char err_q[256];
+            char meta[320];
+            log_quote_value(msg, err_q, sizeof(err_q));
+            snprintf(meta, sizeof(meta), "err=%s", err_q);
+            log_server_event("ERROR", "db", "DB_SCHEMA_FAIL", 0, 0, "127.0.0.1", meta);
             /* Thông báo lỗi do SQLite cấp phát phải giải phóng bằng sqlite3_free(). */
             sqlite3_free(errmsg);
             db_close();
             return -1;
         }
+        char init_meta[128];
+        snprintf(init_meta, sizeof(init_meta), "version=%d", DB_SCHEMA_VERSION);
+        log_server_event("INFO", "db", "DB_INIT", 0, 0, "127.0.0.1", init_meta);
         printf("[DB] Đã khởi tạo SQLite WAL (v%d) từ %s\n", DB_SCHEMA_VERSION, schema_path);
     } else {
         /* CSDL đã tồn tại: đối chiếu PRAGMA user_version với hằng DB_SCHEMA_VERSION. */
         int ver = db_get_user_version();
         if (ver != DB_SCHEMA_VERSION) {
-            fprintf(stderr,
-                    "[DB] Phiên bản CSDL không khớp (file: v%d, yêu cầu: v%d). "
-                    "Hãy xóa %s (cùng -wal/-shm) rồi khởi động lại server.\n",
-                    ver, DB_SCHEMA_VERSION, db_path);
+            char meta[128];
+            snprintf(meta, sizeof(meta), "fileVer=%d expectedVer=%d", ver, DB_SCHEMA_VERSION);
+            log_server_event("ERROR", "db", "DB_VERSION_MISMATCH", 0, 0, "127.0.0.1", meta);
             db_close();
             return -1;
         }
