@@ -3011,15 +3011,35 @@ static void test_room_detail_hides_monitor_for_student(void) {
 static void test_extra_features(void) {
     const char *tmp_db = "/tmp/test_extra_features.db";
     cleanup_tmp_db(tmp_db);
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "init db v9");
-    ASSERT_TRUE(db_get_user_version() == 9, "schema user_version == 9");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "init db v10");
+    ASSERT_TRUE(db_get_user_version() == 10, "schema user_version == 10");
 
-    /* Kiểm tra tự nâng cấp schema v8 -> v9 */
+    /* Kiểm tra tự nâng cấp schema v8 -> v10 */
     ASSERT_TRUE(db_run_sql("DROP TABLE IF EXISTS student_reports; PRAGMA user_version = 8;") == 0, "simulate v8");
     db_close();
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "auto migrate v8->v9");
-    ASSERT_TRUE(db_get_user_version() == 9, "migrated version == 9");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "auto migrate v8->v10");
+    ASSERT_TRUE(db_get_user_version() == 10, "migrated v8->v10 version == 10");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='password_reset_requests';")) == 0, "no separate password_reset_requests table");
+
+    /* Kiểm tra tự nâng cấp schema v9 -> v10 bảo toàn báo cáo thường & yêu cầu Quên mật khẩu */
+    ASSERT_TRUE(db_run_sql(
+        "DROP TABLE IF EXISTS student_reports;"
+        "CREATE TABLE student_reports ("
+        " id INTEGER PRIMARY KEY,"
+        " user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
+        " title TEXT NOT NULL, content TEXT NOT NULL,"
+        " is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),"
+        " created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z');"
+        "INSERT INTO student_reports (id, user_id, title, content, is_done, created_at) VALUES "
+        " (10, 1, 'Lỗi cũ', 'Nội dung cũ', 1, '2026-01-01T00:00:00Z'),"
+        " (11, 1, 'Quên mật khẩu', 'Reset cũ', 0, '2026-01-02T00:00:00Z');"
+        "PRAGMA user_version = 9;") == 0, "simulate v9 with data");
+    db_close();
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "auto migrate v9->v10");
+    ASSERT_TRUE(db_get_user_version() == 10, "migrated v9->v10 version == 10");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM student_reports WHERE id=10 AND category='SYSTEM' AND status='RESOLVED' AND resolved_at='2026-01-01T00:00:00Z';")) == 1, "v9 normal report migrated");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM student_reports WHERE id=11 AND category='PASSWORD_RESET' AND status='OPEN' AND resolved_at IS NULL;")) == 1, "v9 password reset migrated");
+    ASSERT_TRUE(db_run_sql("DELETE FROM student_reports;") == 0, "cleanup migrated test rows");
 
     ClientSession tcli;
     ClientSession scli;
@@ -3071,26 +3091,117 @@ static void test_extra_features(void) {
     ASSERT_TRUE(json_array_size(json_object_get(out, "items")) == 2, "score summary 2 subjects");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 5. Báo cáo sự cố (tên lỗi + miêu tả lỗi + tích đã xử lý) */
-    req = json_pack("{s:s, s:s}", "title", "Lỗi câu 1", "content", "Câu 1 sai đáp án");
-    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 1, "create report ok");
+    /* Tạo 1 câu hỏi thật để kiểm thử báo cáo ngữ cảnh QUESTION */
+    ASSERT_TRUE(db_run_sql(
+        "INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content, status) "
+        "VALUES (501, 1, 'TCP', 'EASY', 'SINGLE_CHOICE', 'Câu hỏi test báo cáo', 'ACTIVE');") == 0, "ins question 501");
+
+    /* 5. Báo cáo sự cố (v10: phân loại, ngữ cảnh, validation, chống trùng, 3 trạng thái + ghi chú) */
+    /* 5a. Chặn giáo viên tạo báo cáo, chặn SV giả mạo PASSWORD_RESET, chặn toàn khoảng trắng */
+    req = json_pack("{s:s, s:s, s:s}", "category", "SYSTEM", "title", "GV test", "content", "Khong hop le");
+    ASSERT_TRUE(handle_report_create(&tcli, req, &out, err, sizeof(err)) == 0, "teacher cannot create report");
+    json_decref(req);
+
+    req = json_pack("{s:s, s:s, s:s}", "category", "PASSWORD_RESET", "title", "Quên mật khẩu", "content", "Fake");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "student cannot forge PASSWORD_RESET");
+    json_decref(req);
+
+    req = json_pack("{s:s, s:s, s:s}", "category", "SYSTEM", "title", "   \t\n  ", "content", "abc");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "reject blank title");
+    json_decref(req);
+
+    /* 5b. Chặn vượt 120 ký tự UTF-8 (tiếng Việt 2-3 byte/ký tự) nhưng cho phép đúng 120 ký tự UTF-8 */
+    char vn120[400] = {0};
+    char vn121[400] = {0};
+    for (int i = 0; i < 120; i++) strcat(vn120, "á");
+    strcpy(vn121, vn120); strcat(vn121, "á");
+    req = json_pack("{s:s, s:s, s:s}", "category", "SYSTEM", "title", vn121, "content", "Quá dài");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "reject title > 120 UTF-8 chars");
+    json_decref(req);
+
+    req = json_pack("{s:s, s:s, s:s}", "category", "SYSTEM", "title", vn120, "content", "  Nội dung hợp lệ  ");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 1, "accept title == 120 UTF-8 chars");
+    int sys_rep_id = jint(out, "id", 0);
+    ASSERT_TRUE(sys_rep_id > 0, "sys report id > 0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 5c. Chặn sai tổ hợp ngữ cảnh & FK không tồn tại */
+    req = json_pack("{s:s, s:i, s:s, s:s}", "category", "SYSTEM", "roomId", 1, "title", "Loi", "content", "Mo ta");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "SYSTEM forbids roomId");
+    json_decref(req);
+
+    req = json_pack("{s:s, s:i, s:s, s:s}", "category", "EXAM", "roomId", 9999, "title", "Loi phong", "content", "Mo ta");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "EXAM requires existing room");
+    json_decref(req);
+
+    req = json_pack("{s:s, s:i, s:i, s:s, s:s}", "category", "QUESTION", "roomId", 1, "questionId", 9999, "title", "Loi cau", "content", "Mo ta");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "QUESTION requires existing question");
+    json_decref(req);
+
+    /* 5d. Tạo báo cáo QUESTION hợp lệ + chặn gửi trùng khi đang OPEN */
+    req = json_pack("{s:s, s:i, s:i, s:s, s:s}", "category", "QUESTION", "roomId", 1, "questionId", 501,
+                    "title", "  Lỗi câu 501  ", "content", "  Câu hỏi sai đáp án  ");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 1, "create QUESTION report ok");
     int rep_id = jint(out, "id", 0);
-    ASSERT_TRUE(rep_id > 0, "report id > 0");
+    ASSERT_TRUE(rep_id > 0, "question report id > 0");
     json_decref(req); json_decref(out); out = NULL;
 
-    req = json_pack("{s:i, s:b}", "reportId", rep_id, "isDone", 1);
-    ASSERT_TRUE(handle_report_toggle(&tcli, req, &out, err, sizeof(err)) == 1, "toggle report done");
-    ASSERT_TRUE(jint(out, "isDone", 0) == 1, "report isDone == 1");
+    req = json_pack("{s:s, s:i, s:i, s:s, s:s}", "category", "QUESTION", "roomId", 1, "questionId", 501,
+                    "title", "Gửi lại trùng", "content", "Spam");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 0, "reject duplicate OPEN report");
+    json_decref(req);
+
+    /* 5e. Giáo viên cập nhật trạng thái: REJECTED bắt buộc teacherNote, hỗ trợ đổi lại OPEN / RESOLVED */
+    req = json_pack("{s:i, s:s, s:s}", "reportId", rep_id, "status", "REJECTED", "teacherNote", "   ");
+    ASSERT_TRUE(handle_report_update(&tcli, req, &out, err, sizeof(err)) == 0, "REJECTED requires non-empty note");
+    json_decref(req);
+
+    req = json_pack("{s:i, s:s, s:s}", "reportId", rep_id, "status", "REJECTED", "teacherNote", "  Đáp án đúng theo giáo trình  ");
+    ASSERT_TRUE(handle_report_update(&tcli, req, &out, err, sizeof(err)) == 1, "update report REJECTED ok");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "REJECTED") == 0, "status == REJECTED");
+    ASSERT_TRUE(strcmp(jstr(out, "teacherNote", ""), "Đáp án đúng theo giáo trình") == 0, "teacherNote trimmed");
+    ASSERT_TRUE(json_is_string(json_object_get(out, "resolvedAt")), "resolvedAt set on REJECTED");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 6. Quên mật khẩu (gộp vào student_reports, không ghi chú) + Reset MK -> password123 */
+    req = json_pack("{s:i, s:s, s:s}", "reportId", rep_id, "status", "OPEN", "teacherNote", "");
+    ASSERT_TRUE(handle_report_update(&tcli, req, &out, err, sizeof(err)) == 1, "reopen report OPEN ok");
+    ASSERT_TRUE(json_is_null(json_object_get(out, "resolvedAt")), "resolvedAt null on OPEN");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:s, s:s}", "reportId", rep_id, "status", "RESOLVED", "teacherNote", "Đã sửa đáp án");
+    ASSERT_TRUE(handle_report_update(&tcli, req, &out, err, sizeof(err)) == 1, "update report RESOLVED ok");
+    ASSERT_TRUE(strcmp(jstr(out, "status", ""), "RESOLVED") == 0, "status == RESOLVED");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 6. Quên mật khẩu (category='PASSWORD_RESET', ẩn khỏi list-reports & cấm update-report) */
     req = json_pack("{s:s}", "usernameOrEmail", "sv_ext");
     ASSERT_TRUE(handle_password_reset_request(NULL, req, &out, err, sizeof(err)) == 1, "request reset");
     json_decref(req); json_decref(out); out = NULL;
 
+    int pw_rep_id = (int)db_get_int_and_close(db_prepare("SELECT id FROM student_reports WHERE category='PASSWORD_RESET' LIMIT 1;"));
+    ASSERT_TRUE(pw_rep_id > 0, "password reset row exists in student_reports");
+    req = json_pack("{s:i, s:s, s:s}", "reportId", pw_rep_id, "status", "RESOLVED", "teacherNote", "try");
+    ASSERT_TRUE(handle_report_update(&tcli, req, &out, err, sizeof(err)) == 0, "update-report blocks PASSWORD_RESET");
+    json_decref(req);
+
     req = json_pack("{}");
     ASSERT_TRUE(handle_report_list(&tcli, req, &out, err, sizeof(err)) == 1, "teacher list reports");
-    ASSERT_TRUE(json_array_size(out) == 2, "1 bug report + 1 reset request in student_reports");
+    ASSERT_TRUE(json_array_size(out) == 2, "list-reports hides PASSWORD_RESET (only 2 normal reports)");
+    /* Kiểm tra JOIN trả kèm roomName & bankId cho báo cáo QUESTION */
+    int found_q = 0;
+    for (size_t i = 0; i < json_array_size(out); i++) {
+        json_t *it = json_array_get(out, i);
+        if (jint(it, "id", 0) == rep_id) {
+            found_q = 1;
+            ASSERT_TRUE(strcmp(jstr(it, "category", ""), "QUESTION") == 0, "category == QUESTION");
+            ASSERT_TRUE(jint(it, "roomId", 0) == 1, "roomId == 1");
+            ASSERT_TRUE(strcmp(jstr(it, "roomName", ""), "GK1") == 0, "roomName == GK1");
+            ASSERT_TRUE(jint(it, "questionId", 0) == 501, "questionId == 501");
+            ASSERT_TRUE(jint(it, "bankId", 0) == 1, "bankId == 1");
+            ASSERT_TRUE(strcmp(jstr(it, "title", ""), "Lỗi câu 501") == 0, "title trimmed");
+        }
+    }
+    ASSERT_TRUE(found_q == 1, "found QUESTION report with joined metadata");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s}", "action", "list");

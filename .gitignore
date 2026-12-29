@@ -37,3 +37,5 @@ client/data/
 # Local Agent Metadata & Superpowers Docs
 .agents/
 docs/superpowers/*
+/AGENTS.md
+/CONVENTIONS.md

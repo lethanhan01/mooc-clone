@@ -1,11 +1,11 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v9)
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v10)
 -- Gồm 12 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
---   Tầng 2: subjects, student_reports
+--   Tầng 2: subjects
 --   Tầng 3: question_banks
 --   Tầng 4: questions, exam_rooms
---   Tầng 5: question_options, room_members, exam_attempts
+--   Tầng 5: question_options, room_members, exam_attempts, student_reports
 --   Tầng 6: attempt_answers
 --   Tầng 7: attempt_answer_options
 -- ============================================================================
@@ -318,27 +318,42 @@ BEGIN
 END;
 
 -- ============================================================================
--- TẦNG 2: Bảng student_reports — Báo cáo sự cố & yêu cầu quên mật khẩu
--- Gộp chung báo cáo lỗi và yêu cầu cấp lại MK (title = 'Quên mật khẩu') để
--- tránh tạo thêm bảng riêng; giáo viên chỉ tích chọn cờ is_done.
+-- TẦNG 5: Bảng student_reports — Báo cáo sự cố & yêu cầu quên mật khẩu
+-- Gộp chung báo cáo lỗi có phân loại (SYSTEM/QUESTION/EXAM) và yêu cầu cấp lại
+-- MK (category = 'PASSWORD_RESET'); lưu ngữ cảnh room_id/question_id, 3 trạng
+-- thái xử lý (OPEN/RESOLVED/REJECTED), ghi chú phản hồi và mốc resolved_at.
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS student_reports (
     -- id: khóa chính tự tăng của báo cáo
-    id         INTEGER PRIMARY KEY,
+    id           INTEGER PRIMARY KEY,
     -- user_id: FK -> users(id); xóa tài khoản sẽ xóa kèm báo cáo của người đó
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    -- title: tên lỗi (hoặc 'Quên mật khẩu' khi gửi từ màn hình đăng nhập)
-    title      TEXT NOT NULL,
-    -- content: nội dung miêu tả lỗi ngắn gọn
-    content    TEXT NOT NULL,
-    -- is_done: cờ trạng thái xử lý (0 = chưa xử lý, 1 = đã xử lý)
-    is_done    INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- category: phân loại báo cáo (PASSWORD_RESET chỉ tạo từ luồng quên MK)
+    category     TEXT NOT NULL DEFAULT 'SYSTEM'
+                 CHECK (category IN ('SYSTEM', 'QUESTION', 'EXAM', 'PASSWORD_RESET')),
+    -- room_id: phòng thi liên quan (bắt buộc với EXAM/QUESTION, NULL với SYSTEM/PASSWORD_RESET)
+    room_id      INTEGER REFERENCES exam_rooms(id) ON DELETE SET NULL,
+    -- question_id: câu hỏi liên quan (bắt buộc với QUESTION, NULL với các loại khác)
+    question_id  INTEGER REFERENCES questions(id) ON DELETE SET NULL,
+    -- title: tên lỗi (1..120 ký tự UTF-8 sau trim)
+    title        TEXT NOT NULL,
+    -- content: nội dung miêu tả lỗi (1..1000 ký tự UTF-8 sau trim)
+    content      TEXT NOT NULL,
+    -- status: vòng đời xử lý ('OPEN' = chờ xử lý, 'RESOLVED' = đã xử lý, 'REJECTED' = từ chối)
+    status       TEXT NOT NULL DEFAULT 'OPEN'
+                 CHECK (status IN ('OPEN', 'RESOLVED', 'REJECTED')),
+    -- teacher_note: ghi chú phản hồi của giáo viên (bắt buộc khi REJECTED, <= 500 ký tự)
+    teacher_note TEXT NOT NULL DEFAULT '',
+    -- resolved_at: thời điểm giáo viên xử lý/từ chối (UTC ISO; NULL khi đang OPEN)
+    resolved_at  TEXT,
     -- created_at: thời điểm tạo báo cáo theo định dạng ISO 8601 UTC
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
 -- Tăng tốc lọc báo cáo của 1 sinh viên và kiểm tra cờ resetPending (EXISTS)
 CREATE INDEX IF NOT EXISTS ix_student_reports_user ON student_reports (user_id, id DESC);
+-- Tăng tốc lọc danh sách báo cáo theo trạng thái & loại trên trang quản trị
+CREATE INDEX IF NOT EXISTS ix_student_reports_status_cat ON student_reports (status, category, id DESC);
 
 -- Tài khoản giáo viên mặc định (admin / admin)
 -- Lưu sẵn salt + SHA-256('a1b2c3d4e5f60708' + 'admin') để đăng nhập quản trị lần đầu.
@@ -346,6 +361,6 @@ CREATE INDEX IF NOT EXISTS ix_student_reports_user ON student_reports (user_id, 
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 9 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
--- Khi server khởi động, db_init() kiểm tra PRAGMA user_version (tự nâng từ v8 lên v9).
-PRAGMA user_version = 9;
+-- Đánh dấu phiên bản schema = 10 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Khi server khởi động, db_init() kiểm tra PRAGMA user_version (tự nâng từ v8/v9 lên v10).
+PRAGMA user_version = 10;

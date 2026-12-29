@@ -15,11 +15,13 @@
  *   `useExamStore` nếu lượt thi đã nộp xong.
  * - Sự kiện realtime: trang này không đăng ký broadcast/push nào.
  */
+import { useState } from 'react'
 import { useSearchParams, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
-import { ButtonLink } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { PageStateCard } from '@/components/shared/PageStateCard'
+import { ReportIssueModal, type ReportIssueContext } from '@/components/shared/ReportIssueModal'
 import { useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
 import { AttemptQuestionReviewCard } from '@/components/exam/AttemptQuestionReviewCard'
 import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
@@ -36,6 +38,7 @@ export default function StudentExamReviewPage() {
   // Lấy `roomId` từ path param (có thể là số hoặc `'PRACTICE'`)
   const { roomId = '' } = useParams()
   const [searchParams] = useSearchParams()
+  const [reportCtx, setReportCtx] = useState<ReportIssueContext | null>(null)
   // Đọc `activeAttemptId` từ Zustand `useExamStore`
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
   // Ưu tiên `attemptId` trên URL query string; nếu không có thì fallback về phiên gần nhất trong store
@@ -74,6 +77,8 @@ export default function StudentExamReviewPage() {
   // Đưa mảng câu trả lời về `Map<questionId, answer>` để tra cứu O(1) khi duyệt từng câu hỏi
   const answersMap = new Map(result.answers.map((ans) => [ans.questionId, ans]))
   const questions = result.questions ?? []
+  const resolvedRoomId = result.roomId ?? (Number(roomId) > 0 ? Number(roomId) : 0)
+  const resolvedRoomName = room?.name ?? result.roomName ?? undefined
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 pb-2">
@@ -108,16 +113,27 @@ export default function StudentExamReviewPage() {
               answer={answersMap.get(q.id)}
               wrongSelectionLabel=" (Lựa chọn của bạn)"
             />
-            {/* Lối tắt chuyển sang trang báo cáo kèm tên câu hỏi và mã phòng điền sẵn. */}
-            <div className="flex justify-end">
-              <ButtonLink
-                to={`/student/reports?title=${encodeURIComponent(`Lỗi câu #${q.id} (phòng #${result.roomId ?? roomId})`)}`}
-                variant="ghost"
-                size="xs"
-              >
-                Báo cáo câu hỏi này
-              </ButtonLink>
-            </div>
+            {/* Mở modal báo cáo lỗi gắn cứng câu hỏi và phòng thi ngay tại chỗ. */}
+            {resolvedRoomId > 0 ? (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() =>
+                    setReportCtx({
+                      category: 'QUESTION',
+                      roomId: resolvedRoomId,
+                      roomName: resolvedRoomName,
+                      questionId: q.id,
+                      questionNumber: i + 1,
+                    })
+                  }
+                >
+                  Báo cáo câu hỏi này
+                </Button>
+              </div>
+            ) : null}
           </li>
         ))}
       </ol>
@@ -127,17 +143,28 @@ export default function StudentExamReviewPage() {
         <ButtonLink to={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`} variant="outline">
           Về trang kết quả
         </ButtonLink>
-        {/* Lối tắt báo cáo sự cố chung cho cả phòng thi. */}
-        <ButtonLink
-          to={`/student/reports?title=${encodeURIComponent(`Lỗi bài thi phòng #${result.roomId ?? roomId}`)}`}
-          variant="outline"
-        >
-          Báo cáo sự cố
-        </ButtonLink>
+        {/* Mở modal báo cáo sự cố chung cho phòng thi ngay tại chỗ. */}
+        {resolvedRoomId > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() =>
+              setReportCtx({
+                category: 'EXAM',
+                roomId: resolvedRoomId,
+                roomName: resolvedRoomName,
+              })
+            }
+          >
+            Báo cáo sự cố
+          </Button>
+        ) : null}
         <ButtonLink to="/student/dashboard" variant="ghost">
           Về trang chủ
         </ButtonLink>
       </footer>
+
+      {reportCtx ? <ReportIssueModal context={reportCtx} onClose={() => setReportCtx(null)} /> : null}
     </div>
   )
 }

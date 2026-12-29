@@ -1,6 +1,6 @@
-# Thiết kế Cơ sở dữ liệu & Kiến trúc Lưu trữ SQLite3 — `mooc-clone` (Schema v8)
+# Thiết kế Cơ sở dữ liệu & Kiến trúc Lưu trữ SQLite3 — `mooc-clone` (Schema v10)
 
-Tài liệu kỹ thuật mô tả thiết kế cơ sở dữ liệu SQLite3 chuẩn hóa **11 bảng (1NF–3NF, strict DAG 7 tầng không phụ thuộc vòng tròn)**, trạng thái hiện diện `g_presence[1024]` trong RAM và hệ thống lưu nhật ký thuần tệp của dự án `mooc-clone` (`PRAGMA user_version = 8`).
+Tài liệu kỹ thuật mô tả thiết kế cơ sở dữ liệu SQLite3 chuẩn hóa **12 bảng (1NF–3NF, strict DAG 7 tầng không phụ thuộc vòng tròn)**, trạng thái hiện diện `g_presence[1024]` trong RAM và hệ thống lưu nhật ký thuần tệp của dự án `mooc-clone` (`PRAGMA user_version = 10`).
 
 Tham chiếu nguồn trong kho mã:
 - Schema đích & seed `admin`: [server/sql/schema.sql](../server/sql/schema.sql)
@@ -29,10 +29,11 @@ Các mốc tinh gọn lưu trữ chính đến **Schema v8**:
 - **v4–v5:** Loại bỏ bảng `audit_logs` (chuyển sang nhật ký thuần tệp) và bảng `room_client_presence` (chuyển sang mảng RAM `g_presence[1024]` để tránh ghi đĩa ở mỗi nhịp heartbeat 15 giây).
 - **v6–v7:** Gộp toàn bộ audit log và operational log vào **1 tệp duy nhất** `server/logs/server.log` (định dạng ISO-8601 `+07:00`, bảo vệ bằng `g_log_mutex`), bỏ cột `exam_attempts.tab_switch_count` cùng `g_dedup_ring`, và bổ sung trigger `trg_questions_ignore_duplicate`.
 - **v8:** Loại bỏ 2 cột khóa ngoại write-only không được đọc ở bất kỳ đâu (`question_banks.owner_id` và `questions.created_by`) vì mọi tài khoản `TEACHER` đồng quyền quản lý chung bộ đề và truy vết thao tác đã có trong `server/logs/server.log`.
+- **v9–v10:** Bổ sung bảng `student_reports` (tầng 5) gộp báo cáo sự cố có phân loại (`SYSTEM` / `QUESTION` / `EXAM`, gắn tùy chọn `room_id`, `question_id` với `ON DELETE SET NULL`, 3 trạng thái `OPEN` / `RESOLVED` / `REJECTED`, `teacher_note`, `resolved_at`) và yêu cầu quên mật khẩu (`category = 'PASSWORD_RESET'`, ẩn khỏi trang Báo cáo, chỉ xử lý tại Quản lý sinh viên), kèm 2 chỉ mục `ix_student_reports_user` và `ix_student_reports_status_cat`.
 
 | Vùng lưu trữ | Vị trí | Nội dung | Bền vững |
 | :--- | :--- | :--- | :--- |
-| **SQLite3 WAL** | `server/data/exam_system.db` (`-wal`, `-shm`) | 11 bảng nghiệp vụ, 9 index, 2 trigger (`PRAGMA user_version = 8`) | Có |
+| **SQLite3 WAL** | `server/data/exam_system.db` (`-wal`, `-shm`) | 12 bảng nghiệp vụ, 11 index, 2 trigger (`PRAGMA user_version = 10`) | Có |
 | **RAM (Server)** | `g_clients[256]`, `g_sessions[512]`, `g_presence[1024]` | Kết nối TCP, phiên đăng nhập token, hàng đợi `pending_broadcasts[32]` và trạng thái kết nối `ONLINE`/`OFFLINE` theo cặp `(room_id, user_id)` | Mất khi restart |
 | **Log text (Server)** | `server/logs/server.log` | Tệp nhật ký duy nhất chứa cả audit log (`log_activity`) và operational log (`log_server_event`), ghi theo con trỏ `FILE*` dưới `g_log_mutex`, đọc tăng dần theo byte offset | Có (`append`) |
 | **Log text (Client)** | `client/data/logs/student/*.txt` và `client/data/logs/teacher/room-<roomId>.txt` | Nhật ký từng lượt làm bài của Sinh viên (`EXAM` & `PRACTICE`) và bản đồng bộ từng phòng thi của Giáo viên | Có (`append` / `write`) |
@@ -180,7 +181,7 @@ Các truy vấn tổng hợp (`handle_room_results`, `build_monitor_rows`, `hand
 
 ## 6. Quản lý phiên bản schema & Các điểm giữ đơn giản (shortcut)
 
-- **Kiểm tra `PRAGMA user_version` (`db.c`):** `schema.sql` đặt `PRAGMA user_version = 8;` khớp `#define DB_SCHEMA_VERSION 8` trong `server/include/db.h`. Khi khởi động trên tệp `.db` đã tồn tại, `db_init()` kiểm tra `db_get_user_version() == DB_SCHEMA_VERSION`; nếu lệch, `db_init()` đóng kết nối sạch (`db_close()`), in thông báo yêu cầu xóa tệp `.db` cũ (`-wal`/`-shm`) hoặc chạy `make seed` để khởi tạo lại và trả `-1`.
+- **Kiểm tra `PRAGMA user_version` (`db.c`):** `schema.sql` đặt `PRAGMA user_version = 10;` khớp `#define DB_SCHEMA_VERSION 10` trong `server/include/db.h`. Khi khởi động trên tệp `.db` đã tồn tại, `db_init()` tự động nâng cấp `v8 -> v10` hoặc `v9 -> v10` (bảo toàn dữ liệu `student_reports` cũ); với các phiên bản lệch khác, `db_init()` đóng kết nối sạch (`db_close()`) và trả `-1`.
 - **Các đánh đổi có chủ đích (`shortcut:`):**
   - `users.temp_password`: lưu plaintext mật khẩu tạm phục vụ demo tài khoản sinh viên; cần gỡ bỏ nếu triển khai production.
   - `g_presence[1024]` (`log_history.c`): lưu trạng thái kết nối `ONLINE`/`OFFLINE` theo cặp `(room_id, user_id)` trong mảng tĩnh RAM dưới khóa `g_db_mutex`, tự ghi đè slot `OFFLINE` cũ nhất khi đầy 1024 phần tử và xóa trắng khi server khởi động lại.

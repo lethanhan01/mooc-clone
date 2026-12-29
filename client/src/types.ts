@@ -313,19 +313,56 @@ export interface ScoreSummaryItem {
 /** Phản hồi danh sách Bảng điểm tổng hợp từ Server C11. */
 export interface ScoreSummaryResponse { items: ScoreSummaryItem[] }
 
-/** Bản ghi báo cáo sự cố hoặc yêu cầu quên mật khẩu (`title = 'Quên mật khẩu'`). */
+/** Phân loại báo cáo sự cố hiển thị trên trang Báo cáo (ẩn PASSWORD_RESET). */
+export type ReportCategory = 'SYSTEM' | 'EXAM' | 'QUESTION'
+/** Vòng đời xử lý báo cáo sự cố phía giáo viên. */
+export type ReportStatus = 'OPEN' | 'RESOLVED' | 'REJECTED'
+
+/** Giới hạn ký tự UTF-8 đồng bộ với server `student_reports.c`. */
+export const REPORT_LIMITS = {
+  title: 120,
+  content: 1000,
+  teacherNote: 500,
+} as const
+
+/** Bản ghi báo cáo sự cố sinh viên (không bao gồm yêu cầu quên mật khẩu). */
 export interface StudentReportDto {
   id: number
   username: string
   displayName: string
+  category: ReportCategory
+  roomId: number | null
+  roomName: string | null
+  questionId: number | null
+  bankId: number | null
   title: string
   content: string
-  /** Cờ trạng thái xử lý do giáo viên tích chọn (`true` = Đã xử lý). */
-  isDone: boolean
+  status: ReportStatus
+  teacherNote: string
+  resolvedAt: string | null
   createdAt: string
 }
+
 /** Payload tạo mới một báo cáo sự cố từ phía sinh viên. */
 export interface CreateReportRequest {
+  category: ReportCategory
   title: string
   content: string
+  roomId?: number
+  questionId?: number
+}
+
+/** Payload giáo viên cập nhật trạng thái và ghi chú phản hồi báo cáo. */
+export interface UpdateReportRequest {
+  reportId: number
+  status: ReportStatus
+  teacherNote?: string
+}
+
+/** Phản hồi sau khi giáo viên cập nhật trạng thái báo cáo. */
+export interface UpdateReportResponse {
+  id: number
+  status: ReportStatus
+  teacherNote: string
+  resolvedAt: string | null
 }

@@ -52,6 +52,8 @@ import type {
   SubmitAnswerRequest,
   UpdateBankRequest,
   UpdateProfileRequest,
+  UpdateReportRequest,
+  UpdateReportResponse,
   UpdateRoomRequest,
   UpdateSemesterRequest,
   UpdateSubjectRequest,
@@ -467,15 +469,15 @@ export const extraService = {
   /** Lấy bảng điểm TB từng môn học kỳ hiện tại (SV chỉ nhận của mình; GV nhận toàn bộ). */
   getScoreSummary: () =>
     gatewayClient.request<ScoreSummaryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'score-summary' }),
-  /** Lấy danh sách báo cáo sự cố và yêu cầu quên mật khẩu (`title = 'Quên mật khẩu'`). */
+  /** Lấy danh sách báo cáo sự cố (ẩn yêu cầu quên mật khẩu). */
   listReports: () =>
     gatewayClient.request<StudentReportDto[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'list-reports' }),
-  /** Sinh viên gửi báo cáo sự cố mới (tên lỗi + miêu tả lỗi). */
+  /** Sinh viên gửi báo cáo sự cố mới (SYSTEM / EXAM / QUESTION). */
   createReport: (p: CreateReportRequest) =>
     gatewayClient.request<{ id: number }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'create-report', ...p }),
-  /** Giáo viên tích/bỏ tích trạng thái đã xử lý cho 1 báo cáo theo `reportId`. */
-  toggleReport: (reportId: number, isDone: boolean) =>
-    gatewayClient.request<{ id: number; isDone: boolean }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'toggle-report', reportId, isDone }),
+  /** Giáo viên cập nhật trạng thái (OPEN / RESOLVED / REJECTED) và ghi chú phản hồi. */
+  updateReport: (p: UpdateReportRequest) =>
+    gatewayClient.request<UpdateReportResponse>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'update-report', ...p }),
 }
 
 /* ============================================================================
@@ -630,11 +632,11 @@ export const useHonorRollQuery = () =>
 /** Hook truy vấn Bảng điểm tổng hợp theo môn học kỳ hiện tại. */
 export const useScoreSummaryQuery = () =>
   useQuery({ queryKey: queryKeys.scoreSummary(), queryFn: extraService.getScoreSummary })
-/** Hook truy vấn danh sách báo cáo sự cố (và yêu cầu quên mật khẩu). */
+/** Hook truy vấn danh sách báo cáo sự cố (ẩn yêu cầu quên mật khẩu). */
 export const useReportsQuery = () =>
   useQuery({ queryKey: queryKeys.reports.list(), queryFn: extraService.listReports })
 /** Mutation tạo báo cáo sự cố mới; tự làm mới danh sách báo cáo. */
 export const useCreateReportMutation = () => useMut(extraService.createReport, [queryKeys.reports.all])
-/** Mutation đổi trạng thái đã xử lý / chưa xử lý của báo cáo; tự làm mới danh sách. */
-export const useToggleReportMutation = () =>
-  useMut(({ reportId, isDone }: { reportId: number; isDone: boolean }) => extraService.toggleReport(reportId, isDone), [queryKeys.reports.all])
+/** Mutation giáo viên cập nhật trạng thái và ghi chú phản hồi báo cáo; tự làm mới danh sách. */
+export const useUpdateReportMutation = () =>
+  useMut((p: UpdateReportRequest) => extraService.updateReport(p), [queryKeys.reports.all])

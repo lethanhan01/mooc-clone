@@ -611,15 +611,15 @@ int handle_report_create(ClientSession *cli, const json_t *req, json_t **out, ch
 int handle_report_list(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 /**
- * @brief Giáo viên tích chọn trạng thái đã xử lý (`OP_ROOM_ADMIN_REQ`, `action="toggle-report"`).
+ * @brief Giáo viên cập nhật trạng thái và ghi chú phản hồi (`OP_ROOM_ADMIN_REQ`, `action="update-report"`).
  *        Định nghĩa tại `src/audit/student_reports.c`.
  * @param[in]  cli    Phiên socket giáo viên.
- * @param[in]  req    Payload JSON chứa `reportId` và `isDone`.
- * @param[out] out    Nhận `{"id": reportId, "isDone": bool}`.
- * @param[out] err    Buffer ghi lỗi quyền hoặc không thấy báo cáo.
+ * @param[in]  req    Payload JSON chứa `reportId`, `status` (`OPEN`|`RESOLVED`|`REJECTED`), `teacherNote`.
+ * @param[out] out    Nhận `{"id": reportId, "status": ..., "teacherNote": ..., "resolvedAt": ...}`.
+ * @param[out] err    Buffer ghi lỗi quyền, dữ liệu không hợp lệ hoặc không thấy báo cáo.
  * @param[in]  err_sz Dung lượng buffer `err` (byte).
  * @return `1` nếu cập nhật thành công; `0` nếu lỗi.
  */
-int handle_report_toggle(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+int handle_report_update(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
 #endif

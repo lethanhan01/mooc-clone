@@ -32,7 +32,7 @@ static json_t *build_students_array(void) {
     json_t *arr = json_array();
     sqlite3_stmt *st = db_prepare(
         "SELECT id, username, display_name, email, status, temp_password, created_at, "
-        "EXISTS(SELECT 1 FROM student_reports WHERE user_id = users.id AND title = 'Quên mật khẩu' AND is_done = 0) "
+        "EXISTS(SELECT 1 FROM student_reports WHERE user_id = users.id AND category = 'PASSWORD_RESET' AND status = 'OPEN') "
         "FROM users WHERE system_role = 'STUDENT' ORDER BY 8 DESC, id DESC;");
     if (!st) return arr;
 
@@ -357,13 +357,13 @@ int handle_password_reset_request(ClientSession *cli, const json_t *req, json_t 
     if (db_next_row(st)) { uid = (int)db_read_int(st, 0); snprintf(uname, sizeof(uname), "%s", db_read_text(st, 1)); }
     db_close_stmt(st);
 
-    /* Chỉ tạo tối đa 1 báo cáo 'Quên mật khẩu' đang mở (is_done=0) cho mỗi sinh viên. */
+    /* Chỉ tạo tối đa 1 báo cáo 'PASSWORD_RESET' đang mở (status='OPEN') cho mỗi sinh viên. */
     if (uid > 0) {
         char msg[128]; snprintf(msg, sizeof(msg), "Yêu cầu cấp lại mật khẩu (%s)", uname);
         sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO student_reports (user_id, title, content) "
-            "SELECT ?, 'Quên mật khẩu', ? WHERE NOT EXISTS ("
-            "SELECT 1 FROM student_reports WHERE user_id=? AND title='Quên mật khẩu' AND is_done=0);");
+            "INSERT INTO student_reports (user_id, category, title, content) "
+            "SELECT ?, 'PASSWORD_RESET', 'Quên mật khẩu', ? WHERE NOT EXISTS ("
+            "SELECT 1 FROM student_reports WHERE user_id=? AND category='PASSWORD_RESET' AND status='OPEN');");
         db_set_int(ins, 1, uid); db_set_text(ins, 2, msg); db_set_int(ins, 3, uid);
         db_insert_and_close(ins);
     }
@@ -393,8 +393,10 @@ int handle_student_reset_password(ClientSession *cli, const json_t *req, json_t 
     db_set_text(u, 1, salt); db_set_text(u, 2, hash); db_set_text(u, 3, pw); db_set_int(u, 4, sid);
     if (db_run_and_close(u) <= 0) { snprintf(err, err_sz, "Không tìm thấy sinh viên"); return 0; }
 
-    /* Bước 3: Đánh dấu hoàn thành riêng báo cáo 'Quên mật khẩu' (giữ nguyên báo cáo lỗi thường). */
-    sqlite3_stmt *r = db_prepare("UPDATE student_reports SET is_done=1 WHERE user_id=? AND title='Quên mật khẩu' AND is_done=0;");
+    /* Bước 3: Đánh dấu hoàn thành riêng báo cáo 'PASSWORD_RESET' (giữ nguyên báo cáo lỗi thường). */
+    sqlite3_stmt *r = db_prepare(
+        "UPDATE student_reports SET status='RESOLVED', resolved_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') "
+        "WHERE user_id=? AND category='PASSWORD_RESET' AND status='OPEN';");
     db_set_int(r, 1, sid); db_run_and_close(r);
 
     /* Bước 4: Thu hồi toàn bộ token RAM và socket đang mở của sinh viên. */

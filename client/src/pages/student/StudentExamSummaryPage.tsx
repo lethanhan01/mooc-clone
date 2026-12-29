@@ -14,6 +14,7 @@
  * - Side-effect: gọi `useClearCompletedExamSession(result)` để xóa phiên đã hoàn tất khỏi `useExamStore`.
  * - Sự kiện realtime: trang này không đăng ký broadcast/push nào.
  */
+import { useState } from 'react'
 import { useSearchParams, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
@@ -21,6 +22,7 @@ import { Button, ButtonLink } from '@/components/ui/Button'
 import { Heading } from '@/components/ui/Typography'
 import { AutoGradedScoreCard, InfoRow, useClearCompletedExamSession } from '@/components/exam/AttemptSummaryParts'
 import { StudentAttemptLogPanel } from '@/components/exam/StudentAttemptLogPanel'
+import { ReportIssueModal, type ReportIssueContext } from '@/components/shared/ReportIssueModal'
 import { useRoomDetailQuery, useAttemptResultQuery } from '@/api'
 import { useExamStore, useAuthStore } from '@/store'
 import { formatDateTime } from '@/utils/date'
@@ -35,6 +37,7 @@ export default function StudentExamSummaryPage() {
   // Lấy `roomId` từ URL (`:roomId` có thể là số ID phòng hoặc chuỗi `'PRACTICE'`)
   const { roomId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
+  const [reportCtx, setReportCtx] = useState<ReportIssueContext | null>(null)
   // Lấy `activeAttemptId` từ Zustand `useExamStore`
   const storeAttemptId = useExamStore((s) => s.activeAttemptId)
   // Ưu tiên `attemptId` từ query string `?attemptId=...`, fallback về store nếu vừa nộp xong
@@ -145,18 +148,29 @@ export default function StudentExamSummaryPage() {
             Xem lại đáp án
           </ButtonLink>
         ) : null}
-        {/* Lối tắt chuyển sang trang báo cáo sự cố với tên phòng được điền sẵn. */}
-        <ButtonLink
-          to={`/student/reports?title=${encodeURIComponent(`Lỗi bài thi phòng #${resolvedRoomId > 0 ? resolvedRoomId : roomId}`)}`}
-          variant="outline"
-          size="md"
-        >
-          Báo cáo sự cố
-        </ButtonLink>
+        {/* Mở modal báo cáo sự cố gắn cứng phòng thi ngay tại chỗ. */}
+        {resolvedRoomId > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="md"
+            onClick={() =>
+              setReportCtx({
+                category: 'EXAM',
+                roomId: resolvedRoomId,
+                roomName: title,
+              })
+            }
+          >
+            Báo cáo sự cố
+          </Button>
+        ) : null}
         <ButtonLink to="/student/dashboard" variant="outline" size="md">
           Về khóa học của tôi
         </ButtonLink>
       </footer>
+
+      {reportCtx ? <ReportIssueModal context={reportCtx} onClose={() => setReportCtx(null)} /> : null}
     </div>
   )
 }

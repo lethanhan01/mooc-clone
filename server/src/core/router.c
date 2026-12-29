@@ -163,7 +163,7 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
         if (strcmp(action, "logs") == 0)          return handle_get_audit_logs(cli, req, out, err_buf, err_sz);
         if (strcmp(action, "create-report") == 0) return handle_report_create(cli, req, out, err_buf, err_sz);
         if (strcmp(action, "list-reports") == 0)  return handle_report_list(cli, req, out, err_buf, err_sz);
-        if (strcmp(action, "toggle-report") == 0) return handle_report_toggle(cli, req, out, err_buf, err_sz);
+        if (strcmp(action, "update-report") == 0) return handle_report_update(cli, req, out, err_buf, err_sz);
         if (strcmp(action, "assign") == 0 || strcmp(action, "import-assign") == 0) {
             return handle_student_admin(cli, req, out, err_buf, err_sz);
         }
