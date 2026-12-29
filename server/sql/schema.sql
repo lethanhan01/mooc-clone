@@ -1,8 +1,8 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v8)
--- Gồm 11 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v9)
+-- Gồm 12 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
---   Tầng 2: subjects
+--   Tầng 2: subjects, student_reports
 --   Tầng 3: question_banks
 --   Tầng 4: questions, exam_rooms
 --   Tầng 5: question_options, room_members, exam_attempts
@@ -317,12 +317,35 @@ BEGIN
     SELECT RAISE(IGNORE);
 END;
 
+-- ============================================================================
+-- TẦNG 2: Bảng student_reports — Báo cáo sự cố & yêu cầu quên mật khẩu
+-- Gộp chung báo cáo lỗi và yêu cầu cấp lại MK (title = 'Quên mật khẩu') để
+-- tránh tạo thêm bảng riêng; giáo viên chỉ tích chọn cờ is_done.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS student_reports (
+    -- id: khóa chính tự tăng của báo cáo
+    id         INTEGER PRIMARY KEY,
+    -- user_id: FK -> users(id); xóa tài khoản sẽ xóa kèm báo cáo của người đó
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- title: tên lỗi (hoặc 'Quên mật khẩu' khi gửi từ màn hình đăng nhập)
+    title      TEXT NOT NULL,
+    -- content: nội dung miêu tả lỗi ngắn gọn
+    content    TEXT NOT NULL,
+    -- is_done: cờ trạng thái xử lý (0 = chưa xử lý, 1 = đã xử lý)
+    is_done    INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
+    -- created_at: thời điểm tạo báo cáo theo định dạng ISO 8601 UTC
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- Tăng tốc lọc báo cáo của 1 sinh viên và kiểm tra cờ resetPending (EXISTS)
+CREATE INDEX IF NOT EXISTS ix_student_reports_user ON student_reports (user_id, id DESC);
+
 -- Tài khoản giáo viên mặc định (admin / admin)
 -- Lưu sẵn salt + SHA-256('a1b2c3d4e5f60708' + 'admin') để đăng nhập quản trị lần đầu.
 -- Chỉ chèn trực tiếp khi chạy schema.sql tạo DB mới (không dùng OR IGNORE).
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 8 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
--- Khi server khởi động, db_init() kiểm tra PRAGMA user_version và từ chối DB lệch version.
-PRAGMA user_version = 8;
+-- Đánh dấu phiên bản schema = 9 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Khi server khởi động, db_init() kiểm tra PRAGMA user_version (tự nâng từ v8 lên v9).
+PRAGMA user_version = 9;

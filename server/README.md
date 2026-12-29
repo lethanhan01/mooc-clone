@@ -9,17 +9,17 @@ server/
 |-- Makefile                # Biên dịch tường minh -> server/build/
 |-- include/                # 5 file header (.h) giữ phẳng: auth, db, handlers, protocol, server
 |-- sql/
-|   |-- schema.sql          # Khởi tạo 11 bảng SQLite3 (v7, 9 index, 2 trigger) và tài khoản admin/admin
+|   |-- schema.sql          # Khởi tạo 12 bảng SQLite3 (v9, 10 index, 2 trigger) và tài khoản admin/admin
 |   `-- seed.sql            # Dữ liệu nền sạch: 6 tài khoản demo, 4 học kỳ, 6 môn/bank 1-1, 143 câu ACTIVE
 |-- src/
 |   |-- core/               # main.c, protocol.c, db.c, session.c, router.c
 |   |-- auth/               # auth_crypto.c, auth_account.c, student_admin.c
-|   |-- audit/              # log_history.c (server.log, g_presence RAM, lịch sử làm bài)
+|   |-- audit/              # log_history.c (server.log, g_presence RAM, lịch sử làm bài), student_reports.c
 |   |-- bank/               # bank_manager.c, question_bank.c
 |   |-- room/               # room_manager.c, room_monitor.c
-|   `-- exam/               # exam_waiting.c, exam_session.c, exam_grading.c
+|   `-- exam/               # exam_waiting.c, exam_session.c, exam_grading.c, honor_roll.c, score_summary.c
 |-- tests/
-|   `-- test_server.c       # Bộ unit test C (16 suites, cô lập log vào /tmp/mooc_test_logs)
+|   `-- test_server.c       # Bộ unit test C (19 suites, cô lập log vào /tmp/mooc_test_logs)
 |-- build/                  # [ignored] exam_server, unit_tests, obj/
 |-- data/                   # [ignored *.db] exam_system.db (tự tạo khi chạy)
 `-- logs/                   # [ignored] server.log (tệp nhật ký duy nhất, tự tạo khi chạy)
@@ -27,7 +27,12 @@ server/
 
 ### Ghi chú nhanh về dữ liệu & nhật ký
 
-- **CSDL SQLite3 schema v8** (`PRAGMA user_version = 8`, khớp `DB_SCHEMA_VERSION = 8` trong [include/db.h](include/db.h)): 11 bảng, 9 index, 2 trigger (`trg_exam_attempts_one_per_exam` chặn thi lần 2 ở phòng `EXAM`; `trg_questions_ignore_duplicate` tự bỏ qua câu `ACTIVE` trùng nội dung trong cùng ngân hàng). Bảng `audit_logs` và bảng `presence` đã được bỏ khỏi DB.
+- **CSDL SQLite3 schema v9** (`PRAGMA user_version = 9`, khớp `DB_SCHEMA_VERSION = 9` trong [include/db.h](include/db.h)): 12 bảng, 10 index, 2 trigger (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`). Chỉ bổ sung 1 bảng `student_reports` (`id, user_id, title, content, is_done, created_at` — dùng chung cho báo cáo sự cố và yêu cầu quên mật khẩu); `db_init()` tự động nâng cấp DB v8 lên v9 khi khởi động. Bảng `audit_logs` và `presence` đã được bỏ khỏi DB.
+- **4 tính năng mở rộng (đặt đúng từng module nghiệp vụ)**: tái sử dụng các opcode hiện có để không phải sửa `client/native/`:
+  - `OP_ROOM_LIST_REQ` (`0x10`): `type="honor-roll"` (`src/exam/honor_roll.c`, Top 5 học kỳ hiện tại — TB cộng điểm TB từng môn), `type="score-summary"` (`src/exam/score_summary.c`, Bảng điểm TB từng môn học kỳ hiện tại).
+  - `OP_AUTH_LOGIN_REQ` (`0x01`): `action="request-reset"` (`src/auth/student_admin.c`, SV gửi yêu cầu quên mật khẩu, ghi vào `student_reports`).
+  - `OP_STUDENT_ADMIN_REQ` (`0x34`): `action="reset-password"` (`src/auth/student_admin.c`, đặt lại mật khẩu cố định `password123`; thêm lẻ và import hàng loạt cũng dùng `password123`).
+  - `OP_ROOM_ADMIN_REQ` (`0x36`): `action="create-report"`, `action="list-reports"`, `action="toggle-report"` (`src/audit/student_reports.c`).
 - **Presence & Heartbeat trong RAM**: trạng thái `ONLINE`/`OFFLINE` lưu trong mảng RAM `g_presence` (tối đa `1024` cặp `(room_id, user_id)`), client gửi `OP_PING` mỗi `15s`, luồng nền `timer_thread` quét quá hạn sau `35s` (`HEARTBEAT_TIMEOUT_SEC`).
 - **Nhật ký thuần tệp (`logs/server.log`)**: toàn bộ audit log (`log_activity`) và operational log (`log_server_event`) ghi chung vào **1 tệp duy nhất** `server/logs/server.log` qua con trỏ `FILE*` giữ mở sẵn dưới `g_log_mutex`, không truy vấn SQL.
   - Định dạng giờ Việt Nam ISO-8601 có mili-giây (`+07:00`):
@@ -49,8 +54,8 @@ Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `d
 
 ```bash
 make all                    # Biên dịch -> build/exam_server
-make test                   # Biên dịch và chạy toàn bộ 16 unit test suite -> build/unit_tests
-make seed                   # Tái tạo data/exam_system.db (schema v7 + 143 câu hỏi mẫu sạch)
+make test                   # Biên dịch và chạy toàn bộ 19 unit test suite -> build/unit_tests
+make seed                   # Tái tạo data/exam_system.db (schema v9 + 143 câu hỏi mẫu sạch)
 make run                    # Chạy server trên cổng 8080 (./build/exam_server 8080)
 ./build/exam_server 18080   # Chạy server trên cổng tùy chọn
 make clean                  # Xóa toàn bộ thư mục build/ (giữ nguyên data/ và logs/)

@@ -64,6 +64,11 @@ npx vitest run              # Chạy toàn bộ unit test React / utils
 - **Nhật ký sinh viên cục bộ**: chỉ ghi cho vai trò `'student'` vào **1 tệp duy nhất** `client/data/logs/student/student.log` (IPC `role-log:append` / `role-log:read` trong [electron/main.cjs](electron/main.cjs)); phía UI lọc theo bộ 3 `(username + roomId + attemptId)` và cho phép tải `.txt`.
 - **Nhật ký phía giáo viên**: **không lưu cục bộ** trên máy giáo viên; tab **Log** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor?tab=logs`) tải trực tiếp từ `server/logs/server.log` qua TCP, lọc theo `roomId=<id>` và xuất `.txt`.
 - **Biểu đồ phổ điểm giáo viên**: tab **Thí sinh & Điểm** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor`) vẽ biểu đồ cột liền nhau (`Recharts BarChart`, `src/pages/teacher/ScoreDistributionChart.tsx`) theo số câu đúng (`0..maxQ`), tự chia đều tối đa **15 cột** và đồng bộ màu sáng/tối theo `tokens.css`.
+- **Các trang mở rộng mới**:
+  - **Bảng vinh danh Top 5** (tự lọc học kỳ hiện tại, TB cộng các môn): `/student/honor-roll`, `/teacher/honor-roll` (`src/pages/HonorRollPage.tsx`).
+  - **Bảng điểm tổng hợp** (tự lọc học kỳ hiện tại): `/student/scores`, `/teacher/scores` (`src/pages/ScoreSummaryPage.tsx`).
+  - **Báo cáo sự cố & yêu cầu quên mật khẩu** (`Tên lỗi` + `Miêu tả lỗi` + tích chọn `Đã xử lý`): `/student/reports`, `/teacher/reports` (`src/pages/ReportsPage.tsx`), có nút báo cáo nhanh từ trang kết quả và xem lại bài thi.
+  - **Quên mật khẩu & Reset MK**: nút **Quên mật khẩu?** tại `/login` (không cần ghi chú, ghi thẳng vào bảng báo cáo); nhãn **Chờ reset MK** và nút **Reset MK** (đặt về `password123`, SV tự đổi lại trong `/profile`) nằm ngay trên danh sách tại `/teacher/students/import` (không cần trang riêng).
 
 ## Lưu ý tích hợp
 

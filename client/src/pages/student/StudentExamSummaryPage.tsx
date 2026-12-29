@@ -145,6 +145,14 @@ export default function StudentExamSummaryPage() {
             Xem lại đáp án
           </ButtonLink>
         ) : null}
+        {/* Lối tắt chuyển sang trang báo cáo sự cố với tên phòng được điền sẵn. */}
+        <ButtonLink
+          to={`/student/reports?title=${encodeURIComponent(`Lỗi bài thi phòng #${resolvedRoomId > 0 ? resolvedRoomId : roomId}`)}`}
+          variant="outline"
+          size="md"
+        >
+          Báo cáo sự cố
+        </ButtonLink>
         <ButtonLink to="/student/dashboard" variant="outline" size="md">
           Về khóa học của tôi
         </ButtonLink>

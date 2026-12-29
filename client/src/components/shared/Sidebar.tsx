@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLocation, NavLink } from 'react-router-dom'
-import { BookOpen, DoorOpen, GraduationCap, History, Layers3, LayoutDashboard, UserPlus } from 'lucide-react'
+import { Award, BookOpen, DoorOpen, Flag, GraduationCap, History, Layers3, LayoutDashboard, Table2, UserPlus } from 'lucide-react'
 import { useAuthStore, getHomePathForRoles, type Role } from '@/store'
 
 /** Một mục liên kết đơn trong thanh điều hướng. */
@@ -36,6 +36,9 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
         { label: 'Ngân hàng câu hỏi', to: '/teacher/question-banks', icon: <Layers3 size={16} /> },
         { label: 'Phòng thi', to: '/teacher/rooms', icon: <DoorOpen size={16} /> },
         { label: 'Đăng ký sinh viên', to: '/teacher/students/import', icon: <UserPlus size={16} /> },
+        { label: 'Bảng điểm tổng hợp', to: '/teacher/scores', icon: <Table2 size={16} /> },
+        { label: 'Bảng vinh danh', to: '/teacher/honor-roll', icon: <Award size={16} /> },
+        { label: 'Báo cáo sinh viên', to: '/teacher/reports', icon: <Flag size={16} /> },
       ],
     }]
   }
@@ -44,6 +47,9 @@ export function getMoocNavSections(roles: Role[] = ['student']): NavSection[] {
     items: [
       { label: 'Trang chủ', to: '/student/dashboard', icon: <LayoutDashboard size={16} /> },
       { label: 'Lịch sử làm bài', to: '/student/history', icon: <History size={16} /> },
+      { label: 'Bảng điểm', to: '/student/scores', icon: <Table2 size={16} /> },
+      { label: 'Bảng vinh danh', to: '/student/honor-roll', icon: <Award size={16} /> },
+      { label: 'Báo cáo', to: '/student/reports', icon: <Flag size={16} /> },
     ],
   }]
 }

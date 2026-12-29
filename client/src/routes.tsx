@@ -39,6 +39,9 @@ const TeacherRoomMonitorPage = lazy(() => import('@/pages/teacher/TeacherRoomMon
 const TeacherStudentAttemptDetailPage = lazy(() => import('@/pages/teacher/TeacherStudentAttemptDetailPage'))
 const TeacherRoomAssignPage = lazy(() => import('@/pages/teacher/TeacherRoomAssignPage'))
 const TeacherStudentsImportPage = lazy(() => import('@/pages/teacher/TeacherStudentsImportPage'))
+const HonorRollPage = lazy(() => import('@/pages/HonorRollPage'))
+const ScoreSummaryPage = lazy(() => import('@/pages/ScoreSummaryPage'))
+const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
 const TeacherAcademicPage = lazy(() => import('@/pages/teacher/TeacherAcademicPage'))
 const TeacherQuestionBanksPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBanksPage'))
 const TeacherQuestionBankDetailPage = lazy(() => import('@/pages/teacher/question-banks/TeacherQuestionBankDetailPage'))
@@ -119,6 +122,9 @@ export function AppRoutes() {
             <Route path="/teacher/rooms/:roomId/assign" element={<TeacherRoomAssignPage />} />
             <Route path="/teacher/rooms/:roomId/logs" element={<TeacherRoomLogsRedirect />} />
             <Route path="/teacher/students/import" element={<TeacherStudentsImportPage />} />
+            <Route path="/teacher/scores" element={<ScoreSummaryPage />} />
+            <Route path="/teacher/honor-roll" element={<HonorRollPage />} />
+            <Route path="/teacher/reports" element={<ReportsPage />} />
           </Route>
 
           {/* Phân khu Sinh viên: chỉ cho phép vai trò `student` */}
@@ -129,6 +135,9 @@ export function AppRoutes() {
             <Route path="/student/rooms/:roomId/summary" element={<StudentExamSummaryPage />} />
             <Route path="/student/rooms/:roomId/review" element={<StudentExamReviewPage />} />
             <Route path="/student/history" element={<StudentHistoryPage />} />
+            <Route path="/student/scores" element={<ScoreSummaryPage />} />
+            <Route path="/student/honor-roll" element={<HonorRollPage />} />
+            <Route path="/student/reports" element={<ReportsPage />} />
           </Route>
         </Route>
 

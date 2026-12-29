@@ -536,4 +536,90 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req, json_t **o
  */
 int handle_attempt_get_result(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
 
+/* ==== Nhóm 7: Các chức năng mở rộng (theo đúng module nghiệp vụ) ==== */
+
+/**
+ * @brief Bảng Vinh danh Top 5 học kỳ hiện tại (`OP_ROOM_LIST_REQ`, `type="honor-roll"`).
+ *        Định nghĩa tại `src/exam/honor_roll.c`.
+ * @param[in]  cli    Phiên socket hiện tại.
+ * @param[in]  req    Payload JSON (tùy chọn `token`).
+ * @param[out] out    Nhận `{"items": [...]}` gồm tối đa 5 sinh viên (`router.c` giải phóng).
+ * @param[out] err    Buffer ghi lỗi khi chưa đăng nhập.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu thành công; `0` nếu chưa đăng nhập hoặc lỗi JSON.
+ */
+int handle_honor_roll(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Bảng điểm tổng hợp theo môn học kỳ hiện tại (`OP_ROOM_LIST_REQ`, `type="score-summary"`).
+ *        Định nghĩa tại `src/exam/score_summary.c`.
+ * @param[in]  cli    Phiên socket hiện tại.
+ * @param[in]  req    Payload JSON (tùy chọn `token`).
+ * @param[out] out    Nhận `{"items": [...]}` (SV chỉ thấy điểm của mình; GV thấy tất cả).
+ * @param[out] err    Buffer ghi lỗi khi chưa đăng nhập.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu thành công; `0` nếu chưa đăng nhập hoặc lỗi JSON.
+ */
+int handle_score_summary(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Ghi nhận yêu cầu quên mật khẩu vào `student_reports` (`OP_AUTH_LOGIN_REQ`, `action="request-reset"`).
+ *        Định nghĩa tại `src/auth/student_admin.c`.
+ * @param[in]  cli    Không dùng (cho phép gọi khi chưa đăng nhập).
+ * @param[in]  req    Payload JSON chứa `usernameOrEmail`.
+ * @param[out] out    Nhận `{"requested": true, "message": "..."}` chung để không lộ tài khoản.
+ * @param[out] err    Buffer ghi lỗi nếu thiếu `usernameOrEmail`.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu hợp lệ; `0` nếu thiếu dữ liệu.
+ */
+int handle_password_reset_request(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Giáo viên đặt lại mật khẩu cố định `password123` (`OP_STUDENT_ADMIN_REQ`, `action="reset-password"`).
+ *        Định nghĩa tại `src/auth/student_admin.c`.
+ * @param[in]  cli    Phiên socket giáo viên.
+ * @param[in]  req    Payload JSON chứa `studentId`.
+ * @param[out] out    Nhận `{"studentId": sid, "tempPassword": "password123"}`.
+ * @param[out] err    Buffer ghi lỗi phân quyền hoặc không tìm thấy sinh viên.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu thành công; `0` nếu bị chặn quyền hoặc không tìm thấy tài khoản `STUDENT`.
+ */
+int handle_student_reset_password(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Sinh viên gửi báo cáo sự cố (`OP_ROOM_ADMIN_REQ`, `action="create-report"`).
+ *        Định nghĩa tại `src/audit/student_reports.c`.
+ * @param[in]  cli    Phiên socket đã đăng nhập.
+ * @param[in]  req    Payload JSON chứa `title` và `content` (không rỗng/khoảng trắng).
+ * @param[out] out    Nhận `{"id": report_id}`.
+ * @param[out] err    Buffer ghi lỗi đăng nhập hoặc nhập liệu.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu tạo thành công; `0` nếu lỗi.
+ */
+int handle_report_create(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Liệt kê báo cáo sự cố và yêu cầu quên MK (`OP_ROOM_ADMIN_REQ`, `action="list-reports"`).
+ *        Định nghĩa tại `src/audit/student_reports.c`.
+ * @param[in]  cli    Phiên socket đã đăng nhập.
+ * @param[in]  req    Payload JSON (tùy chọn `token`).
+ * @param[out] out    Nhận mảng JSON báo cáo (SV chỉ thấy của mình; GV thấy tất cả, chưa xong trước).
+ * @param[out] err    Buffer ghi lỗi khi chưa đăng nhập.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu thành công; `0` nếu lỗi.
+ */
+int handle_report_list(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
+/**
+ * @brief Giáo viên tích chọn trạng thái đã xử lý (`OP_ROOM_ADMIN_REQ`, `action="toggle-report"`).
+ *        Định nghĩa tại `src/audit/student_reports.c`.
+ * @param[in]  cli    Phiên socket giáo viên.
+ * @param[in]  req    Payload JSON chứa `reportId` và `isDone`.
+ * @param[out] out    Nhận `{"id": reportId, "isDone": bool}`.
+ * @param[out] err    Buffer ghi lỗi quyền hoặc không thấy báo cáo.
+ * @param[in]  err_sz Dung lượng buffer `err` (byte).
+ * @return `1` nếu cập nhật thành công; `0` nếu lỗi.
+ */
+int handle_report_toggle(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz);
+
 #endif

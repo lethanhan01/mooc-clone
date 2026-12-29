@@ -2649,7 +2649,7 @@ static void test_audit_logs_text_incremental_and_index(void) {
     ASSERT_TRUE(strstr(text_1, "+07:00] [INFO] [JOIN_ROOM]") != NULL, "batch 1 has +07:00, [INFO], [JOIN_ROOM]");
     ASSERT_TRUE(strstr(text_1, "Z] [") == NULL, "batch 1 no longer writes UTC Z suffix");
     ASSERT_TRUE(strchr(text_1, '\r') == NULL, "batch 1 has no CR");
-    char expected_actor[48];
+    char expected_actor[64];
     snprintf(expected_actor, sizeof(expected_actor), "userId=%d | 10.0.0.1:1001 | roomId=%d ", student_uid, rid);
     ASSERT_TRUE(strstr(text_1, expected_actor) != NULL, "batch 1 logs userId and auto-prepends roomId");
     ASSERT_TRUE(strstr(text_1, "[START_EXAM]") != NULL, "batch 1 has START_EXAM");
@@ -3003,6 +3003,135 @@ static void test_room_detail_hides_monitor_for_student(void) {
 }
 
 /* ---------------------------------------------------------------------------- */
+/* Hàm: test_extra_features                                                     */
+/* Mục đích: Kiểm thử toàn bộ 4 tính năng mở rộng (schema v9, tự nâng v8 -> v9, */
+/*   Bảng Vinh danh Top 5, Bảng điểm tổng hợp, Báo cáo sự cố và Quên/Reset MK   */
+/*   cố định password123 kèm kiểm tra không còn bảng password_reset_requests).  */
+/* ---------------------------------------------------------------------------- */
+static void test_extra_features(void) {
+    const char *tmp_db = "/tmp/test_extra_features.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "init db v9");
+    ASSERT_TRUE(db_get_user_version() == 9, "schema user_version == 9");
+
+    /* Kiểm tra tự nâng cấp schema v8 -> v9 */
+    ASSERT_TRUE(db_run_sql("DROP TABLE IF EXISTS student_reports; PRAGMA user_version = 8;") == 0, "simulate v8");
+    db_close();
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "auto migrate v8->v9");
+    ASSERT_TRUE(db_get_user_version() == 9, "migrated version == 9");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='password_reset_requests';")) == 0, "no separate password_reset_requests table");
+
+    ClientSession tcli;
+    ClientSession scli;
+    memset(&tcli, 0, sizeof(tcli));
+    memset(&scli, 0, sizeof(scli));
+    tcli.fd = -1; scli.fd = -1;
+    tcli.user_id = 1; snprintf(tcli.role, sizeof(tcli.role), "TEACHER");
+    snprintf(tcli.display_name, sizeof(tcli.display_name), "Admin");
+    snprintf(tcli.ip_address, sizeof(tcli.ip_address), "127.0.0.1");
+
+    json_t *out = NULL;
+    char err[256] = {0};
+
+    /* Tạo 1 sinh viên, 1 học kỳ hiện tại, 2 môn (môn 1: 6.0 & 8.0 -> TB 7.0; môn 2: 9.0 -> TB 9.0) */
+    json_t *req = json_pack("{s:s, s:s, s:s, s:s}",
+                            "username", "sv_ext", "email", "sv_ext@test.local",
+                            "password", "123456", "displayName", "SV Extra");
+    ASSERT_TRUE(handle_auth_register(&scli, req, &out, err, sizeof(err)) == 1, "register sv_ext");
+    int suid = jint(out, "id", 0);
+    json_decref(req); json_decref(out); out = NULL;
+
+    ASSERT_TRUE(db_run_sql("INSERT INTO semesters (id, code, is_current) VALUES (1, '2026-1', 1);") == 0, "ins sem");
+    ASSERT_TRUE(db_run_sql("INSERT INTO subjects (id, code, name, semester_id) VALUES (1, 'IT1', 'Mang MT', 1), (2, 'IT2', 'CSDL', 1);") == 0, "ins sub");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, subject_id, description) VALUES (1, 1, 'd'), (2, 2, 'd2');") == 0, "ins bank");
+    ASSERT_TRUE(db_run_sql("INSERT INTO exam_rooms (id, owner_id, bank_id, mode, name, easy_count, status, duration_seconds, starts_at, ends_at, starts_epoch, ends_epoch) VALUES "
+                           "(1, 1, 1, 'EXAM', 'GK1', 1, 'ENDED', 600, '2026-01-01T00:00:00Z', '2026-01-01T01:00:00Z', 1767225600, 1767229200),"
+                           "(2, 1, 1, 'EXAM', 'CK1', 1, 'ENDED', 600, '2026-01-02T00:00:00Z', '2026-01-02T01:00:00Z', 1767312000, 1767315600),"
+                           "(3, 1, 2, 'EXAM', 'CK2', 1, 'ENDED', 600, '2026-01-03T00:00:00Z', '2026-01-03T01:00:00Z', 1767398400, 1767402000);") == 0, "ins rooms");
+    sqlite3_stmt *ins_a = db_prepare(
+        "INSERT INTO exam_attempts (user_id, room_id, status, started_at, submitted_at, graded_at, score10, correct_count, total_questions) VALUES "
+        "(?, 1, 'SUBMITTED', '2026-01-01T00:05:00Z', '2026-01-01T00:15:00Z', '2026-01-01T00:15:00Z', 6.0, 6, 10),"
+        "(?, 2, 'SUBMITTED', '2026-01-02T00:05:00Z', '2026-01-02T00:15:00Z', '2026-01-02T00:15:00Z', 8.0, 8, 10),"
+        "(?, 3, 'SUBMITTED', '2026-01-03T00:05:00Z', '2026-01-03T00:15:00Z', '2026-01-03T00:15:00Z', 9.0, 9, 10);");
+    db_set_int(ins_a, 1, suid); db_set_int(ins_a, 2, suid); db_set_int(ins_a, 3, suid);
+    ASSERT_TRUE(db_run_and_close(ins_a) == 3, "insert 3 attempts");
+
+    /* 1. Bảng Vinh danh Top 5 học kỳ hiện tại = TB cộng các môn: (7.0 + 9.0)/2 = 8.0 */
+    req = json_pack("{s:s}", "type", "honor-roll");
+    ASSERT_TRUE(handle_honor_roll(&scli, req, &out, err, sizeof(err)) == 1, "honor roll ok");
+    json_t *hr_items = json_object_get(out, "items");
+    ASSERT_TRUE(json_array_size(hr_items) == 1, "honor roll 1 item");
+    ASSERT_TRUE(json_real_value(json_object_get(json_array_get(hr_items, 0), "avgScore10")) == 8.0, "honor roll avg of subjects == 8.0");
+    ASSERT_TRUE(jint(json_array_get(hr_items, 0), "subjectCount", 0) == 2, "honor roll 2 subjects");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 2. Bảng điểm Tổng hợp học kỳ hiện tại (2 môn) */
+    req = json_pack("{s:s}", "type", "score-summary");
+    ASSERT_TRUE(handle_score_summary(&scli, req, &out, err, sizeof(err)) == 1, "score summary student ok");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "items")) == 2, "score summary 2 subjects");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 5. Báo cáo sự cố (tên lỗi + miêu tả lỗi + tích đã xử lý) */
+    req = json_pack("{s:s, s:s}", "title", "Lỗi câu 1", "content", "Câu 1 sai đáp án");
+    ASSERT_TRUE(handle_report_create(&scli, req, &out, err, sizeof(err)) == 1, "create report ok");
+    int rep_id = jint(out, "id", 0);
+    ASSERT_TRUE(rep_id > 0, "report id > 0");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i, s:b}", "reportId", rep_id, "isDone", 1);
+    ASSERT_TRUE(handle_report_toggle(&tcli, req, &out, err, sizeof(err)) == 1, "toggle report done");
+    ASSERT_TRUE(jint(out, "isDone", 0) == 1, "report isDone == 1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* 6. Quên mật khẩu (gộp vào student_reports, không ghi chú) + Reset MK -> password123 */
+    req = json_pack("{s:s}", "usernameOrEmail", "sv_ext");
+    ASSERT_TRUE(handle_password_reset_request(NULL, req, &out, err, sizeof(err)) == 1, "request reset");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{}");
+    ASSERT_TRUE(handle_report_list(&tcli, req, &out, err, sizeof(err)) == 1, "teacher list reports");
+    ASSERT_TRUE(json_array_size(out) == 2, "1 bug report + 1 reset request in student_reports");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "action", "list");
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 1, "list students with resetPending");
+    ASSERT_TRUE(jint(json_array_get(out, 0), "resetPending", 0) == 1, "resetPending == 1");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:i}", "studentId", suid);
+    ASSERT_TRUE(handle_student_reset_password(&tcli, req, &out, err, sizeof(err)) == 1, "reset student password");
+    char new_pw[32];
+    snprintf(new_pw, sizeof(new_pw), "%s", jstr(out, "tempPassword", ""));
+    ASSERT_TRUE(strcmp(new_pw, "password123") == 0, "reset password is password123");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s}", "action", "list");
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 1, "list students after reset");
+    ASSERT_TRUE(jint(json_array_get(out, 0), "resetPending", 0) == 0, "resetPending cleared after reset");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Kiểm tra đăng ký/import SV qua student_admin cũng dùng mật khẩu mặc định password123 */
+    req = json_pack("{s:s, s:[{s:s, s:s, s:s}]}", "action", "import", "students",
+                    "username", "sv_imp1", "fullName", "SV Import", "email", "sv_imp1@test.local");
+    ASSERT_TRUE(handle_student_admin(&tcli, req, &out, err, sizeof(err)) == 1, "import student ok");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "sv_imp1", "password", "password123");
+    ASSERT_TRUE(handle_auth_login(&scli, req, &out, err, sizeof(err)) == 1, "login imported sv with password123");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Đăng nhập bằng mật khẩu tạm vừa cấp */
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "sv_ext", "password", new_pw);
+    ASSERT_TRUE(handle_auth_login(&scli, req, &out, err, sizeof(err)) == 1, "login with reset temp pw");
+    json_decref(req); json_decref(out); out = NULL;
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_extra_features\n");
+}
+
+/* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
 /* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ suite       */
 /*   kiểm thử (gặp lỗi sẽ dừng ngay qua ASSERT_TRUE và trả exit code 1).       */
@@ -3028,6 +3157,7 @@ int main(void) {
     test_operational_error_logs();
     test_broadcast_role_filtering();
     test_room_detail_hides_monitor_for_student();
+    test_extra_features();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;
 }

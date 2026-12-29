@@ -6,7 +6,7 @@
  * - Quản lý đăng ký tài khoản sinh viên toàn hệ thống theo 2 phương thức:
  *   1. Thêm lẻ từng sinh viên thủ công (MSSV/tên đăng nhập, Họ tên, Email).
  *   2. Nhập hàng loạt từ file Excel `.xlsx` (hỗ trợ tải file mẫu `mau-nhap-sinh-vien.xlsx` và xem trước bảng dòng đọc được).
- * - Server C11 tự động sinh mật khẩu tạm (`tempPassword`) cho tài khoản mới và lưu vào SQLite.
+ * - Server C11 đặt mật khẩu mặc định cố định (`password123`) cho tài khoản mới và lưu vào SQLite.
  *
  * API / TanStack Query / Mutation sử dụng:
  * - `useStudentsListQuery()` -> gọi `STUDENT_ADMIN_REQ` (`action: 'list'`) lấy danh sách tài khoản hiện có.
@@ -16,6 +16,7 @@
  * - Không đăng ký broadcast PUSH; sau khi import thành công, mutation tự invalidate `queryKeys.students.all`.
  */
 import { useState } from 'react'
+import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Button, SubmitButton } from '@/components/ui/Button'
 import { Form, FormField } from '@/components/ui/Form'
@@ -23,7 +24,7 @@ import { Input } from '@/components/ui/Input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
 import { Heading, Text } from '@/components/ui/Typography'
 import { ExcelFileUpload } from '@/components/shared/ExcelFileUpload'
-import { useImportStudentsMutation, useStudentsListQuery } from '@/api'
+import { useImportStudentsMutation, useResetStudentPasswordMutation, useStudentsListQuery } from '@/api'
 import { downloadStudentSampleExcel, parseStudentExcelFile } from '@/utils/excel'
 import { toast } from '@/utils/toast'
 import type { StudentExcelRow } from '@/types'
@@ -42,6 +43,8 @@ import type { StudentExcelRow } from '@/types'
 export default function TeacherStudentsImportPage() {
   const { data: students = [], isLoading } = useStudentsListQuery()
   const importStudentsMutation = useImportStudentsMutation()
+  // Mutation đặt lại mật khẩu cố định `password123` và tự tải lại danh sách sinh viên.
+  const resetPasswordMutation = useResetStudentPasswordMutation()
   // State điều khiển 3 ô nhập liệu và map thông báo lỗi của form thêm thủ công.
   const [username, setUsername] = useState('')
   const [fullName, setFullName] = useState('')
@@ -129,7 +132,7 @@ export default function TeacherStudentsImportPage() {
     <div className="space-y-4">
       <header>
         <Heading level={1} className="text-lg font-bold">Đăng ký sinh viên</Heading>
-        <Text size="sm" tone="muted">Thêm từng sinh viên trực tiếp hoặc nhập hàng loạt bằng file Excel (.xlsx) — Server C11 sinh mật khẩu tạm và lưu vào SQLite</Text>
+        <Text size="sm" tone="muted">Thêm từng sinh viên trực tiếp hoặc nhập hàng loạt bằng file Excel (.xlsx) — mật khẩu mặc định/reset cố định là <code>password123</code> (sinh viên tự vào hồ sơ đổi lại)</Text>
       </header>
       {/* Khối 1: Form thêm lẻ 1 sinh viên trực tiếp vào SQLite */}
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
@@ -189,8 +192,29 @@ export default function TeacherStudentsImportPage() {
         {isLoading ? <Text size="sm" tone="muted">Đang tải danh sách sinh viên...</Text> : (
           <ul className="m-0 list-none space-y-2 p-0">
             {students.map((stu) => (
-              <li key={stu.id} className="rounded-lg border border-line-subtle px-3 py-2 text-sm">
-                {stu.fullName} · {stu.username} · {stu.email}{stu.tempPassword && <> · mk tạm: <code>{stu.tempPassword}</code></>}
+              <li key={stu.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-subtle px-3 py-2 text-sm">
+                <span>
+                  {stu.fullName} · {stu.username} · {stu.email}
+                  {stu.tempPassword && <> · mk tạm: <code>{stu.tempPassword}</code></>}
+                </span>
+                {/* Hiển thị nhãn nhắc khi có yêu cầu quên mật khẩu đang mở và nút reset về password123. */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {stu.resetPending && <Badge tone="warning" size="sm">Chờ reset MK</Badge>}
+                  <Button
+                    type="button"
+                    variant={stu.resetPending ? 'primary' : 'outline'}
+                    size="xs"
+                    disabled={resetPasswordMutation.isPending}
+                    onClick={() => {
+                      resetPasswordMutation.mutate(stu.id, {
+                        onSuccess: (res) => toast.success(`Đã reset MK cho ${stu.username}: ${res.tempPassword}`),
+                        onError: (err) => toast.error(err instanceof Error ? err.message : 'Không thể reset mật khẩu'),
+                      })
+                    }}
+                  >
+                    Reset MK
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>

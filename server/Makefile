@@ -46,13 +46,16 @@ CORE_SRCS = \
 	src/auth/auth_account.c \
 	src/auth/student_admin.c \
 	src/audit/log_history.c \
+	src/audit/student_reports.c \
 	src/bank/bank_manager.c \
 	src/bank/question_bank.c \
 	src/room/room_manager.c \
 	src/room/room_monitor.c \
 	src/exam/exam_waiting.c \
 	src/exam/exam_session.c \
-	src/exam/exam_grading.c
+	src/exam/exam_grading.c \
+	src/exam/honor_roll.c \
+	src/exam/score_summary.c
 
 # Mã nguồn build binary máy chủ: thêm src/core/main.c (chứa hàm main và vòng accept TCP)
 SERVER_SRCS = src/core/main.c $(CORE_SRCS)

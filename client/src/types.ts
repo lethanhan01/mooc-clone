@@ -63,6 +63,7 @@ export interface AuthResponse {
 /** Bản ghi tài khoản sinh viên hiển thị ở màn hình quản trị/import sinh viên (kèm mật khẩu tạm `tempPassword` khi mới tạo). */
 export interface StudentAccountDto {
   id: number; username: string; fullName: string; email: string; status: string; tempPassword: string; createdAt: string
+  resetPending?: boolean
 }
 /** Kết quả import hàng loạt tài khoản sinh viên từ file Excel. */
 export interface ImportStudentsResponse { createdCount: number; skippedCount: number; students: StudentAccountDto[] }
@@ -276,4 +277,55 @@ export interface RoomLogsTextResponse {
   lastId: number
   count: number
   hasMore: boolean
+}
+
+/* ============================================================================
+ * NHÓM 6: 4 TÍNH NĂNG MỞ RỘNG (Vinh danh, Bảng điểm, Quên MK, Báo cáo)
+ * ============================================================================ */
+
+/** Một dòng xếp hạng trong Bảng vinh danh Top 5 học kỳ hiện tại (`honor-roll`). */
+export interface HonorRollItem {
+  rank: number
+  userId: number
+  username: string
+  displayName: string
+  /** Điểm trung bình cộng của điểm TB từng môn đã thi (thang 10, làm tròn 2 chữ số). */
+  avgScore10: number
+  /** Số môn học đã có điểm thi `EXAM` kết thúc trong học kỳ hiện tại. */
+  subjectCount: number
+}
+/** Phản hồi danh sách Bảng vinh danh Top 5 từ Server C11. */
+export interface HonorRollResponse { items: HonorRollItem[] }
+
+/** Một dòng tổng hợp điểm theo cặp (môn học, sinh viên) trong học kỳ hiện tại (`score-summary`). */
+export interface ScoreSummaryItem {
+  semesterCode: string
+  subjectId: number
+  subjectCode: string
+  subjectName: string
+  userId: number
+  username: string
+  displayName: string
+  /** Tổng số bài thi chính thức (`EXAM`) đã kết thúc và có điểm thuộc môn này. */
+  examCount: number
+  avgScore10: number
+}
+/** Phản hồi danh sách Bảng điểm tổng hợp từ Server C11. */
+export interface ScoreSummaryResponse { items: ScoreSummaryItem[] }
+
+/** Bản ghi báo cáo sự cố hoặc yêu cầu quên mật khẩu (`title = 'Quên mật khẩu'`). */
+export interface StudentReportDto {
+  id: number
+  username: string
+  displayName: string
+  title: string
+  content: string
+  /** Cờ trạng thái xử lý do giáo viên tích chọn (`true` = Đã xử lý). */
+  isDone: boolean
+  createdAt: string
+}
+/** Payload tạo mới một báo cáo sự cố từ phía sinh viên. */
+export interface CreateReportRequest {
+  title: string
+  content: string
 }

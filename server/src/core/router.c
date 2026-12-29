@@ -104,15 +104,23 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
         return handle_ping(cli, req, out);
     }
     /* Các opcode ánh xạ thẳng 1-1 tới một hàm handler duy nhất. */
-    if (msg_type == OP_AUTH_LOGIN_REQ)    return handle_auth_login(cli, req, out, err_buf, err_sz);
+    if (msg_type == OP_AUTH_LOGIN_REQ) {
+        if (strcmp(action, "request-reset") == 0) return handle_password_reset_request(cli, req, out, err_buf, err_sz);
+        return handle_auth_login(cli, req, out, err_buf, err_sz);
+    }
     if (msg_type == OP_AUTH_REGISTER_REQ) return handle_auth_register(cli, req, out, err_buf, err_sz);
     if (msg_type == OP_ROOM_JOIN_REQ)     return handle_room_join_or_leave(cli, req, out, err_buf, err_sz);
     if (msg_type == OP_BANK_LIST_REQ)     return handle_bank_list(cli, req, out, err_buf, err_sz);
-    if (msg_type == OP_STUDENT_ADMIN_REQ) return handle_student_admin(cli, req, out, err_buf, err_sz);
+    if (msg_type == OP_STUDENT_ADMIN_REQ) {
+        if (strcmp(action, "reset-password") == 0) return handle_student_reset_password(cli, req, out, err_buf, err_sz);
+        return handle_student_admin(cli, req, out, err_buf, err_sz);
+    }
 
-    /* OP_ROOM_LIST_REQ: đa hợp truy vấn câu hỏi, lịch sử thi, danh sách phòng. */
+    /* OP_ROOM_LIST_REQ: đa hợp truy vấn câu hỏi, lịch sử thi, vinh danh, bảng điểm, danh sách phòng. */
     if (msg_type == OP_ROOM_LIST_REQ) {
         const char *type = jstr(req, "type", "");
+        if (strcmp(type, "honor-roll") == 0) return handle_honor_roll(cli, req, out, err_buf, err_sz);
+        if (strcmp(type, "score-summary") == 0) return handle_score_summary(cli, req, out, err_buf, err_sz);
         if (strcmp(type, "questions") == 0 || jhas(req, "questionId") || jhas(req, "bankId")) {
             return handle_question_query(cli, req, out, err_buf, err_sz);
         }
@@ -149,10 +157,13 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
         }
         return handle_bank_mutate(cli, req, out, err_buf, err_sz);
     }
-    /* OP_ROOM_ADMIN_REQ: xem kết quả phòng, nhật ký phòng, phân công sinh viên. */
+    /* OP_ROOM_ADMIN_REQ: xem kết quả phòng, nhật ký phòng, phân công sinh viên, báo cáo SV. */
     if (msg_type == OP_ROOM_ADMIN_REQ) {
-        if (strcmp(action, "results") == 0) return handle_room_results(cli, req, out, err_buf, err_sz);
-        if (strcmp(action, "logs") == 0)    return handle_get_audit_logs(cli, req, out, err_buf, err_sz);
+        if (strcmp(action, "results") == 0)       return handle_room_results(cli, req, out, err_buf, err_sz);
+        if (strcmp(action, "logs") == 0)          return handle_get_audit_logs(cli, req, out, err_buf, err_sz);
+        if (strcmp(action, "create-report") == 0) return handle_report_create(cli, req, out, err_buf, err_sz);
+        if (strcmp(action, "list-reports") == 0)  return handle_report_list(cli, req, out, err_buf, err_sz);
+        if (strcmp(action, "toggle-report") == 0) return handle_report_toggle(cli, req, out, err_buf, err_sz);
         if (strcmp(action, "assign") == 0 || strcmp(action, "import-assign") == 0) {
             return handle_student_admin(cli, req, out, err_buf, err_sz);
         }

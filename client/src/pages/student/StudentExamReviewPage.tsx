@@ -101,13 +101,23 @@ export default function StudentExamReviewPage() {
       {/* Danh sách chi tiết từng câu hỏi đã chấm */}
       <ol className="list-none space-y-4 p-0">
         {questions.map((q, i) => (
-          <li key={q.id} id={`review-question-${q.id}`} className="scroll-mt-24">
+          <li key={q.id} id={`review-question-${q.id}`} className="scroll-mt-24 space-y-1.5">
             <AttemptQuestionReviewCard
               question={q}
               questionNumber={i + 1}
               answer={answersMap.get(q.id)}
               wrongSelectionLabel=" (Lựa chọn của bạn)"
             />
+            {/* Lối tắt chuyển sang trang báo cáo kèm tên câu hỏi và mã phòng điền sẵn. */}
+            <div className="flex justify-end">
+              <ButtonLink
+                to={`/student/reports?title=${encodeURIComponent(`Lỗi câu #${q.id} (phòng #${result.roomId ?? roomId})`)}`}
+                variant="ghost"
+                size="xs"
+              >
+                Báo cáo câu hỏi này
+              </ButtonLink>
+            </div>
           </li>
         ))}
       </ol>
@@ -116,6 +126,13 @@ export default function StudentExamReviewPage() {
       <footer className="flex flex-wrap gap-2">
         <ButtonLink to={`/student/rooms/${roomId}/summary?attemptId=${attemptId ?? ''}`} variant="outline">
           Về trang kết quả
+        </ButtonLink>
+        {/* Lối tắt báo cáo sự cố chung cho cả phòng thi. */}
+        <ButtonLink
+          to={`/student/reports?title=${encodeURIComponent(`Lỗi bài thi phòng #${result.roomId ?? roomId}`)}`}
+          variant="outline"
+        >
+          Báo cáo sự cố
         </ButtonLink>
         <ButtonLink to="/student/dashboard" variant="ghost">
           Về trang chủ

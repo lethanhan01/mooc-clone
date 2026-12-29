@@ -26,9 +26,11 @@ import type {
   ChangePasswordRequest,
   CreateBankRequest,
   CreateQuestionRequest,
+  CreateReportRequest,
   CreateRoomRequest,
   CreateSemesterRequest,
   CreateSubjectRequest,
+  HonorRollResponse,
   ImportQuestionsResponse,
   ImportStudentsResponse,
   LoginRequest,
@@ -44,6 +46,8 @@ import type {
   StartAttemptRequest,
   StudentAccountDto,
   StudentExcelRow,
+  StudentReportDto,
+  ScoreSummaryResponse,
   SubjectDto,
   SubmitAnswerRequest,
   UpdateBankRequest,
@@ -217,6 +221,12 @@ export const queryKeys = {
     byBank: (bankId: number | string) => ['questions', 'byBank', String(bankId)] as const,
   },
   students: { all: ['students'] as const, list: () => ['students', 'list'] as const },
+  /** Cache key quản lý danh sách báo cáo sự cố và yêu cầu quên mật khẩu. */
+  reports: { all: ['reports'] as const, list: () => ['reports', 'list'] as const },
+  /** Cache key Bảng vinh danh Top 5 học kỳ hiện tại. */
+  honorRoll: () => ['honor-roll'] as const,
+  /** Cache key Bảng điểm tổng hợp theo môn học kỳ hiện tại. */
+  scoreSummary: () => ['score-summary'] as const,
   attempts: {
     all: ['attempts'] as const,
     list: (userId?: string) => ['attempts', 'list', userId ?? 'anon'] as const,
@@ -441,6 +451,31 @@ export const studentAdminService = {
   importStudents: (students: StudentExcelRow[]) => gatewayClient.request<ImportStudentsResponse>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'import', students }),
   /** Xóa tài khoản sinh viên theo `studentId`. */
   deleteStudent: (studentId: number) => gatewayClient.request(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'delete', studentId }),
+  /** Gửi yêu cầu quên mật khẩu (không cần đăng nhập). */
+  requestPasswordReset: (usernameOrEmail: string) =>
+    gatewayClient.request<{ requested: boolean; message: string }>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'request-reset', usernameOrEmail }),
+  /** Cấp lại mật khẩu tạm mới cho sinh viên ngay trong trang quản lý sinh viên. */
+  resetStudentPassword: (studentId: number) =>
+    gatewayClient.request<{ studentId: number; tempPassword: string }>(GATEWAY_OPCODES.STUDENT_ADMIN_REQ, { action: 'reset-password', studentId }),
+}
+
+/** Dịch vụ 4 tính năng mở rộng (Bảng Vinh danh, Bảng điểm tổng hợp, Quên MK & Báo cáo SV). */
+export const extraService = {
+  /** Lấy danh sách Top 5 sinh viên có điểm TB các môn cao nhất học kỳ hiện tại. */
+  getHonorRoll: () =>
+    gatewayClient.request<HonorRollResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'honor-roll' }),
+  /** Lấy bảng điểm TB từng môn học kỳ hiện tại (SV chỉ nhận của mình; GV nhận toàn bộ). */
+  getScoreSummary: () =>
+    gatewayClient.request<ScoreSummaryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'score-summary' }),
+  /** Lấy danh sách báo cáo sự cố và yêu cầu quên mật khẩu (`title = 'Quên mật khẩu'`). */
+  listReports: () =>
+    gatewayClient.request<StudentReportDto[]>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'list-reports' }),
+  /** Sinh viên gửi báo cáo sự cố mới (tên lỗi + miêu tả lỗi). */
+  createReport: (p: CreateReportRequest) =>
+    gatewayClient.request<{ id: number }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'create-report', ...p }),
+  /** Giáo viên tích/bỏ tích trạng thái đã xử lý cho 1 báo cáo theo `reportId`. */
+  toggleReport: (reportId: number, isDone: boolean) =>
+    gatewayClient.request<{ id: number; isDone: boolean }>(GATEWAY_OPCODES.ROOM_ADMIN_REQ, { action: 'toggle-report', reportId, isDone }),
 }
 
 /* ============================================================================
@@ -582,3 +617,24 @@ export const useStudentsListQuery = () => useQuery({ queryKey: queryKeys.student
 export const useImportStudentsMutation = () => useMut(studentAdminService.importStudents, [queryKeys.students.all])
 /** Xóa sinh viên cũng có thể ảnh hưởng số thí sinh đã gán trong phòng thi nên invalidate thêm `queryKeys.rooms.all`. */
 export const useDeleteStudentMutation = () => useMut(studentAdminService.deleteStudent, [queryKeys.students.all, queryKeys.rooms.all])
+/** Mutation gửi yêu cầu quên mật khẩu từ trang đăng nhập (không cần invalidate cache). */
+export const useRequestPasswordResetMutation = () =>
+  useMutation({ mutationFn: studentAdminService.requestPasswordReset })
+/** Mutation reset mật khẩu về `password123`; tự tải lại danh sách sinh viên để xóa nhãn `Chờ reset MK`. */
+export const useResetStudentPasswordMutation = () =>
+  useMut((studentId: number) => studentAdminService.resetStudentPassword(studentId), [queryKeys.students.all])
+
+/** Hook truy vấn Bảng vinh danh Top 5 học kỳ hiện tại. */
+export const useHonorRollQuery = () =>
+  useQuery({ queryKey: queryKeys.honorRoll(), queryFn: extraService.getHonorRoll })
+/** Hook truy vấn Bảng điểm tổng hợp theo môn học kỳ hiện tại. */
+export const useScoreSummaryQuery = () =>
+  useQuery({ queryKey: queryKeys.scoreSummary(), queryFn: extraService.getScoreSummary })
+/** Hook truy vấn danh sách báo cáo sự cố (và yêu cầu quên mật khẩu). */
+export const useReportsQuery = () =>
+  useQuery({ queryKey: queryKeys.reports.list(), queryFn: extraService.listReports })
+/** Mutation tạo báo cáo sự cố mới; tự làm mới danh sách báo cáo. */
+export const useCreateReportMutation = () => useMut(extraService.createReport, [queryKeys.reports.all])
+/** Mutation đổi trạng thái đã xử lý / chưa xử lý của báo cáo; tự làm mới danh sách. */
+export const useToggleReportMutation = () =>
+  useMut(({ reportId, isDone }: { reportId: number; isDone: boolean }) => extraService.toggleReport(reportId, isDone), [queryKeys.reports.all])

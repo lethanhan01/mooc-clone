@@ -279,8 +279,8 @@ int db_get_user_version(void) {
 /*   2. Mở file SQLite, đặt busy_timeout = 5000 ms, bật WAL và foreign_keys. */
 /*   3. Kiểm tra bảng users trong sqlite_master (cột 0 = COUNT(*)).          */
 /*      - Nếu == 0: nạp và chạy schema.sql (tự giải phóng sql và errmsg).    */
-/*      - Nếu > 0: kiểm tra user_version khớp chính xác DB_SCHEMA_VERSION.   */
-/*        Hiện mã này không tự chạy migration ALTER TABLE khi lệch version.  */
+/*      - Nếu > 0: tự nâng cấp schema v8 -> v9 (tạo bảng student_reports và  */
+/*        index ix_student_reports_user); từ chối mọi phiên bản lệch khác.   */
 /* ------------------------------------------------------------------------- */
 int db_init(const char *db_path, const char *schema_path) {
     mkdir("data", 0755);
@@ -313,9 +313,25 @@ int db_init(const char *db_path, const char *schema_path) {
         }
         printf("[DB] Đã khởi tạo SQLite WAL (v%d) từ %s\n", DB_SCHEMA_VERSION, schema_path);
     } else {
-        /* CSDL đã tồn tại: đối chiếu PRAGMA user_version với hằng DB_SCHEMA_VERSION. */
+        /* CSDL đã tồn tại: tự nâng v8 -> v9, từ chối các phiên bản lệch khác. */
         int ver = db_get_user_version();
-        if (ver != DB_SCHEMA_VERSION) {
+        if (ver == 8) {
+            const char *mig_sql =
+                "CREATE TABLE IF NOT EXISTS student_reports ("
+                " id INTEGER PRIMARY KEY,"
+                " user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
+                " title TEXT NOT NULL,"
+                " content TEXT NOT NULL,"
+                " is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),"
+                " created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));"
+                "CREATE INDEX IF NOT EXISTS ix_student_reports_user ON student_reports (user_id, id DESC);"
+                "PRAGMA user_version = 9;";
+            if (db_run_sql(mig_sql) != 0) {
+                db_close();
+                return -1;
+            }
+            printf("[DB] Đã nâng cấp schema SQLite v8 -> v9\n");
+        } else if (ver != DB_SCHEMA_VERSION) {
             db_close();
             return -1;
         }

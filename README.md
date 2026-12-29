@@ -8,12 +8,12 @@ Tài liệu mô tả **đầy đủ chức năng, quy tắc nghiệp vụ, luồ
 
 Hệ thống phục vụ tổ chức thi trắc nghiệm trực tuyến theo phòng thi (có giám sát, tính giờ và khung giờ mở/đóng) và phòng luyện tập do giáo viên tạo. Mọi phòng thi/luyện tập đều theo cơ chế **riêng tư theo danh sách phân công** (mỗi phòng gắn với `1` ngân hàng câu hỏi và được định danh bằng ID số `#<roomId>`).
 
-Khi khởi chạy mặc định trên CSDL trống, server tự khởi tạo schema SQLite3 **v7** cùng tài khoản quản trị duy nhất `admin` / `admin` để giáo viên tự tạo học kỳ, môn học/ngân hàng đề, câu hỏi, sinh viên và phòng thi. Ngoài ra có thể chạy `make seed` trong `server/` để nạp nhanh dữ liệu mẫu phục vụ kiểm thử/demo.
+Khi khởi chạy mặc định trên CSDL trống, server tự khởi tạo schema SQLite3 **v9** cùng tài khoản quản trị duy nhất `admin` / `admin` để giáo viên tự tạo học kỳ, môn học/ngân hàng đề, câu hỏi, sinh viên và phòng thi. (CSDL v8 cũ được tự nâng cấp lên v9 khi server khởi động.) Ngoài ra có thể chạy `make seed` trong `server/` để nạp nhanh dữ liệu mẫu phục vụ kiểm thử/demo.
 
 Hệ thống phân chia **2 vai trò chính** sau khi đăng nhập:
 
-1. **Học sinh / Sinh viên**: Tự đăng ký tài khoản hoặc dùng tài khoản do giáo viên cấp; xem các phòng được phân công, vào phòng chờ, làm bài thi trực tuyến (có đếm ngược theo giờ server), xem kết quả và đáp án chi tiết, luyện tập trong phòng Luyện tập do giáo viên tạo, xem lịch sử làm bài, tải nhật ký bài làm cục bộ (`.txt`), cập nhật hồ sơ cá nhân và đổi mật khẩu.
-2. **Giáo viên**: Quản lý học kỳ, môn học và ngân hàng câu hỏi (quan hệ 1–1), thêm/sửa/xóa/import/export câu hỏi bằng Excel (`.xlsx`), tạo/chỉnh sửa/xóa phòng thi, quản lý & phân công danh sách sinh viên (thủ công hoặc Excel `.xlsx`), giám sát tiến độ & cảnh báo rời tab trực tiếp, xem nhật ký phòng thi (`server.log`, tải `.txt`), xem bảng điểm và xuất kết quả ra Excel (`.xlsx`).
+1. **Học sinh / Sinh viên**: Tự đăng ký tài khoản hoặc dùng tài khoản do giáo viên cấp; gửi yêu cầu quên mật khẩu từ trang đăng nhập; xem các phòng được phân công, vào phòng chờ, làm bài thi trực tuyến (có đếm ngược theo giờ server), xem kết quả và đáp án chi tiết, luyện tập trong phòng Luyện tập do giáo viên tạo, xem lịch sử làm bài, xem **Bảng điểm tổng hợp**, **Bảng vinh danh Top 5**, gửi và theo dõi **Báo cáo sự cố & khiếu nại**, tải nhật ký bài làm cục bộ (`.txt`), cập nhật hồ sơ cá nhân và đổi mật khẩu.
+2. **Giáo viên**: Quản lý học kỳ, môn học và ngân hàng câu hỏi (quan hệ 1–1), thêm/sửa/xóa/import/export câu hỏi bằng Excel (`.xlsx`), tạo/chỉnh sửa/xóa phòng thi, quản lý và **Reset mật khẩu** tài khoản sinh viên ngay tại trang `/teacher/students/import`, phân công danh sách sinh viên (thủ công hoặc Excel `.xlsx`), giám sát tiến độ & cảnh báo rời tab trực tiếp, xem nhật ký phòng thi (`server.log`, tải `.txt`), xem bảng điểm, xuất kết quả ra Excel (`.xlsx`), xem **Bảng điểm tổng hợp**, **Bảng vinh danh Top 5** và xử lý **Danh sách báo cáo sinh viên**.
 
 ### Tài khoản mặc định & tài khoản demo (`make seed`)
 
@@ -108,22 +108,23 @@ Server C đã lắng nghe sẵn trên `0.0.0.0:8080`. Khi Server chạy trong **
    - Mở Electron trên máy Client, nhập `<IP_LAN_SERVER>` và cổng `8080` ở màn hình kết nối hoặc bấm **Đổi máy chủ** tại trang Đăng nhập (cấu hình thành công gần nhất được lưu vào `client/data/server_config.json`).
    - Thứ tự ưu tiên cấu hình: cờ CLI (`--server-host=`, `--server-port=`) > biến môi trường (`EXAM_SERVER_HOST`, `EXAM_SERVER_PORT`) > `client/data/server_config.json` > mặc định `127.0.0.1:8080`.
 
-### 2.4. Khởi tạo & reset cơ sở dữ liệu (SQLite3 v7)
+### 2.4. Khởi tạo & reset cơ sở dữ liệu (SQLite3 v9)
 
 - **Chạy CSDL trống mặc định (`admin` / `admin`)**: khi chạy `cd server && make run` mà chưa có file DB, server tự nạp [server/sql/schema.sql](server/sql/schema.sql) và tạo duy nhất tài khoản `admin` / `admin`.
+- **Nâng cấp từ DB v8**: `db_init()` tự động tạo thêm 1 bảng mới (`student_reports` — dùng chung cho cả báo cáo sự cố và yêu cầu quên mật khẩu), 1 index và nâng `PRAGMA user_version = 9` mà không mất dữ liệu cũ.
 - **Reset sạch về CSDL trống**: dừng server, xóa `server/data/exam_system.db`, `exam_system.db-wal`, `exam_system.db-shm` rồi chạy lại `make run`.
 - **Nạp dữ liệu mẫu cho dev/demo (tùy chọn)**:
   ```bash
   cd server
   make seed
   ```
-  **WARN**: `make seed` xóa toàn bộ dữ liệu hiện có trong `server/data/exam_system.db` và nạp lại schema v7 + dữ liệu mẫu từ [server/sql/seed.sql](server/sql/seed.sql) (143 câu hỏi `ACTIVE`).
+  **WARN**: `make seed` xóa toàn bộ dữ liệu hiện có trong `server/data/exam_system.db` và nạp lại schema v9 + dữ liệu mẫu từ [server/sql/seed.sql](server/sql/seed.sql) (143 câu hỏi `ACTIVE`).
 
 ### 2.5. Chạy bộ kiểm thử & kiểm tra kiểu
 
 - **Unit test phần C** (chạy trong WSL2 / Linux tại thư mục gốc):
   ```bash
-  make test          # 16 server test suites + 4 client-native test suites
+  make test          # 19 server test suites + 4 client-native test suites
   ```
   *(Hoặc chạy riêng: `make test-server`, `make test-client`.)*
 - **Kiểm tra TypeScript & Unit test phần Client**:
@@ -139,7 +140,7 @@ Server C đã lắng nghe sẵn trên `0.0.0.0:8080`. Khi Server chạy trong **
 | :--- | :--- | :--- |
 | Electron báo thiếu `exam_client` hoặc không kết nối được dù server đang chạy | Chưa biên dịch `client/native/build/exam_client` hoặc binary cũ | Vào WSL chạy `make` tại gốc repo và `npm run build` tại `client/`, sau đó mở lại `npm run desktop:open`. |
 | Server báo `bind: Address already in use` | Cổng `8080` đang có tiến trình `exam_server` cũ chiếm dụng | Tắt tiến trình cũ (`pkill exam_server` hoặc `ss -tulpn \| grep 8080`), hoặc chạy server ở cổng khác (`./build/exam_server 18080`). |
-| Server từ chối mở DB cũ | Lệch `PRAGMA user_version` (yêu cầu `8`) | Sao lưu nếu cần, xóa `server/data/exam_system.db*` rồi chạy lại `make run` hoặc `make seed`. |
+| Server từ chối mở DB cũ | Lệch `PRAGMA user_version` (yêu cầu `9`, tự nâng từ `8`) | Sao lưu nếu cần, xóa `server/data/exam_system.db*` rồi chạy lại `make run` hoặc `make seed`. |
 | Trên Windows, Electron không spawn được `exam_client` qua WSL | Chưa cài WSL2 mặc định hoặc distro thiếu `libjansson-dev` | Kiểm tra `wsl --status`, đảm bảo distro mặc định là Ubuntu đã cài `libjansson-dev` và đã build `client/native/build/exam_client`. |
 | Máy cùng mạng LAN không kết nối được tới Server trong WSL2 | Chưa mở Firewall cổng `8080`, hoặc đổi IP WSL2 chế độ NAT | Kiểm tra rule Firewall cổng `8080`, bật `networkingMode=mirrored` hoặc cập nhật lại `netsh interface portproxy`. |
 | Muốn biên dịch sạch lại toàn bộ phần C | File `.o` cũ trong `build/` | Chạy `make clean && make` trong WSL2 / Linux tại gốc repo (không xóa `server/data/`). |
@@ -148,7 +149,7 @@ Server C đã lắng nghe sẵn trên `0.0.0.0:8080`. Khi Server chạy trong **
 
 ## 3. Phân công công việc theo người
 
-Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên**:
+Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ sung (schema v9)** cho **3 thành viên**:
 
 | STT | Tính năng | Điểm | Thành viên phụ trách | Mô tả |
 | :---: | :--- | :---: | :--- | :--- |
@@ -172,13 +173,17 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 | 18 | Nhập / xuất dữ liệu hàng loạt qua Excel | 1 | Đỗ Phú Hưng | Phân công phòng thi: Nhập `.xlsx` để gắn nhanh sinh viên vào phòng. Nạp câu hỏi: Nhập hàng loạt câu hỏi trắc nghiệm từ `.xlsx`. Xuất ngân hàng câu hỏi: Tải các câu hỏi đang lọc ra `.xlsx` để sao lưu hoặc nhập lại. |
 | 19 | Thiết kế và Quản lý cơ sở dữ liệu | 2 | Lê Thành An | Thiết kế cơ sở dữ liệu SQLite3 chế độ WAL (12 bảng, 10 index, 1 trigger chặn thi chính thức quá 1 lần, kiểm tra phiên bản schema khi khởi động). Viết các hàm thao tác truy vấn an toàn bằng prepared statement, xử lý thời gian UTC, làm tròn điểm và dữ liệu mẫu. |
 | 20 | Quản lý Học kỳ, môn học & ngân hàng câu hỏi | 1 | Lê Thành An | Giảng viên quản lý danh sách các kỳ học và các môn học được mở trong kỳ học đó. Đối với từng môn, giảng viên quản lý ngân hàng câu hỏi của môn đó (đọc, thêm, sửa, xóa). |
+| 21 | Bảng Vinh danh Top 5 | — | Đỗ Phú Hưng | Tự lọc theo **học kỳ hiện tại** (`is_current = 1`), tính **trung bình cộng điểm TB từng môn** thí sinh đã thi (phòng `EXAM` đã `ENDED`), hiển thị Top 5 (`/student/honor-roll`, `/teacher/honor-roll`). |
+| 22 | Quên mật khẩu & Reset MK | — | Đỗ Phú Hưng | Nút **Quên mật khẩu?** tại `/login` (không ghi chú) ghi thẳng 1 dòng `title='Quên mật khẩu'` vào bảng `student_reports`; sinh viên hiện nhãn **Chờ reset MK** ngay trên `/teacher/students/import` để giáo viên bấm **Reset MK** đặt lại cố định `password123` (tự đánh dấu xong báo cáo và thu hồi phiên cũ). |
+| 23 | Bảng điểm Tổng hợp | — | Nguyễn Trung Kiên | Tự lọc theo **học kỳ hiện tại** (`is_current = 1`), hiển thị điểm TB từng môn của các phòng `EXAM` đã kết thúc (`/student/scores`, `/teacher/scores`). |
+| 24 | Báo cáo sự cố | — | Lê Thành An | Bản siêu gọn (**Tên lỗi** + **Miêu tả lỗi** + tích **Đã xử lý**, bảng `student_reports` — dùng chung cho cả yêu cầu quên mật khẩu). Sinh viên gửi và xem trạng thái tại `/student/reports`; giáo viên tích chọn cập nhật trạng thái tại `/teacher/reports`. |
 
 > **Lưu ý đối chiếu với mã nguồn hiện tại (`server/sql/schema.sql`, `server/src/`, `client/src/`):**
 > - **Mục 5 (`require_teacher`)**: hiện chặn tài khoản `STUDENT` nhưng chưa chặn kết nối TCP ẩn danh nếu client không đăng nhập và không gửi `token` (`cli->user_id == 0`).
 > - **Mục 10**: code hiện tại lưu `client/data/active_exam_session.json` để khôi phục khi reload và `exam_client` tự reconnect TCP mỗi 2s, nhưng không còn hàng đợi tự gửi bù ngầm (`useExamOfflineSync` đã bị gỡ).
 > - **Mục 14**: sau refactor nhật ký, server ghi chung vào **1 tệp `server/logs/server.log`**, client sinh viên ghi chung vào **1 tệp `client/data/logs/student/student.log`**; máy giáo viên **không lưu tệp log cục bộ** mà đọc từ `server.log` qua TCP, lọc theo `roomId=<id>` và hỗ trợ tải xuống `.txt`.
 > - **Mục 16**: trang Lịch sử làm bài của sinh viên (`/student/history`) hiển thị dạng bảng (`StudentHistoryTable`); **đồ thị phổ điểm** được hiển thị phía giáo viên tại trang Giám sát & Kết quả phòng thi (`/teacher/rooms/:roomId/monitor`) bằng `ScoreDistributionChart` (biểu đồ cột liền nhau theo số câu đúng, tự chia tối đa 15 cột).
-> - **Mục 19**: schema SQLite3 hiện tại là **v7** gồm **11 bảng, 9 index, 2 trigger** (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`) do bảng `audit_logs` đã bỏ và trạng thái `presence` đã chuyển sang RAM (`g_presence`).
+> - **Mục 19**: schema SQLite3 hiện tại là **v9** gồm **12 bảng, 10 index, 2 trigger** (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`; chỉ bổ sung duy nhất 1 bảng `student_reports` dùng chung cho báo cáo sự cố & quên mật khẩu và 1 index `ix_student_reports_user`). Bảng `audit_logs` đã bỏ và trạng thái `presence` đã chuyển sang RAM (`g_presence`).
 
 ---
 
@@ -194,7 +199,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 
 2. **Đăng ký tài khoản mới (`/register`)**
    - Dành cho **Học sinh / Sinh viên tự tạo tài khoản**: nhập Họ tên, Tên đăng nhập, Email (bắt buộc chứa `@`), Mật khẩu (tối thiểu 6 ký tự) và Xác nhận mật khẩu khớp nhau.
-   - Tên đăng nhập và Email không được trùng với tài khoản đã tồn tại (`UNIQUE COLLATE NOCASE`). Tạo xong chuyển về `/login` để đăng nhập.
+   - Đăng ký tài khoản mới xong chuyển về `/login`. Tại `/login` có nút **Quên mật khẩu?** cho phép sinh viên nhập username/email (không ghi chú) ghi yêu cầu `Quên mật khẩu` vào bảng `student_reports` để giáo viên bấm **Reset MK** (`password123`) tại `/teacher/students/import`.
 
 3. **Bảo vệ truy cập**
    - Mọi route nội bộ đi qua `ProtectedRoute` (kiểm tra đăng nhập và vai trò `allowedRoles`: `/teacher/*` chỉ cho `teacher`, `/student/*` chỉ cho `student`, `/profile` dùng chung).
@@ -242,6 +247,11 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 - Đổi mật khẩu (hiện trên UI đối với tài khoản **Sinh viên**): nhập đúng mật khẩu hiện tại, mật khẩu mới tối thiểu 6 ký tự; đổi thành công sẽ sinh salt mới và xóa rỗng `temp_password`.
 - Đăng xuất: thu hồi token khỏi `g_sessions`, xóa phiên cục bộ (`active_exam_session.json`) và quay về `/login`.
 
+#### 7. Bảng điểm tổng hợp, Bảng vinh danh & Báo cáo sự cố
+- **Bảng điểm tổng hợp (`/student/scores`)**: tự lọc theo học kỳ hiện tại, hiển thị điểm trung bình từng môn của các phòng `EXAM` đã kết thúc.
+- **Bảng vinh danh Top 5 (`/student/honor-roll`)**: tự lọc theo học kỳ hiện tại, xếp hạng Top 5 theo trung bình cộng điểm TB các môn đã thi.
+- **Báo cáo sự cố (`/student/reports`)**: sinh viên chỉ cần nhập **Tên lỗi** và **Miêu tả lỗi** (có nút tắt từ trang Kết quả và Xem lại bài làm để điền sẵn tên lỗi), sau đó xem trạng thái *Chưa xử lý / Đã xử lý*.
+
 ---
 
 ### C. Giáo viên
@@ -258,11 +268,16 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 #### 2. Quản lý Sinh viên & Phân công vào phòng
 - **Đăng ký sinh viên (`/teacher/students/import`)**:
   - Thêm lẻ thủ công hoặc nhập hàng loạt từ **Excel (`.xlsx`)** (`mau-nhap-sinh-vien.xlsx`, cấm `.csv`).
-  - Bắt buộc đủ 3 cột `MSSV / Tên đăng nhập`, `Họ và tên`, `Email` (có `@`). Tài khoản mới được tự sinh mật khẩu tạm ngẫu nhiên **8 ký tự hex** (`tempPassword`) hiển thị trên danh sách; mật khẩu tạm bị xóa sau khi sinh viên tự đổi mật khẩu.
+  - Bắt buộc đủ 3 cột `MSSV / Tên đăng nhập`, `Họ và tên`, `Email` (có `@`). Tài khoản mới tạo (thêm lẻ hoặc nhập Excel hàng loạt) dùng mật khẩu mặc định cố định **`password123`** (sinh viên tự vào `/profile` đổi lại); mật khẩu tạm bị xóa sau khi sinh viên tự đổi mật khẩu.
 - **Phân sinh viên vào phòng (`/teacher/rooms/:roomId/assign`)**:
   - Tìm theo tên/MSSV, tick chọn danh sách và lưu (`assign`), hoặc nạp nhanh bằng Excel `.xlsx` (`mau-phan-cong-sinh-vien.xlsx`, `import-assign`: tài khoản chưa có tự tạo mới rồi gắn vào phòng; tài khoản đã có giữ nguyên và gắn vào phòng).
   - Kiểm tra trần `maxParticipants` trong transaction `BEGIN IMMEDIATE` (vượt giới hạn sẽ `ROLLBACK`).
   - Nút **Xóa** sinh viên chặn xóa nếu sinh viên đã có lịch sử làm bài (`ON DELETE RESTRICT`).
+  - Nút **Reset MK** ngay trên từng dòng sinh viên tại `/teacher/students/import` đặt lại mật khẩu cố định **`password123`** (SV tự vào `/profile` đổi lại), đánh dấu xong yêu cầu **Chờ reset MK** (nếu có) và thu hồi phiên cũ.
+- **Bảng điểm tổng hợp, Bảng vinh danh & Báo cáo sinh viên**:
+  - **Bảng điểm tổng hợp (`/teacher/scores`)**: tự lọc theo học kỳ hiện tại, xem điểm TB từng môn của mỗi sinh viên.
+  - **Bảng vinh danh Top 5 (`/teacher/honor-roll`)**: tự lọc theo học kỳ hiện tại, xem Top 5 theo trung bình cộng điểm TB các môn đã thi.
+  - **Danh sách báo cáo (`/teacher/reports`)**: xem toàn bộ báo cáo sự cố (tên lỗi + miêu tả lỗi + sinh viên gửi + thời gian) và tích chọn **Đã xử lý / Chưa xử lý**.
 
 #### 3. Tạo, Chỉnh sửa & Quản lý Phòng thi (`/teacher/rooms`)
 - **Tạo / sửa phòng** (`/teacher/rooms/create`, `/teacher/rooms/:roomId/edit`):

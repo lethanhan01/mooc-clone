@@ -23,15 +23,17 @@
 /*   hoặc chuyển quyền sở hữu bằng jset_obj).                                */
 /* Ánh xạ cột SELECT:                                                        */
 /*   0=id, 1=username, 2=display_name, 3=email, 4=status, 5=temp_password,   */
-/*   6=created_at.                                                           */
+/*   6=created_at, 7=resetPending (EXISTS yêu cầu 'Quên mật khẩu' đang mở).  */
 /* Lưu ý tương thích frontend: Cột display_name được xuất qua khóa "fullName". */
-/*   tempPassword là mật khẩu tạm phục vụ demo.                              */
+/*   tempPassword là mật khẩu mặc định/reset phục vụ demo; tài khoản có cờ   */
+/*   resetPending=1 được sắp xếp ưu tiên lên đầu danh sách.                  */
 /* ------------------------------------------------------------------------- */
 static json_t *build_students_array(void) {
     json_t *arr = json_array();
     sqlite3_stmt *st = db_prepare(
-        "SELECT id, username, display_name, email, status, temp_password, created_at "
-        "FROM users WHERE system_role = 'STUDENT' ORDER BY id DESC;");
+        "SELECT id, username, display_name, email, status, temp_password, created_at, "
+        "EXISTS(SELECT 1 FROM student_reports WHERE user_id = users.id AND title = 'Quên mật khẩu' AND is_done = 0) "
+        "FROM users WHERE system_role = 'STUDENT' ORDER BY 8 DESC, id DESC;");
     if (!st) return arr;
 
     while (db_next_row(st)) {
@@ -44,6 +46,7 @@ static json_t *build_students_array(void) {
         jset_str(item, "status", db_read_text(st, 4));
         jset_str(item, "tempPassword", db_read_text(st, 5));
         jset_str(item, "createdAt", db_read_text(st, 6));
+        jset_bool(item, "resetPending", db_read_int(st, 7) != 0);
         json_array_append_new(arr, item);
     }
     db_close_stmt(st);
@@ -63,7 +66,7 @@ static json_t *build_students_array(void) {
 /*   - Không tự bịa email/username thay thế nếu dữ liệu thiếu.               */
 /*   - Trùng username/email (so sánh COLLATE NOCASE) được xem là idempotent: */
 /*     không ghi đè, trả existing_id để import-assign vẫn phân công được.    */
-/*   - Tạo mới sinh mật khẩu tạm 4 byte (8 hex) và salt 8 byte (16 hex).     */
+/*   - Tạo mới đặt mật khẩu mặc định cố định password123 và salt 8 byte.     */
 /* ------------------------------------------------------------------------- */
 static int import_one_student(const json_t *row, int *out_is_new, int *out_user_id) {
     const char *username = jstr(row, "username", "");
@@ -83,12 +86,11 @@ static int import_one_student(const json_t *row, int *out_is_new, int *out_user_
         return 1;
     }
 
-    /* Chưa có -> sinh mật khẩu tạm 8 hex, salt 16 hex, băm SHA-256 rồi lưu. */
-    char temp_pw[16];
+    /* Chưa có -> đặt mật khẩu mặc định cố định password123 (SV tự đổi trong /profile), salt 16 hex. */
+    const char *temp_pw = "password123";
     char salt[17];
     char hash[65];
     char created_at[32];
-    auth_random_hex(temp_pw, 4);
     auth_random_hex(salt, 8);
     auth_hash_password(salt, temp_pw, hash);
     now_iso_utc(created_at, sizeof(created_at));
@@ -329,4 +331,74 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
 
     snprintf(err, err_sz, "Hành động quản lý sinh viên không hợp lệ");
     return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hàm: handle_password_reset_request                                        */
+/* Mục đích: Ghi nhận yêu cầu quên mật khẩu từ màn hình đăng nhập (không cần */
+/*   phiên đăng nhập) bằng cách gộp chung vào bảng student_reports.          */
+/* Đầu vào JSON (req): "usernameOrEmail" (tên đăng nhập hoặc email SV).      */
+/* Đầu ra: 1 kèm {"requested": true, "message": "..."}; 0 nếu thiếu khóa.    */
+/* Bảo mật & chống trùng:                                                    */
+/*   - Chỉ ghi dòng nếu khớp đúng tài khoản system_role='STUDENT'.           */
+/*   - Luôn trả thông báo chung dù không tồn tại hay là giáo viên (tránh lộ  */
+/*     danh sách tài khoản hợp lệ).                                          */
+/*   - Điều kiện WHERE NOT EXISTS ngăn spam nhiều dòng mở cho cùng 1 SV.     */
+/* ------------------------------------------------------------------------- */
+int handle_password_reset_request(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz) {
+    (void)cli;
+    const char *key = jstr(req, "usernameOrEmail", "");
+    if (!key[0]) { snprintf(err, err_sz, "Nhập tên đăng nhập hoặc email"); return 0; }
+
+    /* Tra cứu không phân biệt hoa/thường theo username hoặc email của STUDENT. */
+    sqlite3_stmt *st = db_prepare("SELECT id, username FROM users WHERE (username=? OR email=?) AND system_role='STUDENT' LIMIT 1;");
+    db_set_text(st, 1, key); db_set_text(st, 2, key);
+    int uid = 0; char uname[64] = {0};
+    if (db_next_row(st)) { uid = (int)db_read_int(st, 0); snprintf(uname, sizeof(uname), "%s", db_read_text(st, 1)); }
+    db_close_stmt(st);
+
+    /* Chỉ tạo tối đa 1 báo cáo 'Quên mật khẩu' đang mở (is_done=0) cho mỗi sinh viên. */
+    if (uid > 0) {
+        char msg[128]; snprintf(msg, sizeof(msg), "Yêu cầu cấp lại mật khẩu (%s)", uname);
+        sqlite3_stmt *ins = db_prepare(
+            "INSERT INTO student_reports (user_id, title, content) "
+            "SELECT ?, 'Quên mật khẩu', ? WHERE NOT EXISTS ("
+            "SELECT 1 FROM student_reports WHERE user_id=? AND title='Quên mật khẩu' AND is_done=0);");
+        db_set_int(ins, 1, uid); db_set_text(ins, 2, msg); db_set_int(ins, 3, uid);
+        db_insert_and_close(ins);
+    }
+    *out = json_pack("{s:b,s:s}", "requested", 1, "message", "Đã gửi yêu cầu tới giáo viên");
+    return *out != NULL;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hàm: handle_student_reset_password                                        */
+/* Mục đích: Giáo viên đặt lại mật khẩu cố định password123 cho 1 sinh viên, */
+/*   đóng các báo cáo quên mật khẩu và thu hồi ngay phiên đang đăng nhập.    */
+/* Đầu vào JSON (req): "studentId" (ID tài khoản STUDENT cần cấp lại).       */
+/* Đầu ra: 1 kèm {"studentId": sid, "tempPassword": "password123"}; 0 nếu bị */
+/*   từ chối quyền hoặc không tìm thấy sinh viên (chặn reset tài khoản GV).  */
+/* ------------------------------------------------------------------------- */
+int handle_student_reset_password(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz) {
+    int sid = jint(req, "studentId", 0);
+    if (!require_teacher(cli, req, NULL, err, err_sz, "Chỉ giáo viên có quyền")) return 0;
+
+    /* Bước 1: Sinh salt mới, băm SHA-256 cho mật khẩu cố định password123. */
+    const char *pw = "password123";
+    char salt[17], hash[65];
+    auth_random_hex(salt, 8); auth_hash_password(salt, pw, hash);
+
+    /* Bước 2: Chỉ cập nhật đúng tài khoản STUDENT để không ghi đè giáo viên. */
+    sqlite3_stmt *u = db_prepare("UPDATE users SET salt=?, password_hash=?, temp_password=? WHERE id=? AND system_role='STUDENT';");
+    db_set_text(u, 1, salt); db_set_text(u, 2, hash); db_set_text(u, 3, pw); db_set_int(u, 4, sid);
+    if (db_run_and_close(u) <= 0) { snprintf(err, err_sz, "Không tìm thấy sinh viên"); return 0; }
+
+    /* Bước 3: Đánh dấu hoàn thành riêng báo cáo 'Quên mật khẩu' (giữ nguyên báo cáo lỗi thường). */
+    sqlite3_stmt *r = db_prepare("UPDATE student_reports SET is_done=1 WHERE user_id=? AND title='Quên mật khẩu' AND is_done=0;");
+    db_set_int(r, 1, sid); db_run_and_close(r);
+
+    /* Bước 4: Thu hồi toàn bộ token RAM và socket đang mở của sinh viên. */
+    session_remove_user(sid);
+    *out = json_pack("{s:i,s:s}", "studentId", sid, "tempPassword", pw);
+    return *out != NULL;
 }

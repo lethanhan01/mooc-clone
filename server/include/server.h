@@ -113,6 +113,13 @@ int session_lookup(const char *token, AuthSession *out);
 void session_remove(const char *token);
 
 /**
+ * @brief Hủy toàn bộ phiên đăng nhập (RAM + socket đang mở) của một `user_id`.
+ *
+ * Dùng khi cấp lại mật khẩu cho sinh viên.
+ */
+void session_remove_user(int user_id);
+
+/**
  * @brief Đóng gói và gửi ngay một sự kiện `OP_SERVER_BROADCAST` tới mọi client đang mở.
  *
  * Hàm NHẬN QUYỀN SỞ HỮU (steals reference) con trỏ `event_payload` và sẽ tự giải phóng

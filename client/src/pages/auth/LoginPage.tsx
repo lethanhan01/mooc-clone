@@ -25,7 +25,7 @@ import { Button, ButtonLink, SubmitButton } from '@/components/ui/Button'
 import { Heading, Text } from '@/components/ui/Typography'
 import { ServerConnectForm } from '@/components/shared/ServerConnectForm'
 import { getHomePathForRoles, mapAuthResponseToUser, useAuthStore, type Role } from '@/store'
-import { authService, gatewayClient } from '@/api'
+import { authService, gatewayClient, useRequestPasswordResetMutation } from '@/api'
 import { toast } from '@/utils/toast'
 
 /**
@@ -47,6 +47,10 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<{ usernameOrEmail?: string; password?: string }>({})
   const [serverConfig, setServerConfig] = useState({ host: '127.0.0.1', port: 8080 })
   const [editingServer, setEditingServer] = useState(false)
+  // Trạng thái bật/tắt khung gửi yêu cầu quên mật khẩu (đặt ngoài <Form> đăng nhập để tránh submit nhầm).
+  const [showReset, setShowReset] = useState(false)
+  const [resetKey, setResetKey] = useState('')
+  const resetMut = useRequestPasswordResetMutation()
   const setAuth = useAuthStore((s) => s.setAuth)
   const navigate = useNavigate()
   const location = useLocation()
@@ -210,10 +214,51 @@ export default function LoginPage() {
 
       {/* Chân thẻ: liên kết đăng ký và cấu hình địa chỉ máy chủ LAN (chỉ hiển thị khi chưa đăng nhập trên Desktop) */}
       <footer className="mt-6 space-y-3 border-t border-line-subtle pt-4 text-center">
-        <Text size="sm" tone="muted">
-          Bạn chưa có tài khoản?{' '}
-          <ButtonLink to="/register" variant="ghost" size="sm" className="inline px-1 text-action-accent">Đăng ký ngay</ButtonLink>
-        </Text>
+        <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-fg-muted">
+          <span>
+            Bạn chưa có tài khoản?{' '}
+            <ButtonLink to="/register" variant="ghost" size="sm" className="inline px-1 text-action-accent">Đăng ký ngay</ButtonLink>
+          </span>
+          <span>·</span>
+          <Button type="button" variant="ghost" size="sm" className="px-1 text-action-accent" onClick={() => setShowReset((v) => !v)}>
+            Quên mật khẩu?
+          </Button>
+        </div>
+
+        {/* Khung gửi yêu cầu quên mật khẩu nội tuyến (gộp chung vào bảng student_reports ở server). */}
+        {showReset && (
+          <div className="space-y-2 rounded-xl border border-line-subtle bg-surface-elevated/60 p-3 text-left">
+            <Input
+              aria-label="Tài khoản hoặc email quên mật khẩu"
+              placeholder="Nhập tên đăng nhập / MSSV hoặc email"
+              value={resetKey}
+              onChange={(e) => setResetKey(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="xs" onClick={() => setShowReset(false)}>Đóng</Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="xs"
+                loading={resetMut.isPending}
+                onClick={() => {
+                  const k = resetKey.trim()
+                  if (!k) return void toast.error('Vui lòng nhập tên đăng nhập hoặc email')
+                  resetMut.mutate(k, {
+                    onSuccess: (res) => {
+                      toast.success(res.message)
+                      setResetKey('')
+                      setShowReset(false)
+                    },
+                    onError: (err) => toast.error(err instanceof Error ? err.message : 'Không thể gửi yêu cầu'),
+                  })
+                }}
+              >
+                Gửi yêu cầu
+              </Button>
+            </div>
+          </div>
+        )}
 
         {isDesktop && (
           <div className="rounded-xl border border-line-subtle bg-surface-elevated/60 p-3">

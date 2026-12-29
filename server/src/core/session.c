@@ -104,6 +104,38 @@ void session_remove(const char *token) {
 }
 
 /* ------------------------------------------------------------------------- */
+/* Hàm: session_remove_user                                                  */
+/* Mục đích: Thu hồi toàn bộ phiên đăng nhập của user_id khi cấp lại mật     */
+/*   khẩu (vô hiệu hóa cả token trong g_sessions lẫn socket đang mở).        */
+/* Đầu vào: user_id (bỏ qua an toàn nếu <= 0).                               */
+/* Đầu ra: Không (void).                                                     */
+/* Lưu ý khóa: Giữ g_clients_mutex (tuân thủ thứ tự g_db_mutex ->            */
+/*   g_clients_mutex khi gọi từ handler trong router.c).                     */
+/* ------------------------------------------------------------------------- */
+void session_remove_user(int user_id) {
+    if (user_id <= 0) return;
+
+    pthread_mutex_lock(&g_clients_mutex);
+    /* Bước 1: Xóa mọi token của user_id trong bảng phiên RAM g_sessions. */
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        if (g_sessions[i].active && g_sessions[i].user_id == user_id) {
+            g_sessions[i].active = 0;
+            g_sessions[i].token[0] = '\0';
+        }
+    }
+    /* Bước 2: Gỡ danh tính khỏi mọi kết nối socket đang gắn user_id này. */
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        if (g_clients[i].active && g_clients[i].user_id == user_id) {
+            g_clients[i].user_id = 0;
+            g_clients[i].display_name[0] = '\0';
+            g_clients[i].role[0] = '\0';
+            g_clients[i].token[0] = '\0';
+        }
+    }
+    pthread_mutex_unlock(&g_clients_mutex);
+}
+
+/* ------------------------------------------------------------------------- */
 /* Hàm: resolve_actor_user                                                   */
 /* Mục đích: Xác định danh tính người gửi request hiện tại.                  */
 /* Đầu vào:                                                                  */
