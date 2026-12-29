@@ -63,6 +63,7 @@ npx vitest run              # Chạy toàn bộ unit test React / utils
 - **Tệp phiên làm bài**: `client/data/active_exam_session.json` lưu đề thi, đáp án tạm và cờ xem lại để khôi phục khi reload.
 - **Nhật ký sinh viên cục bộ**: chỉ ghi cho vai trò `'student'` vào **1 tệp duy nhất** `client/data/logs/student/student.log` (IPC `role-log:append` / `role-log:read` trong [electron/main.cjs](electron/main.cjs)); phía UI lọc theo bộ 3 `(username + roomId + attemptId)` và cho phép tải `.txt`.
 - **Nhật ký phía giáo viên**: **không lưu cục bộ** trên máy giáo viên; tab **Log** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor?tab=logs`) tải trực tiếp từ `server/logs/server.log` qua TCP, lọc theo `roomId=<id>` và xuất `.txt`.
+- **Biểu đồ phổ điểm giáo viên**: tab **Thí sinh & Điểm** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor`) vẽ biểu đồ cột liền nhau (`Recharts BarChart`, `src/pages/teacher/ScoreDistributionChart.tsx`) theo số câu đúng (`0..maxQ`), tự chia đều tối đa **15 cột** và đồng bộ màu sáng/tối theo `tokens.css`.
 
 ## Lưu ý tích hợp
 

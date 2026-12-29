@@ -152,7 +152,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 
 | STT | Tính năng | Điểm | Thành viên phụ trách | Mô tả |
 | :---: | :--- | :---: | :--- | :--- |
-| 1 | Xử lý truyền dòng | 1 | Nguyễn Trung Kiên | Thiết kế giao thức đóng khung TCP gồm 4 byte độ dài (big-endian) kèm chuỗi JSON UTF-8 và bảng mã lệnh opcode. Cài đặt gửi nhận đủ byte chống cắt hoặc dính gói ở cả server và client C, bộ điều phối lệnh khóa mutex tập trung rồi trả kết quả hoặc broadcast. |
+| 1 | Xử lý truyền dòng | 1 | Nguyễn Trung Kiên, Đỗ Phú Hưng | Thiết kế giao thức đóng khung TCP gồm 4 byte độ dài (big-endian) kèm chuỗi JSON UTF-8 và bảng mã lệnh opcode. Cài đặt gửi nhận đủ byte chống cắt hoặc dính gói ở cả server và client C. |
 | 2 | Cài đặt cơ chế vào/ra socket trên server | 2 | Đỗ Phú Hưng | Mở socket TCP trên server C bằng đa luồng `pthread` để phục vụ nhiều client cùng lúc kèm luồng đếm 1 giây. Quản lý phiên đăng nhập trên RAM, khóa mutex và đẩy sự kiện broadcast sau khi nhả khóa DB. Phía client chạy tiến trình C đơn luồng dùng `select` để giao tiếp TCP, tự nối lại mỗi 2 giây khi rớt mạng và nối qua pipe `stdin`/`stdout` với Electron. |
 | 3 | Đăng ký và quản lý tài khoản | 2 | Đỗ Phú Hưng | Đăng ký tài khoản sinh viên mới và kiểm tra trùng tên đăng nhập hoặc email. Giảng viên có cơ chế đăng ký hàng loạt tài khoản cho sinh viên bằng cách nạp file Excel (`.xlsx`) chứa danh sách sinh viên vào để tiết kiệm thời gian đăng ký. |
 | 4 | Đăng nhập và quản lý phiên | 2 | Đỗ Phú Hưng | Đăng nhập bằng username hoặc email, mật khẩu băm SHA-256 lưu trong SQLite3, xong server cấp token phiên và chuyển đúng trang giáo viên hoặc sinh viên. Đăng xuất thì hủy token. |
@@ -167,9 +167,9 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 | 13 | Xem kết quả thi của các phòng thi | 1 | Lê Thành An | Khi phòng thi kết thúc, giáo viên có thể kiểm tra kết quả thi của sinh viên ở các phòng thi, xem chi tiết từng bài hoặc xem thống kê tất cả các bài làm. Ngoài ra có thể kiểm tra log để xem lại lịch sử làm bài. |
 | 14 | Ghi log hoạt động | 1 | Lê Thành An | Hệ thống có log tại client và server. Log không được lưu trong database mà lưu trực tiếp trong tệp văn bản. Log tại client bao gồm log của sinh viên và log cho giảng viên; log cho giảng viên tương tự log cho server nhưng được phân loại theo từng phòng thi để giảng viên theo dõi hoạt động của sinh viên trong phòng thi. |
 | 15 | Phân loại câu hỏi theo độ khó, chủ đề | 3 | Lê Thành An | Mỗi câu hỏi trong ngân hàng khi lưu trữ có các trường độ khó, chủ đề để thuận tiện cho việc truy vấn và lọc câu hỏi theo chủ đề hoặc độ khó lúc tạo đề thi. |
-| 16 | Lưu trữ thông tin bài thi + đồ thị | 2 | Nguyễn Trung Kiên, Đỗ Phú Hưng | Lưu các lượt thi và luyện tập vào SQLite3. Sinh viên xem danh sách bài đã làm kèm trạng thái, điểm số và bấm xem lại từng bài (ẩn điểm nếu bài chưa chốt kết thúc). |
+| 16 | Lưu trữ thông tin bài thi + đồ thị | 2 | Nguyễn Trung Kiên, Đỗ Phú Hưng | Lưu các lượt thi và luyện tập vào SQLite3. Sinh viên xem danh sách bài đã làm kèm trạng thái, điểm số và bấm xem lại từng bài (ẩn điểm nếu bài chưa chốt kết thúc). Giáo viên có thể xem được đồ thị phổ điểm theo phòng thi. |
 | 17 | Giao diện đồ họa | 3 | Nguyễn Trung Kiên, Đỗ Phú Hưng, Lê Thành An | Làm bằng React, TypeScript và Tailwind CSS. Gồm các trang quản lý học kỳ/môn học, bộ đề, soạn và nhập câu hỏi, danh sách phòng, tạo phòng, giám sát và xem kết quả thi. |
-| 18 | Đăng ký sinh viên hàng loạt bằng cách nạp file Excel | 1 | Đỗ Phú Hưng | Hệ thống cung cấp template Excel để người dùng tải về và nạp danh sách sinh viên vào hệ thống giúp giáo viên tiết kiệm thời gian khi đăng ký hàng loạt tài khoản sinh viên. |
+| 18 | Nhập / xuất dữ liệu hàng loạt qua Excel | 1 | Đỗ Phú Hưng | Phân công phòng thi: Nhập `.xlsx` để gắn nhanh sinh viên vào phòng. Nạp câu hỏi: Nhập hàng loạt câu hỏi trắc nghiệm từ `.xlsx`. Xuất ngân hàng câu hỏi: Tải các câu hỏi đang lọc ra `.xlsx` để sao lưu hoặc nhập lại. |
 | 19 | Thiết kế và Quản lý cơ sở dữ liệu | 2 | Lê Thành An | Thiết kế cơ sở dữ liệu SQLite3 chế độ WAL (12 bảng, 10 index, 1 trigger chặn thi chính thức quá 1 lần, kiểm tra phiên bản schema khi khởi động). Viết các hàm thao tác truy vấn an toàn bằng prepared statement, xử lý thời gian UTC, làm tròn điểm và dữ liệu mẫu. |
 | 20 | Quản lý Học kỳ, môn học & ngân hàng câu hỏi | 1 | Lê Thành An | Giảng viên quản lý danh sách các kỳ học và các môn học được mở trong kỳ học đó. Đối với từng môn, giảng viên quản lý ngân hàng câu hỏi của môn đó (đọc, thêm, sửa, xóa). |
 
@@ -177,7 +177,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 > - **Mục 5 (`require_teacher`)**: hiện chặn tài khoản `STUDENT` nhưng chưa chặn kết nối TCP ẩn danh nếu client không đăng nhập và không gửi `token` (`cli->user_id == 0`).
 > - **Mục 10**: code hiện tại lưu `client/data/active_exam_session.json` để khôi phục khi reload và `exam_client` tự reconnect TCP mỗi 2s, nhưng không còn hàng đợi tự gửi bù ngầm (`useExamOfflineSync` đã bị gỡ).
 > - **Mục 14**: sau refactor nhật ký, server ghi chung vào **1 tệp `server/logs/server.log`**, client sinh viên ghi chung vào **1 tệp `client/data/logs/student/student.log`**; máy giáo viên **không lưu tệp log cục bộ** mà đọc từ `server.log` qua TCP, lọc theo `roomId=<id>` và hỗ trợ tải xuống `.txt`.
-> - **Mục 16**: trang Lịch sử làm bài hiện hiển thị dạng bảng (`StudentHistoryTable`), chưa vẽ biểu đồ/đồ thị.
+> - **Mục 16**: trang Lịch sử làm bài của sinh viên (`/student/history`) hiển thị dạng bảng (`StudentHistoryTable`); **đồ thị phổ điểm** được hiển thị phía giáo viên tại trang Giám sát & Kết quả phòng thi (`/teacher/rooms/:roomId/monitor`) bằng `ScoreDistributionChart` (biểu đồ cột liền nhau theo số câu đúng, tự chia tối đa 15 cột).
 > - **Mục 19**: schema SQLite3 hiện tại là **v7** gồm **11 bảng, 9 index, 2 trigger** (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`) do bảng `audit_logs` đã bỏ và trạng thái `presence` đã chuyển sang RAM (`g_presence`).
 
 ---
@@ -278,6 +278,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
   1. **Thí sinh & Điểm**:
      - Khi phòng chưa kết thúc: hiển thị 3 thẻ KPI (Thí sinh tham gia, Tổng câu hỏi đề thi, Thời gian còn lại theo `serverNow`).
      - Khi phòng `ENDED`: hiển thị 4 thẻ KPI tổng kết (**Đã nộp bài**, **Điểm trung bình**, **Điểm cao nhất**, **Tỉ lệ đạt >= 5.0** — điểm TB và tỉ lệ đạt tính trên toàn bộ SV đã chốt điểm, gồm cả `ABANDONED` 0 điểm).
+     - **Biểu đồ phổ điểm theo số câu đúng** (`ScoreDistributionChart` — `Recharts BarChart`, cột liền nhau dạng histogram `barCategoryGap={0}`): hiển thị ngay trên bảng `Thí sinh & Điểm` khi phòng `ENDED` hoặc đã có ít nhất 1 bài được chấm (ẩn khi lỗi tải bảng điểm). Trục ngang là số câu đúng `0..maxQ` và tự động chia đều liên tiếp thành tối đa **15 cột** (`MAX_SCORE_BUCKETS = 15`), tô màu đỏ (`< 50%`), xanh dương (`50%–<80%`), xanh ngọc (`>= 80%`), kèm số thí sinh trên đỉnh cột, tooltip chi tiết và dòng tóm tắt `Dưới 5đ` / `Từ 5–<8đ` / `Từ 8–10đ`.
      - Bảng 9 cột cập nhật trực tiếp qua polling thích ứng + broadcast PUSH (`PARTICIPANT_JOINED`, `STUDENT_LEFT`, `ANSWER_PROGRESS`, `STUDENT_SUBMITTED`, `TAB_SWITCH`, `ROOM_STARTED`, `EXAM_ENDED`, `FORCE_SUBMIT`, `PRESENCE_UPDATED`). Khi có `TAB_SWITCH`, màn hình GV bật toast cảnh báo tức thì.
      - Bấm **Xuất Excel (`.xlsx`)** để tải `ket-qua-phong-<roomId>.xlsx`.
      - Bấm xem chi tiết từng bài làm tại `/teacher/rooms/:roomId/monitor/:attemptId`.
