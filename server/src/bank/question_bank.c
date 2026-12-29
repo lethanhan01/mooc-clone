@@ -187,7 +187,7 @@ static int bank_exists(int bank_id) {
 /*   - edit_qid: 0 nếu tạo mới, > 0 nếu sửa câu cũ.                             */
 /*   - bank_id: ngân hàng đích (khi sửa có thể truyền 0 để giữ bank_id cũ).     */
 /*   - topic, difficulty, qtype, content, options: dữ liệu đã được validate.    */
-/*   - teacher_id: người tạo (created_by); now_iso: mốc UTC ISO hiện tại.       */
+/*   - now_iso: mốc UTC ISO hiện tại.                                           */
 /* Đầu ra: id câu hỏi vừa lưu (> 0), -1 nếu trùng câu ACTIVE trong cùng bank,   */
 /*   hoặc 0 nếu thất bại/câu đã ARCHIVED.                                       */
 /* Cơ chế Clone-on-Edit (rất quan trọng khi bảo vệ đồ án):                      */
@@ -201,7 +201,7 @@ static int bank_exists(int bank_id) {
 /* ---------------------------------------------------------------------------- */
 static int save_question_to_db(int edit_qid, int bank_id, const char *topic, const char *difficulty,
                                const char *qtype, const char *content, const json_t *options,
-                               int teacher_id, const char *now_iso) {
+                               const char *now_iso) {
     if (!is_valid_question_type(qtype)) return 0;
 
     int qid = 0;
@@ -272,15 +272,14 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
     /* Tạo bản ghi câu hỏi mới (cho cả tạo mới lẫn nhánh Clone-on-Edit) */
     if (should_insert) {
         sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_by, created_at) "
-            "VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?);");
+            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?);");
         db_set_int_or_null(ins, 1, eff_bank_id);
         db_set_text(ins, 2, topic);
         db_set_text(ins, 3, difficulty);
         db_set_text(ins, 4, qtype);
         db_set_text(ins, 5, content);
-        db_set_int_or_null(ins, 6, teacher_id);
-        db_set_text(ins, 7, now_iso);
+        db_set_text(ins, 6, now_iso);
         int changed = db_run_and_close(ins);
         if (changed < 0) return 0;
         /* Trigger trg_questions_ignore_duplicate bỏ qua dòng trùng -> changes == 0 */
@@ -324,8 +323,7 @@ static int save_question_to_db(int edit_qid, int bank_id, const char *topic, con
 /* ---------------------------------------------------------------------------- */
 int handle_question_import(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
-    int teacher_id = 0;
-    if (!require_teacher(cli, req, &teacher_id, err, err_sz,
+    if (!require_teacher(cli, req, NULL, err, err_sz,
                          "Chỉ giáo viên mới có quyền import câu hỏi")) {
         return 0;
     }
@@ -370,7 +368,7 @@ int handle_question_import(ClientSession *cli, const json_t *req,
         const char *difficulty = jstr(qobj, "difficulty", "");
         const char *qtype = jstr(qobj, "questionType", "");
         json_t *opts = json_object_get(qobj, "options");
-        int saved = save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso);
+        int saved = save_question_to_db(0, bank_id, topic, difficulty, qtype, content, opts, now_iso);
         if (saved == -1) {
             skipped++;
             continue;
@@ -454,8 +452,7 @@ int handle_question_query(ClientSession *cli, const json_t *req,
 /* ---------------------------------------------------------------------------- */
 int handle_question_create(ClientSession *cli, const json_t *req,
                            json_t **out, char *err, int err_sz) {
-    int teacher_id = 0;
-    if (!require_teacher(cli, req, &teacher_id, err, err_sz,
+    if (!require_teacher(cli, req, NULL, err, err_sz,
                          "Chỉ giáo viên mới có quyền tạo hoặc sửa câu hỏi")) {
         return 0;
     }
@@ -488,7 +485,7 @@ int handle_question_create(ClientSession *cli, const json_t *req,
     char now_iso[32];
     now_iso_utc(now_iso, sizeof(now_iso));
     db_run_sql("BEGIN IMMEDIATE;");
-    int saved_qid = save_question_to_db(edit_qid, bank_id, topic, difficulty, qtype, content, opts, teacher_id, now_iso);
+    int saved_qid = save_question_to_db(edit_qid, bank_id, topic, difficulty, qtype, content, opts, now_iso);
     if (saved_qid == -1) {
         db_run_sql("ROLLBACK;");
         snprintf(err, err_sz, "Câu hỏi đã tồn tại trong ngân hàng");

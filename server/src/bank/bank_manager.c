@@ -501,13 +501,11 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         }
 
         sqlite3_stmt *ins_b = db_prepare(
-            "INSERT INTO question_banks (subject_id, description, owner_id, updated_at) "
-            "VALUES (?, ?, ?, ?);");
+            "INSERT INTO question_banks (subject_id, description, updated_at) "
+            "VALUES (?, ?, ?);");
         db_set_int(ins_b, 1, sid);
         db_set_text(ins_b, 2, desc);
-        /* db_set_int_or_null lưu NULL nếu teacher_id <= 0 (tránh lỗi FK) */
-        db_set_int_or_null(ins_b, 3, teacher_id);
-        db_set_text(ins_b, 4, now_iso);
+        db_set_text(ins_b, 3, now_iso);
         int new_bank_id = db_insert_and_close(ins_b);
         if (new_bank_id <= 0) {
             db_run_sql("ROLLBACK;");
@@ -617,12 +615,11 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             return 0;
         }
         sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO question_banks (subject_id, description, owner_id, updated_at) "
-            "VALUES (?, ?, ?, ?);");
+            "INSERT INTO question_banks (subject_id, description, updated_at) "
+            "VALUES (?, ?, ?);");
         db_set_int(ins, 1, subject_id);
         db_set_text(ins, 2, desc);
-        db_set_int(ins, 3, teacher_id);
-        db_set_text(ins, 4, now_iso);
+        db_set_text(ins, 3, now_iso);
         int new_id = db_insert_and_close(ins);
         if (new_id <= 0) {
             snprintf(err, err_sz, "Không thể tạo ngân hàng câu hỏi");

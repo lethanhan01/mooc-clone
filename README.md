@@ -139,7 +139,7 @@ Server C đã lắng nghe sẵn trên `0.0.0.0:8080`. Khi Server chạy trong **
 | :--- | :--- | :--- |
 | Electron báo thiếu `exam_client` hoặc không kết nối được dù server đang chạy | Chưa biên dịch `client/native/build/exam_client` hoặc binary cũ | Vào WSL chạy `make` tại gốc repo và `npm run build` tại `client/`, sau đó mở lại `npm run desktop:open`. |
 | Server báo `bind: Address already in use` | Cổng `8080` đang có tiến trình `exam_server` cũ chiếm dụng | Tắt tiến trình cũ (`pkill exam_server` hoặc `ss -tulpn \| grep 8080`), hoặc chạy server ở cổng khác (`./build/exam_server 18080`). |
-| Server từ chối mở DB cũ | Lệch `PRAGMA user_version` (yêu cầu `7`) | Sao lưu nếu cần, xóa `server/data/exam_system.db*` rồi chạy lại `make run` hoặc `make seed`. |
+| Server từ chối mở DB cũ | Lệch `PRAGMA user_version` (yêu cầu `8`) | Sao lưu nếu cần, xóa `server/data/exam_system.db*` rồi chạy lại `make run` hoặc `make seed`. |
 | Trên Windows, Electron không spawn được `exam_client` qua WSL | Chưa cài WSL2 mặc định hoặc distro thiếu `libjansson-dev` | Kiểm tra `wsl --status`, đảm bảo distro mặc định là Ubuntu đã cài `libjansson-dev` và đã build `client/native/build/exam_client`. |
 | Máy cùng mạng LAN không kết nối được tới Server trong WSL2 | Chưa mở Firewall cổng `8080`, hoặc đổi IP WSL2 chế độ NAT | Kiểm tra rule Firewall cổng `8080`, bật `networkingMode=mirrored` hoặc cập nhật lại `netsh interface portproxy`. |
 | Muốn biên dịch sạch lại toàn bộ phần C | File `.o` cũ trong `build/` | Chạy `make clean && make` trong WSL2 / Linux tại gốc repo (không xóa `server/data/`). |

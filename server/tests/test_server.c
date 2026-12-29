@@ -965,7 +965,7 @@ static void test_db_schema_v2_constraints_and_version(void) {
     /* để kiểm thử composite FK, CHECK khung giờ và trigger */
     ASSERT_TRUE(db_run_sql("INSERT INTO semesters (id, code, is_current) VALUES (1, 'HK1', 1);") == 0, "seed sem");
     ASSERT_TRUE(db_run_sql("INSERT INTO subjects (id, code, name, semester_id) VALUES (1, 'S1', 'Sub1', 1);") == 0, "seed sub");
-    ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, subject_id, owner_id) VALUES (1, 1, 1);") == 0, "seed bank");
+    ASSERT_TRUE(db_run_sql("INSERT INTO question_banks (id, subject_id) VALUES (1, 1);") == 0, "seed bank");
     ASSERT_TRUE(db_run_sql("INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content) VALUES (1, 1, 'T1', 'EASY', 'SINGLE_CHOICE', 'Q1');") == 0, "seed q1");
     ASSERT_TRUE(db_run_sql("INSERT INTO questions (id, bank_id, topic, difficulty, question_type, content) VALUES (2, 1, 'T1', 'EASY', 'SINGLE_CHOICE', 'Q2');") == 0, "seed q2");
     ASSERT_TRUE(db_run_sql("INSERT INTO question_options (id, question_id, content, position, is_correct) VALUES (10, 1, 'A', 1, 1);") == 0, "seed opt10");
@@ -1000,10 +1000,18 @@ static void test_db_schema_v2_constraints_and_version(void) {
     ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES (1, 1, 20);") != 0, "composite FK blocks option from another question");
     ASSERT_TRUE(db_run_sql("INSERT INTO attempt_answer_options (attempt_id, question_id, option_id) VALUES (1, 1, 10);") == 0, "composite FK allows valid option");
 
-    /* Version mismatch check (user_version = 4 rejected by schema v5) */
-    ASSERT_TRUE(db_run_sql("PRAGMA user_version = 4;") == 0, "downgrade version to 4");
+    /* Xác nhận schema v8 đã bỏ 2 cột write-only questions.created_by và question_banks.owner_id */
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM pragma_table_info('questions') WHERE name = 'created_by';")) == 0,
+        "questions has no created_by column");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM pragma_table_info('question_banks') WHERE name = 'owner_id';")) == 0,
+        "question_banks has no owner_id column");
+
+    /* Version mismatch check (user_version = 7 rejected by schema v8) */
+    ASSERT_TRUE(db_run_sql("PRAGMA user_version = 7;") == 0, "downgrade version to 7");
     db_close();
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == -1, "db_init rejects user_version = 4");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == -1, "db_init rejects user_version = 7");
     ASSERT_TRUE(g_db == NULL, "db_init closes g_db on mismatch");
     cleanup_tmp_db(tmp_db);
 
@@ -1693,8 +1701,8 @@ static void test_semester_subject_bank_1to1_and_import_all_or_nothing(void) {
     /* Trigger trg_questions_ignore_duplicate: SQL trực tiếp tự bỏ qua câu trùng trim/case */
     {
         sqlite3_stmt *dup_sql = db_prepare(
-            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status, created_by) "
-            "VALUES (?, 'T', 'EASY', 'SINGLE_CHOICE', '  valid q1  ', 'ACTIVE', 1);");
+            "INSERT INTO questions (bank_id, topic, difficulty, question_type, content, status) "
+            "VALUES (?, 'T', 'EASY', 'SINGLE_CHOICE', '  valid q1  ', 'ACTIVE');");
         db_set_int(dup_sql, 1, bank2_id);
         ASSERT_TRUE(db_run_and_close(dup_sql) == 0, "trigger ignores duplicate SQL insert");
     }

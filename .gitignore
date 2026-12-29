@@ -36,4 +36,4 @@ client/data/
 
 # Local Agent Metadata & Superpowers Docs
 .agents/
-docs/*
+docs/superpowers/*

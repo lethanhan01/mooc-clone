@@ -27,7 +27,7 @@ server/
 
 ### Ghi chú nhanh về dữ liệu & nhật ký
 
-- **CSDL SQLite3 schema v7** (`PRAGMA user_version = 7`, khớp `DB_SCHEMA_VERSION = 7` trong [include/db.h](include/db.h)): 11 bảng, 9 index, 2 trigger (`trg_exam_attempts_one_per_exam` chặn thi lần 2 ở phòng `EXAM`; `trg_questions_ignore_duplicate` tự bỏ qua câu `ACTIVE` trùng nội dung trong cùng ngân hàng). Bảng `audit_logs` và bảng `presence` đã được bỏ khỏi DB.
+- **CSDL SQLite3 schema v8** (`PRAGMA user_version = 8`, khớp `DB_SCHEMA_VERSION = 8` trong [include/db.h](include/db.h)): 11 bảng, 9 index, 2 trigger (`trg_exam_attempts_one_per_exam` chặn thi lần 2 ở phòng `EXAM`; `trg_questions_ignore_duplicate` tự bỏ qua câu `ACTIVE` trùng nội dung trong cùng ngân hàng). Bảng `audit_logs` và bảng `presence` đã được bỏ khỏi DB.
 - **Presence & Heartbeat trong RAM**: trạng thái `ONLINE`/`OFFLINE` lưu trong mảng RAM `g_presence` (tối đa `1024` cặp `(room_id, user_id)`), client gửi `OP_PING` mỗi `15s`, luồng nền `timer_thread` quét quá hạn sau `35s` (`HEARTBEAT_TIMEOUT_SEC`).
 - **Nhật ký thuần tệp (`logs/server.log`)**: toàn bộ audit log (`log_activity`) và operational log (`log_server_event`) ghi chung vào **1 tệp duy nhất** `server/logs/server.log` qua con trỏ `FILE*` giữ mở sẵn dưới `g_log_mutex`, không truy vấn SQL.
   - Định dạng giờ Việt Nam ISO-8601 có mili-giây (`+07:00`):

@@ -1,5 +1,5 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v6)
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v8)
 -- Gồm 11 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
 --   Tầng 2: subjects
@@ -81,8 +81,6 @@ CREATE TABLE IF NOT EXISTS question_banks (
     subject_id  INTEGER NOT NULL UNIQUE REFERENCES subjects(id) ON DELETE CASCADE,
     -- description: mô tả ngắn về phạm vi kiến thức của bộ đề
     description TEXT NOT NULL DEFAULT '',
-    -- owner_id: giáo viên tạo/sở hữu bộ đề; SET NULL nếu tài khoản chủ sở hữu bị xóa
-    owner_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
     -- updated_at: mốc cập nhật gần nhất (UTC ISO), được cập nhật khi thêm/sửa/xóa/import câu
     updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
@@ -109,8 +107,6 @@ CREATE TABLE IF NOT EXISTS questions (
     content       TEXT NOT NULL,
     -- status: 'ACTIVE' (được phép bốc đề), 'DRAFT' (nháp), 'ARCHIVED' (đã lưu trữ/xóa mềm)
     status        TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'DRAFT', 'ARCHIVED')),
-    -- created_by: giáo viên tạo câu hỏi; SET NULL nếu tài khoản giáo viên bị xóa
-    created_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
     -- created_at: mốc tạo bản ghi câu hỏi (UTC ISO)
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
@@ -327,6 +323,6 @@ END;
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
 
--- Đánh dấu phiên bản schema = 7 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
+-- Đánh dấu phiên bản schema = 8 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
 -- Khi server khởi động, db_init() kiểm tra PRAGMA user_version và từ chối DB lệch version.
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;
