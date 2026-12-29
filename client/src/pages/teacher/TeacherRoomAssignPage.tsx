@@ -4,7 +4,7 @@
  *
  * Vai trò nghiệp vụ:
  * - Phân công thí sinh vào một phòng thi cụ thể (`room.id`) theo 2 cách:
- *   1. Chọn thủ công bằng checkbox từ danh sách sinh viên đã tồn tại trong SQLite (có tìm kiếm theo tên/MSSV và xóa tài khoản).
+ *   1. Chọn thủ công bằng checkbox từ danh sách sinh viên đã tồn tại trong SQLite (có tìm kiếm theo tên/tên đăng nhập và xóa tài khoản).
  *   2. Nhập nhanh hàng loạt bằng file Excel (`.xlsx`) riêng cho phòng (tài khoản chưa có sẽ được Server C11 tạo mới kèm mật khẩu tạm).
  * - Hỗ trợ tải file Excel mẫu (`mau-phan-cong-sinh-vien.xlsx`) để đảm bảo đúng cấu trúc 3 cột.
  *
@@ -82,7 +82,7 @@ export default function TeacherRoomAssignPage() {
   if (isRoomLoading) return <PageStateCard message="Đang tải thông tin phòng thi..." backTo="/teacher/rooms" backLabel="Về phòng thi" />
   if (!room) return <PageStateCard message="Không tìm thấy phòng thi." backTo="/teacher/rooms" backLabel="Về phòng thi" />
 
-  // Lọc không phân biệt chữ hoa/thường theo Họ tên hoặc MSSV (username).
+  // Lọc không phân biệt chữ hoa/thường theo Họ tên hoặc tên đăng nhập (username).
   const query = appliedQuery.trim().toLowerCase()
   const visibleStudents = students.filter((s) => !query || s.fullName.toLowerCase().includes(query) || s.username.toLowerCase().includes(query))
   const studentToDelete = students.find((s) => s.id === deleteId) ?? null
@@ -164,7 +164,7 @@ export default function TeacherRoomAssignPage() {
       {/* Khối 1: Chọn thủ công từng sinh viên từ danh sách hiện có trong CSDL SQLite */}
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
         <Heading level={2} className="mb-3 text-sm font-bold">Danh sách đã có trong hệ thống ({students.length})</Heading>
-        <SearchFilterBar id="assignee-search" ariaLabel="Tìm sinh viên theo tên hoặc MSSV" placeholder="Tên hoặc MSSV" value={keyword} appliedQuery={appliedQuery} onChange={setKeyword} onApply={() => setAppliedQuery(keyword)} onClear={() => { setKeyword(''); setAppliedQuery('') }} />
+        <SearchFilterBar id="assignee-search" ariaLabel="Tìm sinh viên theo tên hoặc tên đăng nhập" placeholder="Tên hoặc tên đăng nhập" value={keyword} appliedQuery={appliedQuery} onChange={setKeyword} onApply={() => setAppliedQuery(keyword)} onClear={() => { setKeyword(''); setAppliedQuery('') }} />
         <ul className="m-0 list-none space-y-2 p-0">
           {visibleStudents.map((stu) => {
             const checked = selected.includes(stu.id)
@@ -173,7 +173,7 @@ export default function TeacherRoomAssignPage() {
                 <div className="flex min-h-11 items-center gap-3 rounded-lg border border-line-subtle px-3 py-2">
                   <label className="flex min-h-11 flex-1 items-center gap-3">
                     <input type="checkbox" checked={checked} onChange={() => setSelected((p) => (checked ? p.filter((id) => id !== stu.id) : [...p, stu.id]))} />
-                    <span className="text-sm">{stu.fullName} · MSSV {stu.username} · {stu.email}</span>
+                    <span className="text-sm">{stu.fullName} · {stu.username} · {stu.email}</span>
                   </label>
                   <Button type="button" variant="danger" size="sm" className="min-h-11" onClick={() => setDeleteId(stu.id)}>Xóa</Button>
                 </div>
@@ -181,11 +181,13 @@ export default function TeacherRoomAssignPage() {
             )
           })}
         </ul>
-        {visibleStudents.length === 0 && <Text size="sm" tone="muted">Không có sinh viên khớp tên hoặc MSSV.</Text>}
+        {visibleStudents.length === 0 && <Text size="sm" tone="muted">Không có sinh viên khớp tên hoặc tên đăng nhập.</Text>}
         <footer className="mt-4 flex flex-wrap gap-2">
           <Button type="button" variant="primary" size="sm" disabled={assignMutation.isPending} onClick={() => void handleSaveAssign()}>Lưu danh sách đã chọn</Button>
           <ButtonLink to="/teacher/rooms" variant="outline" size="sm">Về phòng thi</ButtonLink>
-          <ButtonLink to={`/teacher/rooms/${room.id}/monitor?tab=logs`} variant="ghost" size="sm">Xem log phòng</ButtonLink>
+          {String(room.mode || '').toUpperCase() !== 'PRACTICE' ? (
+            <ButtonLink to={`/teacher/rooms/${room.id}/monitor?tab=logs`} variant="ghost" size="sm">Xem log phòng</ButtonLink>
+          ) : null}
         </footer>
       </Card>
       {/* Khối 2: Tải file mẫu Excel và import nhanh sinh viên trực tiếp vào phòng này */}
@@ -194,7 +196,7 @@ export default function TeacherRoomAssignPage() {
         <ExcelFileUpload
           id="room-assignee-excel"
           label="Chọn file Excel (.xlsx)"
-          hint="Cột: MSSV / Tên đăng nhập, Họ và tên, Email (không chấp nhận CSV). Tài khoản đã có sẽ gắn vào phòng; chưa có sẽ tạo mới."
+          hint="Cột: Tên đăng nhập, Họ và tên, Email (không chấp nhận CSV). Tài khoản đã có sẽ gắn vào phòng; chưa có sẽ tạo mới."
           selectedFileName={fileName}
           fileError={fileError}
           onDownloadTemplate={() => downloadRoomAssignSampleExcel()}
@@ -213,7 +215,7 @@ export default function TeacherRoomAssignPage() {
       </Card>
       {/* Hộp thoại xác nhận xóa vĩnh viễn tài khoản sinh viên khỏi hệ thống SQLite */}
       <ConfirmDialog open={Boolean(studentToDelete)} onClose={() => setDeleteId(null)} title="Xóa sinh viên?"
-        description={studentToDelete ? `${studentToDelete.fullName} (MSSV ${studentToDelete.username}) sẽ bị xóa khỏi hệ thống SQLite.` : ''}
+        description={studentToDelete ? `${studentToDelete.fullName} (${studentToDelete.username}) sẽ bị xóa khỏi hệ thống SQLite.` : ''}
         confirmLabel="Xóa sinh viên" cancelLabel="Hủy" variant="danger"
         onConfirm={async () => {
           if (!studentToDelete) return

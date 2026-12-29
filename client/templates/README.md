@@ -18,7 +18,7 @@ Thư mục này là nguồn duy nhất chứa **3 tệp Excel mẫu (`.xlsx`)** 
 
 | Cột | Tiêu đề | Bắt buộc | Quy tắc kiểm tra |
 | :---: | :--- | :---: | :--- |
-| A | `MSSV / Tên đăng nhập` | Có | Không để trống; dùng làm `username` đăng nhập. |
+| A | `Tên đăng nhập` | Có | Không để trống; dùng làm `username` đăng nhập. |
 | B | `Họ và tên` | Có | Không để trống; hiển thị làm `displayName`. |
 | C | `Email` | Có | Không để trống và bắt buộc chứa ký tự `@`. |
 

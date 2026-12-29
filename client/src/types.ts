@@ -16,7 +16,7 @@ export type Role = 'student' | 'teacher'
  * Thông tin người dùng đã xác thực lưu trong Zustand `useAuthStore` và `sessionStorage`.
  *
  * @property userId - Mã định danh người dùng dưới dạng chuỗi (để đồng nhất trên giao diện & React Query key).
- * @property username - Tên đăng nhập / MSSV (được `api.ts` đính kèm tự động vào mỗi gói RPC).
+ * @property username - Tên đăng nhập (được `api.ts` đính kèm tự động vào mỗi gói RPC).
  * @property email - Địa chỉ email liên hệ.
  * @property fullName - Tên hiển thị đầy đủ trên thanh topbar/hồ sơ.
  * @property roles - Danh sách vai trò đã chuẩn hóa (`['teacher']` hoặc `['student']`).
@@ -47,12 +47,10 @@ export interface LoginRequest { usernameOrEmail: string; password: string }
 export interface RegisterRequest { username: string; email: string; password: string; displayName: string }
 /** Payload đổi mật khẩu (`AUTH_LOGIN_REQ`, `action: 'change-password'`). */
 export interface ChangePasswordRequest { currentPassword: string; newPassword: string }
-/** Payload cập nhật thông tin hồ sơ (`AUTH_LOGIN_REQ`, `action: 'update-profile'`). */
-export interface UpdateProfileRequest { displayName: string; email: string }
 /** Một dòng thông tin sinh viên đọc từ file Excel `.xlsx` dùng cho import tài khoản hoặc gán nhanh vào phòng thi. */
 export interface StudentExcelRow { username?: string; fullName?: string; displayName?: string; email?: string }
 
-/** Thông tin hồ sơ người dùng trả về từ Server C11 (`me`, `register`, `update-profile`). */
+/** Thông tin hồ sơ người dùng trả về từ Server C11 (`me`, `register`). */
 export interface UserProfileResponse {
   id: number; username: string; email: string; displayName: string; role: string; status: string; createdAt: string
 }
@@ -240,7 +238,7 @@ export interface AttemptTopicBreakdown {
 
 /** Một mục lịch sử làm bài hiển thị tại trang `StudentHistoryPage`. */
 export interface AttemptHistoryItem {
-  attemptId: number; roomId?: number | null; roomName: string; subject: string
+  attemptId: number; roomId?: number | null; roomName: string; subject: string; subjectCode?: string
   mode: AttemptMode | string; status: AttemptStatus | string
   totalQuestions: number; answeredCount: number; correctCount: number; wrongCount: number
   score10: number; correctPercent: number
@@ -294,12 +292,23 @@ export interface HonorRollItem {
   /** Số môn học đã có điểm thi `EXAM` kết thúc trong học kỳ hiện tại. */
   subjectCount: number
 }
-/** Phản hồi danh sách Bảng vinh danh Top 5 từ Server C11. */
-export interface HonorRollResponse { items: HonorRollItem[] }
+/** Phản hồi danh sách Bảng vinh danh Top 5 từ Server C11 (kèm danh sách học kỳ). */
+export interface HonorRollResponse {
+  semesters?: ScoreSummarySemester[]
+  items: HonorRollItem[]
+}
 
-/** Một dòng tổng hợp điểm theo cặp (môn học, sinh viên) trong học kỳ hiện tại (`score-summary`). */
+/** Một học kỳ trả về kèm Bảng điểm tổng hợp để hiển thị tag lọc. */
+export interface ScoreSummarySemester {
+  id: number
+  code: string
+  isCurrent: boolean
+}
+/** Một dòng tổng hợp điểm theo cặp (môn học, sinh viên) theo học kỳ (`score-summary`). */
 export interface ScoreSummaryItem {
+  semesterId: number
   semesterCode: string
+  isCurrent: boolean
   subjectId: number
   subjectCode: string
   subjectName: string
@@ -311,7 +320,10 @@ export interface ScoreSummaryItem {
   avgScore10: number
 }
 /** Phản hồi danh sách Bảng điểm tổng hợp từ Server C11. */
-export interface ScoreSummaryResponse { items: ScoreSummaryItem[] }
+export interface ScoreSummaryResponse {
+  semesters?: ScoreSummarySemester[]
+  items: ScoreSummaryItem[]
+}
 
 /** Phân loại báo cáo sự cố hiển thị trên trang Báo cáo (ẩn PASSWORD_RESET). */
 export type ReportCategory = 'SYSTEM' | 'EXAM' | 'QUESTION'

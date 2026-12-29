@@ -72,16 +72,6 @@ export function getMoocNavSections(roles: Role[] = ["student"]): NavSection[] {
             icon: <UserPlus size={16} />,
           },
           {
-            label: "Bảng điểm tổng hợp",
-            to: "/teacher/scores",
-            icon: <Table2 size={16} />,
-          },
-          {
-            label: "Bảng vinh danh",
-            to: "/teacher/honor-roll",
-            icon: <Award size={16} />,
-          },
-          {
             label: "Báo cáo của sinh viên",
             to: "/teacher/reports",
             icon: <Flag size={16} />,

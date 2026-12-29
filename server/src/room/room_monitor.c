@@ -469,10 +469,18 @@ int handle_room_results(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    sqlite3_stmt *r_st = db_prepare("SELECT COUNT(*) FROM exam_rooms WHERE id = ?;");
+    sqlite3_stmt *r_st = db_prepare("SELECT mode FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(r_st, 1, room_id);
-    if (db_get_int_and_close(r_st) == 0) {
+    if (!db_next_row(r_st)) {
+        db_close_stmt(r_st);
         snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", room_id);
+        return 0;
+    }
+    char mode[16] = {0};
+    snprintf(mode, sizeof(mode), "%s", db_read_text(r_st, 0));
+    db_close_stmt(r_st);
+    if (strcmp(mode, "PRACTICE") == 0) {
+        snprintf(err, err_sz, "Phòng luyện tập không hỗ trợ giám sát hoặc xem điểm");
         return 0;
     }
 

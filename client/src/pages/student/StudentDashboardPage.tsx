@@ -88,7 +88,7 @@ export default function StudentDashboardPage() {
                 <CourseCard
                   title={room.roomName}
                   code={`#${room.id}${subject ? ` · ${subject.code} (${subject.name})` : room.topic ? ` · ${room.topic}` : ''} · ${formatDateTime(room.startsAt)} – ${formatDateTime(room.endsAt)}`}
-                  statusLabel={`${room.mode === 'PRACTICE' ? 'Luyện tập (làm nhiều lần)' : 'Thi chính thức'} · ${roomStatusLabel(room.status)}`}
+                  statusLabel={room.mode === 'PRACTICE' ? (ended ? `Luyện tập (làm nhiều lần) · ${roomStatusLabel(room.status)}` : 'Luyện tập (làm nhiều lần)') : `Thi chính thức · ${roomStatusLabel(room.status)}`}
                   ended={ended}
                   href={ended ? '/student/history' : `/student/rooms/${room.id}/waiting`}
                 />

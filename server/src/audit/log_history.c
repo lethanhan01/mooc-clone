@@ -755,11 +755,11 @@ int handle_get_audit_logs(ClientSession *cli, const json_t *req,
 /* Thiết kế hiệu năng: Dùng 1 câu SQL duy nhất với snapshot cột sẵn trên     */
 /*   exam_attempts và subquery tương quan (tránh bài toán N+1 query).        */
 /* Ánh xạ cột SELECT:                                                        */
-/*   0=ea.id, 1=ea.room_id, 2=r.name, 3=r.topic, 4=r.mode, 5=ea.status,      */
-/*   6=ea.started_at, 7=ea.submitted_at (NULL nếu chưa nộp),                 */
+/*   0=ea.id, 1=ea.room_id, 2=r.name, 3=subject_name (fallback r.topic),     */
+/*   4=r.mode, 5=ea.status, 6=ea.started_at, 7=ea.submitted_at,              */
 /*   8=total_questions (snapshot hoặc đếm attempt_answers),                  */
 /*   9=answered (số question_id phân biệt đã chọn trong attempt_answer_opts),*/
-/*   10=correct_count (mặc định 0), 11=score10 (mặc định 0.0).               */
+/*   10=correct_count (mặc định 0), 11=score10 (mặc định 0.0), 12=s.code.    */
 /* Bảo mật điểm: Nếu bài chưa kết thúc (khác SUBMITTED/AUTO_SUBMITTED), ép   */
 /*   correctCount, wrongCount, score10, correctPercent về 0 để không lộ điểm.*/
 /* ------------------------------------------------------------------------- */
@@ -794,20 +794,25 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
 
     json_t *items = json_array();
     sqlite3_stmt *st = db_prepare(
-        "SELECT ea.id, ea.room_id, r.name, r.topic, "
+        "SELECT ea.id, ea.room_id, r.name, "
+        "       COALESCE(NULLIF(TRIM(s.name), ''), r.topic, ''), "
         "       r.mode, ea.status, ea.started_at, ea.submitted_at, "
         "       COALESCE(ea.total_questions, (SELECT COUNT(*) FROM attempt_answers aa WHERE aa.attempt_id = ea.id), 0), "
         "       COALESCE((SELECT COUNT(DISTINCT aao.question_id) FROM attempt_answer_options aao WHERE aao.attempt_id = ea.id), 0), "
         "       COALESCE(ea.correct_count, 0), "
-        "       COALESCE(ea.score10, 0.0) "
-        "FROM exam_attempts ea JOIN exam_rooms r ON r.id = ea.room_id "
+        "       COALESCE(ea.score10, 0.0), "
+        "       COALESCE(s.code, '') "
+        "FROM exam_attempts ea "
+        "JOIN exam_rooms r ON r.id = ea.room_id "
+        "LEFT JOIN question_banks qb ON qb.id = r.bank_id "
+        "LEFT JOIN subjects s ON s.id = qb.subject_id "
         "WHERE ea.user_id = ? ORDER BY ea.id DESC;");
     db_set_int(st, 1, user_id);
     while (db_next_row(st)) {
         int attempt_id = db_read_int(st, 0);
         int room_id = db_read_int(st, 1);
         const char *raw_name = db_read_text(st, 2);
-        const char *room_topic = db_read_text(st, 3);
+        const char *subject_name = db_read_text(st, 3);
         const char *mode = db_read_text(st, 4);
         const char *status = db_read_text(st, 5);
         const char *started_at = db_read_text(st, 6);
@@ -820,6 +825,7 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
                            strcmp(status, "ABANDONED") == 0);
         int correct = is_finished ? (int)db_read_int(st, 10) : 0;
         double score10 = is_finished ? db_read_double(st, 11) : 0.0;
+        const char *subject_code = db_read_text(st, 12);
         /* Chặn âm phòng trường hợp snapshot bất thường (answered < correct). */
         int wrong = is_finished ? (answered - correct) : 0;
         if (wrong < 0) {
@@ -831,7 +837,8 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
         jset_int(item, "attemptId", attempt_id);
         jset_int(item, "roomId", room_id);
         jset_str(item, "roomName", raw_name);
-        jset_str(item, "subject", room_topic);
+        jset_str(item, "subject", subject_name);
+        jset_str(item, "subjectCode", subject_code);
         jset_str(item, "mode", mode);
         jset_str(item, "status", status);
         jset_int(item, "totalQuestions", total);

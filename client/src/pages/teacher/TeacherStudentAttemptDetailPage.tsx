@@ -52,6 +52,9 @@ export default function TeacherStudentAttemptDetailPage() {
   }, [result])
 
   if (isRoomLoading || isResultLoading) return <PageStateCard message="Đang tải chi tiết bài làm của sinh viên..." backTo={backUrl} backLabel="Quay lại bảng điểm" />
+  if (String(room?.mode || '').toUpperCase() === 'PRACTICE' || result?.mode === 'PRACTICE') {
+    return <PageStateCard message="Phòng luyện tập không hỗ trợ giám sát hoặc xem điểm của sinh viên." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
+  }
   if (!result) return <PageStateCard message="Không tìm thấy kết quả bài làm của sinh viên." backTo={backUrl} backLabel="Quay lại bảng điểm" />
   if (result.roomId && Number(roomId) > 0 && result.roomId !== Number(roomId)) {
     return <PageStateCard message="Bài làm này không thuộc phòng thi hiện tại." backTo={backUrl} backLabel="Quay lại bảng điểm" />
@@ -81,9 +84,7 @@ export default function TeacherStudentAttemptDetailPage() {
             <Heading level={1} className="text-xl font-extrabold sm:text-2xl">
               Bài làm · {result.displayName || result.username}
             </Heading>
-            <Badge tone={result.mode === 'PRACTICE' ? 'info' : 'neutral'} size="sm">
-              {result.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'}
-            </Badge>
+            <Badge tone="neutral" size="sm">Thi chính thức</Badge>
             <Badge tone={statusMeta.tone} size="sm">{statusMeta.label}</Badge>
           </div>
           <Text size="sm" tone="muted">

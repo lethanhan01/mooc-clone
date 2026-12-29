@@ -108,7 +108,10 @@ export function StudentHistoryTable({ rows, isLoading }: Readonly<{
                   </VStack>
                 </TableCell>
                 <TableCell><Text className="font-medium text-fg-primary">{a.roomName}</Text></TableCell>
-                <TableCell><Text size="sm" className="text-fg-secondary">{a.subject}</Text></TableCell>
+                <TableCell>
+                  <div className="text-sm font-medium text-fg-primary">{a.subjectCode || a.subject || '—'}</div>
+                  {a.subjectCode && a.subject ? <div className="text-xs text-fg-muted">{a.subject}</div> : null}
+                </TableCell>
                 {/* Ưu tiên thời điểm nộp (`submittedAt`); nếu lượt chưa nộp thì dùng thời điểm bắt đầu (`startedAt`) */}
                 <TableCell><Text size="sm" tone="muted">{formatDateTime(a.submittedAt ?? a.startedAt)}</Text></TableCell>
                 {/* Số câu đúng / tổng số câu kèm phần trăm làm tròn nguyên */}

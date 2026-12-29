@@ -4,7 +4,7 @@
  *
  * Vai trò nghiệp vụ:
  * - Màn hình trung tâm quản lý toàn bộ danh sách phòng thi và phòng luyện tập của giáo viên.
- * - Hỗ trợ tạo phòng mới, làm mới danh sách thủ công, lọc theo trạng thái (`Tất cả`, `Chờ thi`, `Đang thi`, `Đã kết thúc`)
+ * - Hỗ trợ tạo phòng mới, làm mới danh sách thủ công, lọc theo trạng thái (`Tất cả`, `Chờ thi`, `Đang thi`, `Đã kết thúc`, `Luyện tập`)
  *   và tìm kiếm nhanh theo tên phòng, mã phòng (`id` hoặc `#id`) hoặc tên chủ phòng.
  * - Mỗi phòng được trình bày qua component con `TeacherApiRoomCard`.
  *
@@ -27,7 +27,7 @@ import { TeacherApiRoomCard } from './TeacherApiRoomCard'
 /**
  * Khóa bộ lọc trạng thái phòng thi trên thanh điều hướng tab/pill.
  */
-export type RoomFilterKey = 'all' | 'waiting' | 'in_progress' | 'finished'
+export type RoomFilterKey = 'all' | 'waiting' | 'in_progress' | 'finished' | 'practice'
 
 /**
  * Danh sách các nút bộ lọc trạng thái phòng thi hiển thị cho giáo viên.
@@ -37,6 +37,7 @@ const FILTERS: Array<{ id: RoomFilterKey; label: string }> = [
   { id: 'waiting', label: 'Chờ thi' },
   { id: 'in_progress', label: 'Đang thi' },
   { id: 'finished', label: 'Đã kết thúc' },
+  { id: 'practice', label: 'Luyện tập' },
 ]
 
 /**
@@ -59,13 +60,15 @@ export default function TeacherRoomsPage() {
 
   // Kết hợp lọc theo trạng thái phòng và tìm kiếm văn bản trên mảng dữ liệu đã cache.
   const filtered = rooms.filter((r) => {
-    // Bước 1: So khớp trạng thái (chuẩn hóa chữ hoa để tương thích ngược với dữ liệu cũ).
+    // Bước 1: Tách riêng phòng Luyện tập sang tab 'practice'; các tab trạng thái chỉ lọc phòng EXAM.
     const statusUpper = r.status?.toUpperCase()
-    if (filter === 'waiting' && statusUpper !== 'WAITING' && r.status !== 'waiting') return false
-    if (filter === 'in_progress' && statusUpper !== 'RUNNING' && r.status !== 'in_progress') {
+    const isPractice = String(r.mode || '').toUpperCase() === 'PRACTICE'
+    if (filter === 'practice' && !isPractice) return false
+    if (filter === 'waiting' && (isPractice || (statusUpper !== 'WAITING' && r.status !== 'waiting'))) return false
+    if (filter === 'in_progress' && (isPractice || (statusUpper !== 'RUNNING' && r.status !== 'in_progress'))) {
       return false
     }
-    if (filter === 'finished' && statusUpper !== 'ENDED' && r.status !== 'finished') return false
+    if (filter === 'finished' && (isPractice || (statusUpper !== 'ENDED' && r.status !== 'finished'))) return false
 
     // Bước 2: Nếu ô tìm kiếm trống thì giữ lại phòng; ngược lại kiểm tra khớp tên, mã phòng hoặc chủ phòng.
     const q = query.trim().toLowerCase()

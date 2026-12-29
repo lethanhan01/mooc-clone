@@ -28,11 +28,20 @@ server/
 ### Ghi chú nhanh về dữ liệu & nhật ký
 
 - **CSDL SQLite3 (1 schema duy nhất)**: 12 bảng, 11 index, 2 trigger (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`), không quản lý phiên bản hay auto-migration (`db_init()` nạp [sql/schema.sql](sql/schema.sql) khi CSDL chưa có bảng `users` và mở dùng thẳng khi đã tồn tại). Bảng `student_reports` (`id, user_id, category, room_id, question_id, title, content, status, teacher_note, resolved_at, created_at`) dùng chung cho báo cáo sự cố và yêu cầu quên mật khẩu; bảng `audit_logs` và `presence` đã được bỏ khỏi DB.
-- **4 tính năng mở rộng (đặt đúng từng module nghiệp vụ)**: tái sử dụng các opcode hiện có để không phải sửa `client/native/`:
-  - `OP_ROOM_LIST_REQ` (`0x10`): `type="honor-roll"` (`src/exam/honor_roll.c`, Top 5 học kỳ hiện tại — TB cộng điểm TB từng môn), `type="score-summary"` (`src/exam/score_summary.c`, Bảng điểm TB từng môn học kỳ hiện tại).
-  - `OP_AUTH_LOGIN_REQ` (`0x01`): `action="request-reset"` (`src/auth/student_admin.c`, SV gửi yêu cầu quên mật khẩu, ghi vào `student_reports`).
-  - `OP_STUDENT_ADMIN_REQ` (`0x34`): `action="reset-password"` (`src/auth/student_admin.c`, đặt lại mật khẩu cố định `password123`; thêm lẻ và import hàng loạt cũng dùng `password123`).
-  - `OP_ROOM_ADMIN_REQ` (`0x36`): `action="create-report"`, `action="list-reports"`, `action="toggle-report"` (`src/audit/student_reports.c`).
+- **4 tính năng mở rộng & các ràng buộc phân quyền hiện hành** (tái sử dụng opcode hiện có để không phải sửa `client/native/`):
+  - `OP_ROOM_LIST_REQ` (`0x10`):
+    - `type="honor-roll"` (`src/exam/honor_roll.c`, **chỉ `STUDENT`**, nhận tùy chọn `semesterId` — `> 0` lọc 1 học kỳ, bỏ qua hoặc `<= 0` gộp tất cả — và trả kèm mảng `semesters`).
+    - `type="score-summary"` (`src/exam/score_summary.c`, **chỉ `STUDENT`**, nhận tùy chọn `semesterId` và trả kèm mảng `semesters`, lọc `u.id = uid`).
+    - `type="my-attempts"` (`src/audit/log_history.c`, `LEFT JOIN question_banks -> subjects` trả thêm `subject` và `subjectCode`).
+    - `type="questions"` / `questionId` / `bankId` (`src/bank/question_bank.c`, `handle_question_query` **bắt buộc `TEACHER`**).
+  - `OP_AUTH_LOGIN_REQ` (`0x01`):
+    - `action="request-reset"` (`src/auth/student_admin.c`, kiểm tra khớp tài khoản `STUDENT` tồn tại — từ chối tài khoản không tồn tại hoặc `TEACHER` — rồi ghi `category='PASSWORD_RESET'` vào `student_reports`).
+    - `action="update-profile"` (`src/auth/auth_account.c`): **bị khóa** (trả lỗi cố định họ tên, tên đăng nhập, email); chỉ hỗ trợ `action="change-password"` (kiểm tra `db_run_and_close(st) == 1`).
+  - `OP_STUDENT_ADMIN_REQ` (`0x34`): `action="reset-password"` (`src/auth/student_admin.c`, đặt lại mật khẩu cố định `password123`, đánh dấu hoàn tất báo cáo `PASSWORD_RESET` và thu hồi phiên cũ; thêm lẻ và import hàng loạt cũng dùng `password123`).
+  - `OP_ROOM_ADMIN_REQ` (`0x36`):
+    - `action="create-report"` (chỉ `STUDENT`, `SYSTEM`/`EXAM`/`QUESTION`, cấm `PASSWORD_RESET`), `action="list-reports"` (chỉ `TEACHER`, ẩn `PASSWORD_RESET`), `action="update-report"` (chỉ `TEACHER`, cập nhật `OPEN`/`RESOLVED`/`REJECTED`, `teacherNote` bắt buộc khi `REJECTED`, `resolvedAt`; cấm sửa `PASSWORD_RESET`).
+    - `action="results"` (`src/room/room_monitor.c`): **chặn phòng `PRACTICE`**; `build_room_detail_by_id()` trả `monitorRows=[]` cho `PRACTICE`; `handle_attempt_get_result()` chặn `TEACHER` xem bài `PRACTICE`.
+- **Kiểm soát quyền TCP**: `require_teacher()` (`src/core/session.c`), `handle_attempt_get_result()`, `handle_attempt_submit_exam()` (`src/exam/exam_grading.c`) và `handle_question_query()` (`src/bank/question_bank.c`) đều chặn kết nối ẩn danh (`user_id <= 0`). *(Lưu ý: `handle_bank_list()` trong `src/bank/bank_manager.c` hiện vẫn chưa chặn ẩn danh/`STUDENT` lấy `questions`/`isCorrect` theo `bankId`.)*
 - **Presence & Heartbeat trong RAM**: trạng thái `ONLINE`/`OFFLINE` lưu trong mảng RAM `g_presence` (tối đa `1024` cặp `(room_id, user_id)`), client gửi `OP_PING` mỗi `15s`, luồng nền `timer_thread` quét quá hạn sau `35s` (`HEARTBEAT_TIMEOUT_SEC`).
 - **Nhật ký thuần tệp (`logs/server.log`)**: toàn bộ audit log (`log_activity`) và operational log (`log_server_event`) ghi chung vào **1 tệp duy nhất** `server/logs/server.log` qua con trỏ `FILE*` giữ mở sẵn dưới `g_log_mutex`, không truy vấn SQL.
   - Định dạng giờ Việt Nam ISO-8601 có mili-giây (`+07:00`):

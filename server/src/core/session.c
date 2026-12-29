@@ -220,7 +220,7 @@ int require_teacher(ClientSession *cli, const json_t *req, int *out_uid,
     int user_id = 0;
     char role[16] = {0};
     resolve_actor_user(cli, req, &user_id, role, sizeof(role), NULL, 0);
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0) {
+    if (user_id <= 0 || strcmp(role, "TEACHER") != 0) {
         if (err && err_sz) {
             const char *m = "Chỉ giáo viên mới có quyền thực hiện";
             if (msg) m = msg;

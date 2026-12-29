@@ -64,11 +64,15 @@ npx vitest run              # Chạy toàn bộ unit test React / utils
 - **Nhật ký sinh viên cục bộ**: chỉ ghi cho vai trò `'student'` vào **1 tệp duy nhất** `client/data/logs/student/student.log` (IPC `role-log:append` / `role-log:read` trong [electron/main.cjs](electron/main.cjs)); phía UI lọc theo bộ 3 `(username + roomId + attemptId)` và cho phép tải `.txt`.
 - **Nhật ký phía giáo viên**: **không lưu cục bộ** trên máy giáo viên; tab **Log** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor?tab=logs`) tải trực tiếp từ `server/logs/server.log` qua TCP, lọc theo `roomId=<id>` và xuất `.txt`.
 - **Biểu đồ phổ điểm giáo viên**: tab **Thí sinh & Điểm** trong màn hình giám sát (`/teacher/rooms/:roomId/monitor`) vẽ biểu đồ cột liền nhau (`Recharts BarChart`, `src/pages/teacher/ScoreDistributionChart.tsx`) theo số câu đúng (`0..maxQ`), tự chia đều tối đa **15 cột** và đồng bộ màu sáng/tối theo `tokens.css`.
-- **Các trang mở rộng mới**:
-  - **Bảng vinh danh Top 5** (tự lọc học kỳ hiện tại, TB cộng các môn): `/student/honor-roll`, `/teacher/honor-roll` (`src/pages/HonorRollPage.tsx`).
-  - **Bảng điểm tổng hợp** (tự lọc học kỳ hiện tại): `/student/scores`, `/teacher/scores` (`src/pages/ScoreSummaryPage.tsx`).
-  - **Báo cáo sự cố & yêu cầu quên mật khẩu** (`Tên lỗi` + `Miêu tả lỗi` + tích chọn `Đã xử lý`): `/student/reports`, `/teacher/reports` (`src/pages/ReportsPage.tsx`), có nút báo cáo nhanh từ trang kết quả và xem lại bài thi.
-  - **Quên mật khẩu & Reset MK**: nút **Quên mật khẩu?** tại `/login` (không cần ghi chú, ghi thẳng vào bảng báo cáo); nhãn **Chờ reset MK** và nút **Reset MK** (đặt về `password123`, SV tự đổi lại trong `/profile`) nằm ngay trên danh sách tại `/teacher/students/import` (không cần trang riêng).
+- **Các trang mở rộng & quy tắc UI mới**:
+  - **Bảng vinh danh Top 5** (`/student/honor-roll`, `src/pages/HonorRollPage.tsx`): chỉ sinh viên; mặc định lọc học kỳ hiện tại kèm **tag lọc từng học kỳ** hoặc **Tất cả học kỳ** (empty state: *"Chưa có dữ liệu điểm thi phù hợp."*).
+  - **Bảng điểm tổng hợp** (`/student/scores`, `src/pages/ScoreSummaryPage.tsx`): chỉ sinh viên; mặc định lọc học kỳ hiện tại kèm **tag lọc từng học kỳ** hoặc **Tất cả học kỳ**.
+  - **Báo cáo sự cố** (`/student/reports`, `/teacher/reports`, `src/pages/ReportsPage.tsx`): sinh viên chỉ gửi biểu mẫu `SYSTEM` (hoặc dùng nút tắt `EXAM`/`QUESTION` từ trang Kết quả/Xem lại bài, không xem danh sách báo cáo); giáo viên xem/lọc theo 3 trạng thái `OPEN`/`RESOLVED`/`REJECTED` và phân loại, cập nhật `teacherNote` (bắt buộc khi `REJECTED`; `PASSWORD_RESET` bị ẩn).
+  - **Quên mật khẩu & Reset MK**: liên kết **Quên mật khẩu?** tại `/login` (căn cân đối 2 dòng, kiểm tra khớp tài khoản `STUDENT` trước khi ghi vào `student_reports`); tại `/teacher/students/import` có ô **tra cứu tài khoản** (`Tra theo tên, tài khoản, email...`), nút lọc **`Chờ reset MK (N)`** (không kẹt `(0/N)` sau khi reset SV cuối cùng), nhãn **Chờ reset MK** và nút **Reset MK** (`password123`, SV tự đổi lại trong `/profile`); đã bỏ hiển thị plaintext `mk tạm` trên dòng danh sách.
+  - **Phòng luyện tập (`PRACTICE`)**: `/teacher/rooms` có tab lọc riêng **`Luyện tập`** (các tab trạng thái chỉ lọc `EXAM`); ẩn badge **Đang thi** trên UI phòng/dashboard/phòng chờ; giáo viên không giám sát, không xem điểm và không xem chi tiết bài làm của phòng `PRACTICE`.
+  - **Hồ sơ cá nhân (`/profile`)**: Họ tên, Tên đăng nhập và Email cố định chỉ đọc (bỏ thanh banner tóm tắt và bỏ hậu tố `(Cố định)` trong `value`); chỉ sinh viên hiển thị form đổi mật khẩu.
+  - **Lịch sử làm bài (`/student/history`)**: hiển thị đầy đủ cột **Môn học** (`subject`, `subjectCode`).
+  - **Chuẩn hóa lỗi IPC & nhãn**: `electron/preload.cjs` và `src/api.ts` tự cắt tiền tố `Error invoking remote method '...': Error: `; toàn bộ UI, test và 2 file `.xlsx` mẫu dùng **`Tên đăng nhập`** (bỏ nhãn `MSSV` / `Mã sinh viên`).
 
 ## Lưu ý tích hợp
 

@@ -74,12 +74,13 @@ export default function TeacherRoomMonitorPage() {
   const { data: room, isLoading: isRoomLoading, isError: isRoomError, refetch: refetchRoom } = useRoomDetailQuery(roomId, {
     polling: MONITOR_POLLING_INTERVAL_MS,
   })
+  const isPracticeRoom = String(room?.mode || '').toUpperCase() === 'PRACTICE'
   const {
     data: resultsData,
     isLoading: isResultsLoading,
     isError: isResultsError,
     refetch: refetchResults,
-  } = useRoomResultsQuery(roomId, {
+  } = useRoomResultsQuery(isPracticeRoom ? '' : roomId, {
     pollingStatus: room?.status,
     pollingMs: MONITOR_POLLING_INTERVAL_MS,
   })
@@ -157,7 +158,7 @@ export default function TeacherRoomMonitorPage() {
     [mergedRows]
   )
 
-  if (isRoomLoading || isResultsLoading) {
+  if (isRoomLoading || (!isPracticeRoom && isResultsLoading)) {
     return <PageStateCard message="Đang tải dữ liệu giám sát & kết quả phòng thi..." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
   if (isRoomError) {
@@ -165,6 +166,9 @@ export default function TeacherRoomMonitorPage() {
   }
   if (!room) {
     return <PageStateCard message={`Không tìm thấy phòng thi #${roomId}`} backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
+  }
+  if (isPracticeRoom) {
+    return <PageStateCard message="Phòng luyện tập không hỗ trợ giám sát hoặc xem điểm." backTo="/teacher/rooms" backLabel="Quay lại danh sách" />
   }
 
   const serverNowMs = room.serverNow ? Date.parse(room.serverNow) : Date.now()

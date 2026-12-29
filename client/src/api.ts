@@ -51,7 +51,6 @@ import type {
   SubjectDto,
   SubmitAnswerRequest,
   UpdateBankRequest,
-  UpdateProfileRequest,
   UpdateReportRequest,
   UpdateReportResponse,
   UpdateRoomRequest,
@@ -146,6 +145,17 @@ function readAuthCtx() {
   } catch { return {} }
 }
 
+/** Loại bỏ tiền tố kỹ thuật của Electron IPC (nếu có) để chỉ hiển thị thông báo tiếng Việt sạch. */
+function stripIpcErrorPrefix(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '')
+  return (
+    raw
+      .replace(/^(?:[A-Za-z]*Error:\s*)?Error invoking remote method '[^']+':\s*/i, '')
+      .replace(/^(?:[A-Za-z]*Error:\s*)+/i, '')
+      .trim() || 'Đã xảy ra lỗi, vui lòng thử lại'
+  )
+}
+
 /**
  * Client giao tiếp cấp thấp với tiến trình Electron Main / Client Native C11.
  */
@@ -171,7 +181,11 @@ export const gatewayClient = {
       typeof payload === 'object' && payload !== null && !Array.isArray(payload)
         ? { ...readAuthCtx(), ...(payload as Record<string, unknown>) }
         : payload
-    return window.gatewayApi.request<T>(msgType, enriched)
+    try {
+      return await window.gatewayApi.request<T>(msgType, enriched)
+    } catch (err) {
+      throw new Error(stripIpcErrorPrefix(err))
+    }
   },
   /**
    * Đăng ký nhận sự kiện PUSH bất đồng bộ từ Electron main (`SERVER_DISCONNECTED`, `SERVER_RECONNECTED`...).
@@ -183,7 +197,11 @@ export const gatewayClient = {
     typeof window !== 'undefined' && window.gatewayApi ? window.gatewayApi.onPush(cb) : () => {},
   async getServerConfig(): Promise<ServerConfig> {
     if (typeof window !== 'undefined' && window.gatewayApi?.getServerConfig) {
-      return window.gatewayApi.getServerConfig()
+      try {
+        return await window.gatewayApi.getServerConfig()
+      } catch (err) {
+        throw new Error(stripIpcErrorPrefix(err))
+      }
     }
     return { host: '127.0.0.1', port: 8080, connected: false }
   },
@@ -191,7 +209,11 @@ export const gatewayClient = {
     if (typeof window === 'undefined' || !window.gatewayApi?.connectServer) {
       throw new Error('Chỉ hỗ trợ cấu hình máy chủ trong ứng dụng Desktop')
     }
-    return window.gatewayApi.connectServer(config)
+    try {
+      return await window.gatewayApi.connectServer(config)
+    } catch (err) {
+      throw new Error(stripIpcErrorPrefix(err))
+    }
   },
 }
 
@@ -225,8 +247,8 @@ export const queryKeys = {
   students: { all: ['students'] as const, list: () => ['students', 'list'] as const },
   /** Cache key quản lý danh sách báo cáo sự cố và yêu cầu quên mật khẩu. */
   reports: { all: ['reports'] as const, list: () => ['reports', 'list'] as const },
-  /** Cache key Bảng vinh danh Top 5 học kỳ hiện tại. */
-  honorRoll: () => ['honor-roll'] as const,
+  /** Cache key Bảng vinh danh Top 5 theo học kỳ (hoặc toàn bộ). */
+  honorRoll: (semesterId?: number | 'ALL') => ['honor-roll', semesterId ?? 'ALL'] as const,
   /** Cache key Bảng điểm tổng hợp theo môn học kỳ hiện tại. */
   scoreSummary: () => ['score-summary'] as const,
   attempts: {
@@ -298,8 +320,6 @@ export const authService = {
   getMe: () => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'me' }),
   /** Đổi mật khẩu tài khoản hiện tại. */
   changePassword: (p: ChangePasswordRequest) => gatewayClient.request<{ success: boolean; message: string }>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'change-password', ...p }),
-  /** Cập nhật tên hiển thị và email hồ sơ. */
-  updateProfile: (p: UpdateProfileRequest) => gatewayClient.request<UserProfileResponse>(GATEWAY_OPCODES.AUTH_LOGIN_REQ, { action: 'update-profile', ...p }),
   /**
    * Đăng xuất khỏi server và luôn dọn sạch state client ở khối `finally`
    * (kể cả khi server đang mất kết nối thì người dùng vẫn thoát được phiên cục bộ).
@@ -463,9 +483,12 @@ export const studentAdminService = {
 
 /** Dịch vụ 4 tính năng mở rộng (Bảng Vinh danh, Bảng điểm tổng hợp, Quên MK & Báo cáo SV). */
 export const extraService = {
-  /** Lấy danh sách Top 5 sinh viên có điểm TB các môn cao nhất học kỳ hiện tại. */
-  getHonorRoll: () =>
-    gatewayClient.request<HonorRollResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'honor-roll' }),
+  /** Lấy danh sách Top 5 sinh viên theo học kỳ (truyền `semesterId > 0` để lọc; bỏ qua để gộp tất cả). */
+  getHonorRoll: (semesterId?: number) =>
+    gatewayClient.request<HonorRollResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, {
+      type: 'honor-roll',
+      ...(semesterId && semesterId > 0 ? { semesterId } : {}),
+    }),
   /** Lấy bảng điểm TB từng môn học kỳ hiện tại (SV chỉ nhận của mình; GV nhận toàn bộ). */
   getScoreSummary: () =>
     gatewayClient.request<ScoreSummaryResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'score-summary' }),
@@ -626,15 +649,22 @@ export const useRequestPasswordResetMutation = () =>
 export const useResetStudentPasswordMutation = () =>
   useMut((studentId: number) => studentAdminService.resetStudentPassword(studentId), [queryKeys.students.all])
 
-/** Hook truy vấn Bảng vinh danh Top 5 học kỳ hiện tại. */
-export const useHonorRollQuery = () =>
-  useQuery({ queryKey: queryKeys.honorRoll(), queryFn: extraService.getHonorRoll })
+/** Hook truy vấn Bảng vinh danh Top 5 theo học kỳ (hoặc toàn bộ). */
+export const useHonorRollQuery = (semesterId?: number | 'ALL') =>
+  useQuery({
+    queryKey: queryKeys.honorRoll(semesterId),
+    queryFn: () => extraService.getHonorRoll(typeof semesterId === 'number' ? semesterId : undefined),
+  })
 /** Hook truy vấn Bảng điểm tổng hợp theo môn học kỳ hiện tại. */
 export const useScoreSummaryQuery = () =>
   useQuery({ queryKey: queryKeys.scoreSummary(), queryFn: extraService.getScoreSummary })
-/** Hook truy vấn danh sách báo cáo sự cố (ẩn yêu cầu quên mật khẩu). */
-export const useReportsQuery = () =>
-  useQuery({ queryKey: queryKeys.reports.list(), queryFn: extraService.listReports })
+/** Hook truy vấn danh sách báo cáo sự cố (chỉ giáo viên; ẩn yêu cầu quên mật khẩu). */
+export const useReportsQuery = (options?: { enabled?: boolean }) =>
+  useQuery({
+    queryKey: queryKeys.reports.list(),
+    queryFn: extraService.listReports,
+    enabled: options?.enabled ?? true,
+  })
 /** Mutation tạo báo cáo sự cố mới; tự làm mới danh sách báo cáo. */
 export const useCreateReportMutation = () => useMut(extraService.createReport, [queryKeys.reports.all])
 /** Mutation giáo viên cập nhật trạng thái và ghi chú phản hồi báo cáo; tự làm mới danh sách. */

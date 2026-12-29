@@ -12,8 +12,8 @@ Khi khởi chạy mặc định trên CSDL trống, server tự khởi tạo sch
 
 Hệ thống phân chia **2 vai trò chính** sau khi đăng nhập:
 
-1. **Học sinh / Sinh viên**: Tự đăng ký tài khoản hoặc dùng tài khoản do giáo viên cấp; gửi yêu cầu quên mật khẩu từ trang đăng nhập; xem các phòng được phân công, vào phòng chờ, làm bài thi trực tuyến (có đếm ngược theo giờ server), xem kết quả và đáp án chi tiết, luyện tập trong phòng Luyện tập do giáo viên tạo, xem lịch sử làm bài, xem **Bảng điểm tổng hợp**, **Bảng vinh danh Top 5**, gửi và theo dõi **Báo cáo sự cố & khiếu nại**, tải nhật ký bài làm cục bộ (`.txt`), cập nhật hồ sơ cá nhân và đổi mật khẩu.
-2. **Giáo viên**: Quản lý học kỳ, môn học và ngân hàng câu hỏi (quan hệ 1–1), thêm/sửa/xóa/import/export câu hỏi bằng Excel (`.xlsx`), tạo/chỉnh sửa/xóa phòng thi, quản lý và **Reset mật khẩu** tài khoản sinh viên ngay tại trang `/teacher/students/import`, phân công danh sách sinh viên (thủ công hoặc Excel `.xlsx`), giám sát tiến độ & cảnh báo rời tab trực tiếp, xem nhật ký phòng thi (`server.log`, tải `.txt`), xem bảng điểm, xuất kết quả ra Excel (`.xlsx`), xem **Bảng điểm tổng hợp**, **Bảng vinh danh Top 5** và xử lý **Danh sách báo cáo sinh viên**.
+1. **Học sinh / Sinh viên**: Tự đăng ký tài khoản hoặc dùng tài khoản do giáo viên cấp; gửi yêu cầu quên mật khẩu từ trang đăng nhập (có kiểm tra khớp tài khoản `STUDENT`); xem các phòng được phân công, vào phòng chờ, làm bài thi trực tuyến (có đếm ngược theo giờ server), xem kết quả và đáp án chi tiết, luyện tập trong phòng Luyện tập do giáo viên tạo, xem lịch sử làm bài (kèm cột môn học), xem **Bảng điểm tổng hợp** và **Bảng vinh danh Top 5** (có tag lọc theo học kỳ), gửi **Báo cáo sự cố** (không xem danh sách báo cáo), tải nhật ký bài làm cục bộ (`.txt`), xem hồ sơ cá nhân cố định và đổi mật khẩu.
+2. **Giáo viên**: Quản lý học kỳ, môn học và ngân hàng câu hỏi (quan hệ 1–1), thêm/sửa/xóa/import/export câu hỏi bằng Excel (`.xlsx`), tạo/chỉnh sửa/xóa phòng thi và lọc riêng tab **Luyện tập**, quản lý/tra cứu/lọc **Chờ reset MK** và **Reset mật khẩu** tài khoản sinh viên ngay tại trang `/teacher/students/import`, phân công danh sách sinh viên (thủ công hoặc Excel `.xlsx`), giám sát tiến độ & cảnh báo rời tab trực tiếp (chỉ phòng `EXAM`, không giám sát/xem điểm phòng `PRACTICE`), xem nhật ký phòng thi (`server.log`, tải `.txt`), xem bảng điểm, xuất kết quả ra Excel (`.xlsx`) và xử lý **Danh sách báo cáo sinh viên** (`OPEN`/`RESOLVED`/`REJECTED`, ẩn `PASSWORD_RESET`).
 
 ### Tài khoản mặc định & tài khoản demo (`make seed`)
 
@@ -172,13 +172,13 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 | 18 | Nhập / xuất dữ liệu hàng loạt qua Excel | 1 | Đỗ Phú Hưng | Phân công phòng thi: Nhập `.xlsx` để gắn nhanh sinh viên vào phòng. Nạp câu hỏi: Nhập hàng loạt câu hỏi trắc nghiệm từ `.xlsx`. Xuất ngân hàng câu hỏi: Tải các câu hỏi đang lọc ra `.xlsx` để sao lưu hoặc nhập lại. |
 | 19 | Thiết kế và Quản lý cơ sở dữ liệu | 2 | Lê Thành An | Thiết kế cơ sở dữ liệu SQLite3 chế độ WAL (12 bảng, 11 index, 2 trigger chặn thi chính thức quá 1 lần và bỏ qua câu hỏi trùng). Viết các hàm thao tác truy vấn an toàn bằng prepared statement, xử lý thời gian UTC, làm tròn điểm và dữ liệu mẫu. |
 | 20 | Quản lý Học kỳ, môn học & ngân hàng câu hỏi | 1 | Lê Thành An | Giảng viên quản lý danh sách các kỳ học và các môn học được mở trong kỳ học đó. Đối với từng môn, giảng viên quản lý ngân hàng câu hỏi của môn đó (đọc, thêm, sửa, xóa). |
-| 21 | Bảng Vinh danh Top 5 | — | Đỗ Phú Hưng | Tự lọc theo **học kỳ hiện tại** (`is_current = 1`), tính **trung bình cộng điểm TB từng môn** thí sinh đã thi (phòng `EXAM` đã `ENDED`), hiển thị Top 5 (`/student/honor-roll`, `/teacher/honor-roll`). |
-| 22 | Quên mật khẩu & Reset MK | — | Đỗ Phú Hưng | Nút **Quên mật khẩu?** tại `/login` (không ghi chú) ghi thẳng 1 dòng `title='Quên mật khẩu'` vào bảng `student_reports`; sinh viên hiện nhãn **Chờ reset MK** ngay trên `/teacher/students/import` để giáo viên bấm **Reset MK** đặt lại cố định `password123` (tự đánh dấu xong báo cáo và thu hồi phiên cũ). |
-| 23 | Bảng điểm Tổng hợp | — | Nguyễn Trung Kiên | Tự lọc theo **học kỳ hiện tại** (`is_current = 1`), hiển thị điểm TB từng môn của các phòng `EXAM` đã kết thúc (`/student/scores`, `/teacher/scores`). |
-| 24 | Báo cáo sự cố | — | Lê Thành An | Bản siêu gọn (**Tên lỗi** + **Miêu tả lỗi** + tích **Đã xử lý**, bảng `student_reports` — dùng chung cho cả yêu cầu quên mật khẩu). Sinh viên gửi và xem trạng thái tại `/student/reports`; giáo viên tích chọn cập nhật trạng thái tại `/teacher/reports`. |
+| 21 | Bảng Vinh danh Top 5 | — | Đỗ Phú Hưng | Mặc định lọc theo **học kỳ hiện tại** (`is_current = 1`), hỗ trợ tag lọc từng học kỳ hoặc **Tất cả học kỳ** (`semesterId`); tính **trung bình cộng điểm TB từng môn** thí sinh đã thi (phòng `EXAM` đã `ENDED`), chỉ hiển thị cho sinh viên (`/student/honor-roll`). |
+| 22 | Quên mật khẩu & Reset MK | — | Đỗ Phú Hưng | Nút **Quên mật khẩu?** tại `/login` (không ghi chú) kiểm tra khớp tài khoản `STUDENT` (từ chối nếu không tồn tại hoặc là `TEACHER`) rồi ghi 1 dòng `category='PASSWORD_RESET'` vào `student_reports`; sinh viên hiện nhãn **Chờ reset MK** ngay trên `/teacher/students/import` (kèm ô tra cứu tài khoản & nút lọc **Chờ reset MK**) để giáo viên bấm **Reset MK** đặt lại cố định `password123` (tự đánh dấu xong báo cáo và thu hồi phiên cũ). |
+| 23 | Bảng điểm Tổng hợp | — | Nguyễn Trung Kiên | Mặc định lọc theo **học kỳ hiện tại** (`is_current = 1`), hỗ trợ tag lọc từng học kỳ hoặc **Tất cả học kỳ**; chỉ hiển thị cho sinh viên điểm TB từng môn của các phòng `EXAM` đã kết thúc (`/student/scores`). |
+| 24 | Báo cáo sự cố | — | Lê Thành An | Phân loại `SYSTEM` / `EXAM` / `QUESTION` (`student_reports`, tách riêng khỏi `PASSWORD_RESET`), 3 trạng thái `OPEN` / `RESOLVED` / `REJECTED` kèm `teacher_note` (bắt buộc khi `REJECTED`) và `resolved_at` (`action="update-report"`). Sinh viên chỉ gửi báo cáo (mục `SYSTEM` tại `/student/reports` hoặc nút tắt `EXAM`/`QUESTION` từ trang Kết quả/Xem lại bài, không xem danh sách); giáo viên xem và xử lý tại `/teacher/reports`. |
 
 > **Lưu ý đối chiếu với mã nguồn hiện tại (`server/sql/schema.sql`, `server/src/`, `client/src/`):**
-> - **Mục 5 (`require_teacher`)**: hiện chặn tài khoản `STUDENT` nhưng chưa chặn kết nối TCP ẩn danh nếu client không đăng nhập và không gửi `token` (`cli->user_id == 0`).
+> - **Mục 5 (`require_teacher`, phân quyền bài thi/câu hỏi)**: `require_teacher()` (`session.c`), `handle_attempt_get_result()`, `handle_attempt_submit_exam()` (`exam_grading.c`) và `handle_question_query()` (`question_bank.c`) đã chặn kết nối TCP ẩn danh (`user_id <= 0`) và yêu cầu đúng quyền; riêng `handle_bank_list()` (`bank_manager.c`) hiện vẫn chưa chặn ẩn danh/`STUDENT` lấy `questions`/`isCorrect` theo `bankId`.
 > - **Mục 10**: code hiện tại lưu `client/data/active_exam_session.json` để khôi phục khi reload và `exam_client` tự reconnect TCP mỗi 2s, nhưng không còn hàng đợi tự gửi bù ngầm (`useExamOfflineSync` đã bị gỡ).
 > - **Mục 14**: sau refactor nhật ký, server ghi chung vào **1 tệp `server/logs/server.log`**, client sinh viên ghi chung vào **1 tệp `client/data/logs/student/student.log`**; máy giáo viên **không lưu tệp log cục bộ** mà đọc từ `server.log` qua TCP, lọc theo `roomId=<id>` và hỗ trợ tải xuống `.txt`.
 > - **Mục 16**: trang Lịch sử làm bài của sinh viên (`/student/history`) hiển thị dạng bảng (`StudentHistoryTable`); **đồ thị phổ điểm** được hiển thị phía giáo viên tại trang Giám sát & Kết quả phòng thi (`/teacher/rooms/:roomId/monitor`) bằng `ScoreDistributionChart` (biểu đồ cột liền nhau theo số câu đúng, tự chia tối đa 15 cột).
@@ -198,7 +198,8 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 
 2. **Đăng ký tài khoản mới (`/register`)**
    - Dành cho **Học sinh / Sinh viên tự tạo tài khoản**: nhập Họ tên, Tên đăng nhập, Email (bắt buộc chứa `@`), Mật khẩu (tối thiểu 6 ký tự) và Xác nhận mật khẩu khớp nhau.
-   - Đăng ký tài khoản mới xong chuyển về `/login`. Tại `/login` có nút **Quên mật khẩu?** cho phép sinh viên nhập username/email (không ghi chú) ghi yêu cầu `Quên mật khẩu` vào bảng `student_reports` để giáo viên bấm **Reset MK** (`password123`) tại `/teacher/students/import`.
+   - Đăng ký tài khoản mới xong chuyển về `/login`. Tại `/login` có liên kết **Quên mật khẩu?** (căn cân đối 2 dòng) cho phép sinh viên nhập username/email (không ghi chú); server kiểm tra khớp tài khoản `STUDENT` (báo lỗi nếu không tìm thấy hoặc là tài khoản `TEACHER`, tránh tạo trùng yêu cầu `OPEN`) rồi ghi `category='PASSWORD_RESET'` vào `student_reports` để giáo viên bấm **Reset MK** (`password123`) tại `/teacher/students/import`.
+   - Mọi thông báo lỗi IPC từ Electron đều tự động loại bỏ tiền tố `Error invoking remote method '...': Error: ` tại `preload.cjs` và `api.ts`.
 
 3. **Bảo vệ truy cập**
    - Mọi route nội bộ đi qua `ProtectedRoute` (kiểm tra đăng nhập và vai trò `allowedRoles`: `/teacher/*` chỉ cho `teacher`, `/student/*` chỉ cho `student`, `/profile` dùng chung).
@@ -224,7 +225,7 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 - **Loại câu hỏi hỗ trợ**: **Trắc nghiệm 1 đáp án (`SINGLE_CHOICE`)** và **Nhiều đáp án (`MULTIPLE_CHOICE`)** (đã bỏ loại điền khuyết `FILL`). Có bảng điều hướng câu hỏi và gắn cờ xem lại (`toggle-flag`).
 - **Khác biệt giữa `EXAM` và `PRACTICE`**:
   - **`EXAM` (Thi chính thức)**: giới hạn thời gian (`deadline_epoch = min(ends_epoch, started + duration)`), chỉ được thi **1 lần** (khóa ở cả app lẫn trigger SQLite `trg_exam_attempts_one_per_exam`), ẩn trường `isCorrect` khi đang thi, gửi heartbeat mỗi 15s, cảnh báo rời cửa sổ thi (`visibilitychange` -> `TAB_SWITCH`), ghi log đầy đủ lên `server.log` và `student.log`.
-  - **`PRACTICE` (Luyện tập)**: `duration_seconds = 0` (không giới hạn thời lượng riêng mỗi lượt trong khung giờ mở phòng), được làm lại nhiều lần, được bấm **Xem đáp án / Ẩn đáp án** ngay khi làm, không ghi log kiểm toán server, không tính lỗi chuyển tab.
+  - **`PRACTICE` (Luyện tập)**: `duration_seconds = 0` (không giới hạn thời lượng riêng mỗi lượt trong khung giờ mở phòng), không hiện nhãn trạng thái **Đang thi** trên UI phòng/dashboard/phòng chờ, được làm lại nhiều lần, được bấm **Xem đáp án / Ẩn đáp án** ngay khi làm, không ghi log kiểm toán server, không tính lỗi chuyển tab; **giáo viên không giám sát, không xem bảng điểm (`results`) và không xem chi tiết bài làm** của phòng luyện tập.
 - **Nộp bài**:
   - Nộp chủ động (có hộp thoại xác nhận) hoặc tự động nộp khi hết giờ / nhận broadcast `EXAM_ENDED`.
   - Server cho phép **ân hạn 2 giây** đường truyền (`SUBMIT_GRACE_PERIOD_SEC = 2`) trước khi khóa chỉnh sửa đáp án và tự thu bài quá hạn.
@@ -238,18 +239,18 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 - Trang **Xem lại đáp án** (`/student/rooms/:roomId/review?attemptId=<id>`): hiển thị Đúng / Sai / Bỏ trống và đáp án chuẩn của từng câu sau khi bài đã nộp.
 
 #### 5. Lịch sử làm bài (`/student/history`)
-- Hiển thị bảng 8 cột gồm các lượt `EXAM` và `PRACTICE` của chính sinh viên (chế độ/mã phòng, tên bài, môn học, thời gian nộp hoặc bắt đầu, số câu đúng & `%`, điểm thang 10, trạng thái `SUBMITTED` / `AUTO_SUBMITTED` / `IN_PROGRESS` / `ABANDONED`, và nút **Xem lại** — ẩn với `ABANDONED`).
+- Hiển thị bảng 8 cột gồm các lượt `EXAM` và `PRACTICE` của chính sinh viên (chế độ/mã phòng, tên bài, **môn học** lấy qua `LEFT JOIN question_banks -> subjects`, thời gian nộp hoặc bắt đầu, số câu đúng & `%`, điểm thang 10, trạng thái `SUBMITTED` / `AUTO_SUBMITTED` / `IN_PROGRESS` / `ABANDONED`, và nút **Xem lại** — ẩn với `ABANDONED`).
 - Server ẩn điểm và số câu đúng nếu bài vẫn đang `IN_PROGRESS`.
 
 #### 6. Hồ sơ cá nhân, Đổi mật khẩu & Đăng xuất (`/profile`)
-- Cập nhật **Họ tên hiển thị** và **Email** (email phải chứa `@` và không trùng tài khoản khác); **Tên đăng nhập** cố định chỉ đọc.
-- Đổi mật khẩu (hiện trên UI đối với tài khoản **Sinh viên**): nhập đúng mật khẩu hiện tại, mật khẩu mới tối thiểu 6 ký tự; đổi thành công sẽ sinh salt mới và xóa rỗng `temp_password`.
+- **Họ tên hiển thị**, **Tên đăng nhập** và **Email** đều cố định chỉ đọc (đã bỏ thanh tóm tắt `Mã · Họ tên · Vai trò` và hậu tố `(Cố định)` bên trong giá trị input); server chặn hoàn toàn `action="update-profile"` (`handle_update_profile`).
+- Đổi mật khẩu (hiện trên UI đối với tài khoản **Sinh viên**): nhập đúng mật khẩu hiện tại, mật khẩu mới tối thiểu 6 ký tự; đổi thành công sẽ sinh salt mới, xóa rỗng `temp_password` và kiểm tra kết quả cập nhật SQL (`db_run_and_close(st) == 1`).
 - Đăng xuất: thu hồi token khỏi `g_sessions`, xóa phiên cục bộ (`active_exam_session.json`) và quay về `/login`.
 
 #### 7. Bảng điểm tổng hợp, Bảng vinh danh & Báo cáo sự cố
-- **Bảng điểm tổng hợp (`/student/scores`)**: tự lọc theo học kỳ hiện tại, hiển thị điểm trung bình từng môn của các phòng `EXAM` đã kết thúc.
-- **Bảng vinh danh Top 5 (`/student/honor-roll`)**: tự lọc theo học kỳ hiện tại, xếp hạng Top 5 theo trung bình cộng điểm TB các môn đã thi.
-- **Báo cáo sự cố (`/student/reports`)**: sinh viên chỉ cần nhập **Tên lỗi** và **Miêu tả lỗi** (có nút tắt từ trang Kết quả và Xem lại bài làm để điền sẵn tên lỗi), sau đó xem trạng thái *Chưa xử lý / Đã xử lý*.
+- **Bảng điểm tổng hợp (`/student/scores`)**: chỉ dành cho sinh viên; mặc định lọc theo học kỳ hiện tại kèm **tag lọc theo từng học kỳ** hoặc **Tất cả học kỳ**, hiển thị điểm trung bình từng môn của các phòng `EXAM` đã kết thúc.
+- **Bảng vinh danh Top 5 (`/student/honor-roll`)**: chỉ dành cho sinh viên; mặc định lọc theo học kỳ hiện tại kèm **tag lọc theo từng học kỳ** hoặc **Tất cả học kỳ**, xếp hạng Top 5 theo trung bình cộng điểm TB các môn đã thi (empty state: *"Chưa có dữ liệu điểm thi phù hợp."*).
+- **Báo cáo sự cố (`/student/reports`)**: sinh viên chỉ gửi biểu mẫu lỗi hệ thống `SYSTEM` (không hiển thị danh sách báo cáo hay tab trạng thái). Tại trang **Kết quả** (`StudentExamSummaryPage`) và **Xem lại đáp án** (`StudentExamReviewPage`) có nút tắt **Báo cáo sự cố** / **Báo cáo câu hỏi này** mở modal gắn sẵn tag `EXAM` / `QUESTION`.
 
 ---
 
@@ -267,18 +268,17 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 #### 2. Quản lý Sinh viên & Phân công vào phòng
 - **Đăng ký sinh viên (`/teacher/students/import`)**:
   - Thêm lẻ thủ công hoặc nhập hàng loạt từ **Excel (`.xlsx`)** (`mau-nhap-sinh-vien.xlsx`, cấm `.csv`).
-  - Bắt buộc đủ 3 cột `MSSV / Tên đăng nhập`, `Họ và tên`, `Email` (có `@`). Tài khoản mới tạo (thêm lẻ hoặc nhập Excel hàng loạt) dùng mật khẩu mặc định cố định **`password123`** (sinh viên tự vào `/profile` đổi lại); mật khẩu tạm bị xóa sau khi sinh viên tự đổi mật khẩu.
+  - Bắt buộc đủ 3 cột `Tên đăng nhập`, `Họ và tên`, `Email` (có `@`; toàn bộ UI, test và 2 file `.xlsx` mẫu đã bỏ nhãn `MSSV` / `Mã sinh viên`). Tài khoản mới tạo (thêm lẻ hoặc nhập Excel hàng loạt) dùng mật khẩu mặc định cố định **`password123`** (sinh viên tự vào `/profile` đổi lại); mật khẩu tạm bị xóa sau khi sinh viên tự đổi mật khẩu và **không hiển thị plaintext `mk tạm` trên dòng danh sách**.
 - **Phân sinh viên vào phòng (`/teacher/rooms/:roomId/assign`)**:
-  - Tìm theo tên/MSSV, tick chọn danh sách và lưu (`assign`), hoặc nạp nhanh bằng Excel `.xlsx` (`mau-phan-cong-sinh-vien.xlsx`, `import-assign`: tài khoản chưa có tự tạo mới rồi gắn vào phòng; tài khoản đã có giữ nguyên và gắn vào phòng).
+  - Tìm theo tên/tên đăng nhập, tick chọn danh sách và lưu (`assign`), hoặc nạp nhanh bằng Excel `.xlsx` (`mau-phan-cong-sinh-vien.xlsx`, `import-assign`: tài khoản chưa có tự tạo mới rồi gắn vào phòng; tài khoản đã có giữ nguyên và gắn vào phòng).
   - Kiểm tra trần `maxParticipants` trong transaction `BEGIN IMMEDIATE` (vượt giới hạn sẽ `ROLLBACK`).
   - Nút **Xóa** sinh viên chặn xóa nếu sinh viên đã có lịch sử làm bài (`ON DELETE RESTRICT`).
-  - Nút **Reset MK** ngay trên từng dòng sinh viên tại `/teacher/students/import` đặt lại mật khẩu cố định **`password123`** (SV tự vào `/profile` đổi lại), đánh dấu xong yêu cầu **Chờ reset MK** (nếu có) và thu hồi phiên cũ.
-- **Bảng điểm tổng hợp, Bảng vinh danh & Báo cáo sinh viên**:
-  - **Bảng điểm tổng hợp (`/teacher/scores`)**: tự lọc theo học kỳ hiện tại, xem điểm TB từng môn của mỗi sinh viên.
-  - **Bảng vinh danh Top 5 (`/teacher/honor-roll`)**: tự lọc theo học kỳ hiện tại, xem Top 5 theo trung bình cộng điểm TB các môn đã thi.
-  - **Danh sách báo cáo (`/teacher/reports`)**: xem toàn bộ báo cáo sự cố (tên lỗi + miêu tả lỗi + sinh viên gửi + thời gian) và tích chọn **Đã xử lý / Chưa xử lý**.
+  - Tại `/teacher/students/import` có ô **tra cứu tài khoản** (`Tra theo tên, tài khoản, email...`), nút lọc **`Chờ reset MK (N)`** (không bị kẹt `(0/N)` sau khi reset SV cuối cùng) và nút **Reset MK** đặt lại mật khẩu cố định **`password123`** (hiện toast thông báo tạm thời, đánh dấu xong yêu cầu **Chờ reset MK** và thu hồi phiên cũ).
+- **Báo cáo sinh viên**:
+  - **Danh sách báo cáo (`/teacher/reports`)**: chỉ dành cho giáo viên (`list-reports` ẩn `PASSWORD_RESET`); lọc theo 3 trạng thái **`OPEN` / `RESOLVED` / `REJECTED`** và phân loại **`SYSTEM` / `EXAM` / `QUESTION`**; cập nhật trạng thái kèm ghi chú phản hồi **`teacher_note`** (bắt buộc nhập lý do khi `REJECTED`, `action="update-report"`).
 
 #### 3. Tạo, Chỉnh sửa & Quản lý Phòng thi (`/teacher/rooms`)
+- **Danh sách phòng**: thanh bộ lọc gồm `Tất cả`, `Chờ thi`, `Đang thi`, `Đã kết thúc` (3 tab trạng thái chỉ lọc phòng `EXAM`) và tab riêng **`Luyện tập`** (phòng `PRACTICE` không hiện badge `Đang thi`).
 - **Tạo / sửa phòng** (`/teacher/rooms/create`, `/teacher/rooms/:roomId/edit`):
   - Mỗi lần tạo **1 phòng** gắn với `bankId` (lọc theo học kỳ hiện tại khi tạo mới), tên phòng, chế độ (`EXAM` / `PRACTICE`), sức chứa (`maxParticipants`: tối đa `250` trên UI), số câu hỏi mỗi đề (`1..64`) kèm phân bổ độ khó (`DifficultyMixControl`).
   - Thời lượng: **`EXAM`** từ `1–120` phút (`60–7200` giây trên server); **`PRACTICE`** tự ép `durationSeconds = 0`.
@@ -288,7 +288,7 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 - Trang `/teacher/rooms/:roomId/questions`: quản lý nhanh câu hỏi thuộc ngân hàng gắn với phòng.
 
 #### 4. Giám sát trực tiếp, Bảng điểm & Xuất Excel (`/teacher/rooms/:roomId/monitor`)
-- Màn hình hợp nhất **Giám sát & Kết quả** gồm 2 tab:
+- Màn hình hợp nhất **Giám sát & Kết quả** **chỉ áp dụng cho phòng `EXAM`** (phòng `PRACTICE` trả `monitorRows=[]`, chặn xem `results` và chặn mở chi tiết bài làm của SV), gồm 2 tab:
   1. **Thí sinh & Điểm**:
      - Khi phòng chưa kết thúc: hiển thị 3 thẻ KPI (Thí sinh tham gia, Tổng câu hỏi đề thi, Thời gian còn lại theo `serverNow`).
      - Khi phòng `ENDED`: hiển thị 4 thẻ KPI tổng kết (**Đã nộp bài**, **Điểm trung bình**, **Điểm cao nhất**, **Tỉ lệ đạt >= 5.0** — điểm TB và tỉ lệ đạt tính trên toàn bộ SV đã chốt điểm, gồm cả `ABANDONED` 0 điểm).
@@ -328,10 +328,11 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 
 ## 5. Lưu ý nghiệp vụ & giới hạn hiện tại cần biết
 
-1. **Đổi mật khẩu trên UI**: màn hình `/profile` hiện chỉ hiển thị biểu mẫu đổi mật khẩu cho tài khoản **Sinh viên** (giáo viên chỉ sửa Họ tên và Email trên giao diện, dù API backend hỗ trợ mọi user đã đăng nhập).
-2. **Mật khẩu tạm & mật mã học thuật**: cột `users.temp_password` lưu plaintext phục vụ demo tài khoản sinh viên (tự xóa sau khi sinh viên tự đổi mật khẩu); việc sinh ngẫu nhiên dùng `rand()`/`srand(time(NULL))` và băm `SHA256` 1 vòng thay vì CSPRNG (`RAND_bytes`) và KDF chậm (Argon2/bcrypt).
+1. **Hồ sơ cá nhân & đổi mật khẩu**: Họ tên, Tên đăng nhập và Email đều bị khóa cố định (cả UI lẫn backend `handle_update_profile`); màn hình `/profile` chỉ hiển thị biểu mẫu đổi mật khẩu cho tài khoản **Sinh viên** (giáo viên không có form đổi mật khẩu trên UI, dù API backend hỗ trợ mọi user đã đăng nhập).
+2. **Mật khẩu tạm & mật mã học thuật**: cột `users.temp_password` vẫn lưu plaintext trong DB/API phục vụ demo (UI danh sách SV `/teacher/students/import` đã **bỏ hiển thị `mk tạm`**; cột tự xóa khi sinh viên tự đổi mật khẩu); việc sinh ngẫu nhiên dùng `rand()`/`srand(time(NULL))` và băm `SHA256` 1 vòng thay vì CSPRNG (`RAND_bytes`) và KDF chậm (Argon2/bcrypt).
 3. **Phân quyền & phạm vi log phía Server**:
-   - `require_teacher()` hiện chặn tài khoản `STUDENT`, nhưng **chưa chặn kết nối TCP ẩn danh** nếu client không đăng nhập và không gửi `token` (`cli->user_id == 0`).
-   - `handle_get_audit_logs()` stream luồng `server.log` về client giáo viên rồi để Client tự lọc `roomId=<id>`, chưa lọc trực tiếp ở server và chưa kiểm tra `owner_id` của phòng.
+   - Đã chặn kết nối TCP ẩn danh (`user_id <= 0`) trên `require_teacher()`, `handle_attempt_get_result()`, `handle_attempt_submit_exam()` và `handle_question_query()` (chặn SV và ẩn danh đọc đáp án qua `question_query`).
+   - Điểm còn tồn tại: `handle_bank_list()` (`bank_manager.c`) chưa chặn ẩn danh/`STUDENT` lấy `questions`/`isCorrect` theo `bankId`; `handle_get_audit_logs()` chưa lọc `roomId=<id>` tại server và chưa chặn phòng `PRACTICE`; chưa kiểm tra `owner_id` giữa các giáo viên; `honor_roll.c`/`score_summary.c` fallback về `ALL` khi truyền `semesterId <= 0`.
 4. **Phiên đăng nhập `g_sessions` & tệp log**: `g_sessions` nằm trong RAM (mất khi khởi động lại server, tối đa `512` phiên); `server/logs/server.log` và `client/data/logs/student/student.log` hiện chưa có cơ chế xoay vòng (log rotation).
 5. **Chế độ mất mạng giữa bài thi**: đề thi và đáp án đã nhập được giữ trong `client/data/active_exam_session.json` để khôi phục khi reload, và `exam_client` tự reconnect TCP mỗi 2 giây; tuy nhiên phía UI không còn hàng đợi tự gửi bù ngầm khi có mạng lại (`useExamOfflineSync` đã được gỡ).
+6. **Kiểm thử frontend**: `ReportsPage.test.tsx:201` hiện vẫn còn kỳ vọng cũ (SV thấy tab `'Đã xử lý (1)'`); nếu thư mục repo đi qua NTFS junction trên Windows, cần chạy `npx vitest run` từ đường dẫn thật.

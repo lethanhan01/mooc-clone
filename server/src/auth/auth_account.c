@@ -238,7 +238,7 @@ static int handle_change_password(ClientSession *cli, const json_t *req,
     db_set_text(st, 1, next_salt);
     db_set_text(st, 2, next_hash);
     db_set_int(st, 3, user_id);
-    db_run_and_close(st);
+    if (db_run_and_close(st) != 1) return 0;
 
     *out = json_object();
     jset_bool(*out, "success", 1);
@@ -257,45 +257,13 @@ static int handle_change_password(ClientSession *cli, const json_t *req,
 /* ------------------------------------------------------------------------- */
 static int handle_update_profile(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
-    const char *display_name = jstr(req, "displayName", "");
-    const char *email = jstr(req, "email", "");
-    if (!display_name[0]) {
-        snprintf(err, err_sz, "Họ và tên hiển thị không được trống");
-        return 0;
-    }
-    if (!email[0] || !strchr(email, '@')) {
-        snprintf(err, err_sz, "Địa chỉ email không hợp lệ");
-        return 0;
-    }
-
+    (void)out;
     int user_id = 0;
     if (!require_uid(cli, req, &user_id, err, err_sz, "Tài khoản chưa đăng nhập")) {
         return 0;
     }
-    /* Kiểm tra email mới không trùng với tài khoản khác (id != user_id). */
-    sqlite3_stmt *chk = db_prepare(
-        "SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1;");
-    db_set_text(chk, 1, email);
-    db_set_int(chk, 2, user_id);
-    if (db_get_int_and_close(chk) > 0) {
-        snprintf(err, err_sz, "Email đã được sử dụng bởi tài khoản khác");
-        return 0;
-    }
-    /* Cập nhật CSDL; nếu ràng buộc UNIQUE vẫn báo lỗi (< 0) thì trả thông báo. */
-    sqlite3_stmt *st = db_prepare("UPDATE users SET display_name = ?, email = ? WHERE id = ?;");
-    db_set_text(st, 1, display_name);
-    db_set_text(st, 2, email);
-    db_set_int(st, 3, user_id);
-    if (db_run_and_close(st) < 0) {
-        snprintf(err, err_sz, "Email đã được sử dụng bởi tài khoản khác");
-        return 0;
-    }
-    if (cli && cli->user_id == user_id) {
-        snprintf(cli->display_name, sizeof(cli->display_name), "%s", display_name);
-    }
-
-    *out = load_user_json(user_id);
-    return *out != NULL;
+    snprintf(err, err_sz, "Không thể thay đổi họ tên, tên đăng nhập hoặc email; chỉ được phép đổi mật khẩu");
+    return 0;
 }
 
 /* ------------------------------------------------------------------------- */

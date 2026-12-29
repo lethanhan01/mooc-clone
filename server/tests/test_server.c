@@ -604,6 +604,8 @@ static void test_business_modules_and_timer(void) {
     req = json_object();
     ASSERT_TRUE(handle_get_my_attempts(&student_cli, req, &out, err, sizeof(err)) == 1, "my attempts list");
     ASSERT_TRUE(json_array_size(json_object_get(out, "items")) >= 1, "my attempts items non-empty");
+    ASSERT_TRUE(strlen(jstr(json_array_get(json_object_get(out, "items"), 0), "subject", "")) > 0, "my attempts includes subject name");
+    ASSERT_TRUE(strlen(jstr(json_array_get(json_object_get(out, "items"), 0), "subjectCode", "")) > 0, "my attempts includes subjectCode");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s, s:i}", "action", "logs", "roomId", mf_rid);
@@ -714,6 +716,21 @@ static void test_business_modules_and_timer(void) {
     ASSERT_TRUE(handle_attempt_start(&student_cli, req, &out, err, sizeof(err)) == 1, "start PRACTICE attempt 2 (retry)");
     int p_aid2 = jint(out, "attemptId", 0);
     ASSERT_TRUE(p_aid2 > p_aid1, "PRACTICE allows unlimited retries");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Giáo viên không giám sát hoặc xem điểm/bài làm của phòng PRACTICE */
+    req = json_pack("{s:i}", "roomId", prac_rid);
+    ASSERT_TRUE(handle_room_list(&teacher_cli, req, &out, err, sizeof(err)) == 1, "PRAC1 detail teacher");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "monitorRows")) == 0, "PRACTICE hides monitorRows from teacher");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "action", "results", "roomId", prac_rid);
+    ASSERT_TRUE(handle_room_results(&teacher_cli, req, &out, err, sizeof(err)) == 0, "teacher blocked from PRACTICE results");
+    json_decref(req);
+
+    req = json_pack("{s:i}", "attemptId", p_aid1);
+    ASSERT_TRUE(handle_attempt_get_result(&teacher_cli, req, &out, err, sizeof(err)) == 0, "teacher blocked from PRACTICE attempt detail");
+    ASSERT_TRUE(handle_attempt_get_result(&student_cli, req, &out, err, sizeof(err)) == 1, "student can still view own PRACTICE attempt");
     json_decref(req); json_decref(out); out = NULL;
 
     req = json_pack("{s:s, s:i}", "action", "logs", "roomId", prac_rid);
@@ -3059,19 +3076,39 @@ static void test_extra_features(void) {
     db_set_int(ins_a, 1, suid); db_set_int(ins_a, 2, suid); db_set_int(ins_a, 3, suid);
     ASSERT_TRUE(db_run_and_close(ins_a) == 3, "insert 3 attempts");
 
-    /* 1. Bảng Vinh danh Top 5 học kỳ hiện tại = TB cộng các môn: (7.0 + 9.0)/2 = 8.0 */
+    /* 1. Bảng Vinh danh Top 5 theo học kỳ (TB cộng các môn: (7.0 + 9.0)/2 = 8.0, kèm semesters & lọc semesterId, chỉ STUDENT) */
     req = json_pack("{s:s}", "type", "honor-roll");
+    ASSERT_TRUE(handle_honor_roll(&tcli, req, &out, err, sizeof(err)) == 0, "teacher cannot view honor roll");
     ASSERT_TRUE(handle_honor_roll(&scli, req, &out, err, sizeof(err)) == 1, "honor roll ok");
     json_t *hr_items = json_object_get(out, "items");
     ASSERT_TRUE(json_array_size(hr_items) == 1, "honor roll 1 item");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "semesters")) == 1, "honor roll returns semesters list");
     ASSERT_TRUE(json_real_value(json_object_get(json_array_get(hr_items, 0), "avgScore10")) == 8.0, "honor roll avg of subjects == 8.0");
     ASSERT_TRUE(jint(json_array_get(hr_items, 0), "subjectCount", 0) == 2, "honor roll 2 subjects");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 2. Bảng điểm Tổng hợp học kỳ hiện tại (2 môn) */
+    req = json_pack("{s:s, s:i}", "type", "honor-roll", "semesterId", 999);
+    ASSERT_TRUE(handle_honor_roll(&scli, req, &out, err, sizeof(err)) == 1, "honor roll filter semester ok");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "items")) == 0, "honor roll empty for unused semester");
+    json_decref(req); json_decref(out); out = NULL;
+
+    /* Chặn thay đổi thông tin hồ sơ (chỉ được đổi mật khẩu) */
+    req = json_pack("{s:s, s:s, s:s}", "action", "update-profile", "displayName", "Hack", "email", "hack@test.local");
+    ASSERT_TRUE(handle_auth_login(&scli, req, &out, err, sizeof(err)) == 0, "update-profile blocked");
+    json_decref(req);
+
+    /* 2. Bảng điểm Tổng hợp theo học kỳ (2 môn, kèm semesters & lọc semesterId, chỉ STUDENT) */
     req = json_pack("{s:s}", "type", "score-summary");
+    ASSERT_TRUE(handle_score_summary(&tcli, req, &out, err, sizeof(err)) == 0, "teacher cannot view score summary");
     ASSERT_TRUE(handle_score_summary(&scli, req, &out, err, sizeof(err)) == 1, "score summary student ok");
     ASSERT_TRUE(json_array_size(json_object_get(out, "items")) == 2, "score summary 2 subjects");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "semesters")) == 1, "score summary returns semesters list");
+    ASSERT_TRUE(jint(json_array_get(json_object_get(out, "items"), 0), "semesterId", 0) == 1, "item includes semesterId");
+    json_decref(req); json_decref(out); out = NULL;
+
+    req = json_pack("{s:s, s:i}", "type", "score-summary", "semesterId", 999);
+    ASSERT_TRUE(handle_score_summary(&scli, req, &out, err, sizeof(err)) == 1, "score summary filter semester ok");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "items")) == 0, "score summary empty for unused semester");
     json_decref(req); json_decref(out); out = NULL;
 
     /* Tạo 1 câu hỏi thật để kiểm thử báo cáo ngữ cảnh QUESTION */
@@ -3156,7 +3193,16 @@ static void test_extra_features(void) {
     ASSERT_TRUE(strcmp(jstr(out, "status", ""), "RESOLVED") == 0, "status == RESOLVED");
     json_decref(req); json_decref(out); out = NULL;
 
-    /* 6. Quên mật khẩu (category='PASSWORD_RESET', ẩn khỏi list-reports & cấm update-report) */
+    /* 6. Quên mật khẩu (category='PASSWORD_RESET', kiểm tra khớp tài khoản SV, ẩn khỏi list-reports & cấm update-report) */
+    req = json_pack("{s:s}", "usernameOrEmail", "khong_ton_tai");
+    ASSERT_TRUE(handle_password_reset_request(NULL, req, &out, err, sizeof(err)) == 0, "reject unknown account on reset");
+    json_decref(req);
+
+    req = json_pack("{s:s}", "usernameOrEmail", "admin");
+    ASSERT_TRUE(handle_password_reset_request(NULL, req, &out, err, sizeof(err)) == 0, "reject teacher account on reset");
+    json_decref(req);
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM student_reports WHERE category='PASSWORD_RESET';")) == 0, "no reset row created for invalid/teacher accounts");
+
     req = json_pack("{s:s}", "usernameOrEmail", "sv_ext");
     ASSERT_TRUE(handle_password_reset_request(NULL, req, &out, err, sizeof(err)) == 1, "request reset");
     json_decref(req); json_decref(out); out = NULL;
@@ -3168,6 +3214,7 @@ static void test_extra_features(void) {
     json_decref(req);
 
     req = json_pack("{}");
+    ASSERT_TRUE(handle_report_list(&scli, req, &out, err, sizeof(err)) == 0, "student cannot list reports");
     ASSERT_TRUE(handle_report_list(&tcli, req, &out, err, sizeof(err)) == 1, "teacher list reports");
     ASSERT_TRUE(json_array_size(out) == 2, "list-reports hides PASSWORD_RESET (only 2 normal reports)");
     /* Kiểm tra JOIN trả kèm roomName & bankId cho báo cáo QUESTION */

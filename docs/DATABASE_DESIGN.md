@@ -29,14 +29,14 @@ Các nguyên tắc tinh gọn lưu trữ trong thiết kế hiện hành:
 - **Tách log và presence khỏi SQLite:** Không lưu bảng `audit_logs` hay `room_client_presence` trong DB; toàn bộ audit log và operational log ghi chung vào **1 tệp duy nhất** `server/logs/server.log` (ISO-8601 `+07:00`, bảo vệ bằng `g_log_mutex`), còn trạng thái `ONLINE`/`OFFLINE` lưu trong mảng RAM `g_presence[1024]` để tránh ghi đĩa theo nhịp heartbeat 15 giây.
 - **Lược bỏ cột dư thừa:** Không giữ `exam_attempts.tab_switch_count` hay 2 cột khóa ngoại write-only (`question_banks.owner_id`, `questions.created_by`), vì mọi tài khoản `TEACHER` đồng quyền quản lý chung bộ đề và truy vết thao tác nằm trong `server/logs/server.log`.
 - **Chống trùng câu hỏi ở tầng DB:** Trigger `trg_questions_ignore_duplicate` tự bỏ qua câu hỏi `ACTIVE` trùng nội dung trong cùng ngân hàng.
-- **Gộp báo cáo sự cố & quên mật khẩu:** Bảng `student_reports` (tầng 5) lưu chung báo cáo có phân loại (`SYSTEM` / `QUESTION` / `EXAM`, gắn tùy chọn `room_id`, `question_id` với `ON DELETE SET NULL`, 3 trạng thái `OPEN` / `RESOLVED` / `REJECTED`, `teacher_note`, `resolved_at`) và yêu cầu quên mật khẩu (`category = 'PASSWORD_RESET'`, ẩn khỏi trang Báo cáo, chỉ xử lý tại Quản lý sinh viên), kèm 2 chỉ mục `ix_student_reports_user` và `ix_student_reports_status_cat`.
+- **Gộp báo cáo sự cố & quên mật khẩu:** Bảng `student_reports` (tầng 5) lưu chung báo cáo có phân loại (`SYSTEM` / `QUESTION` / `EXAM`, gắn tùy chọn `room_id`, `question_id` với `ON DELETE SET NULL`, 3 trạng thái `OPEN` / `RESOLVED` / `REJECTED`, `teacher_note` bắt buộc khi `REJECTED`, `resolved_at`, cập nhật qua `action="update-report"`) và yêu cầu quên mật khẩu (`category = 'PASSWORD_RESET'`, ẩn khỏi `list-reports`/`update-report` và chỉ hiển thị thành cờ `resetPending` tại Quản lý sinh viên), kèm 2 chỉ mục `ix_student_reports_user` và `ix_student_reports_status_cat`.
 
 | Vùng lưu trữ | Vị trí | Nội dung | Bền vững |
 | :--- | :--- | :--- | :--- |
 | **SQLite3 WAL** | `server/data/exam_system.db` (`-wal`, `-shm`) | 12 bảng nghiệp vụ, 11 index, 2 trigger | Có |
 | **RAM (Server)** | `g_clients[256]`, `g_sessions[512]`, `g_presence[1024]` | Kết nối TCP, phiên đăng nhập token, hàng đợi `pending_broadcasts[32]` và trạng thái kết nối `ONLINE`/`OFFLINE` theo cặp `(room_id, user_id)` | Mất khi restart |
 | **Log text (Server)** | `server/logs/server.log` | Tệp nhật ký duy nhất chứa cả audit log (`log_activity`) và operational log (`log_server_event`), ghi theo con trỏ `FILE*` dưới `g_log_mutex`, đọc tăng dần theo byte offset | Có (`append`) |
-| **Log text (Client)** | `client/data/logs/student/*.txt` và `client/data/logs/teacher/room-<roomId>.txt` | Nhật ký từng lượt làm bài của Sinh viên (`EXAM` & `PRACTICE`) và bản đồng bộ từng phòng thi của Giáo viên | Có (`append` / `write`) |
+| **Log text (Client)** | `client/data/logs/student/student.log` | 1 tệp nhật ký duy nhất phía Sinh viên (lọc trên UI theo `username + roomId + attemptId`); máy Giáo viên không lưu tệp log cục bộ mà đọc trực tiếp từ `server/logs/server.log` qua TCP rồi lọc theo `roomId=<id>` | Có (`append`) |
 
 ```mermaid
 flowchart LR
@@ -189,6 +189,7 @@ Các truy vấn tổng hợp (`handle_room_results`, `build_monitor_rows`, `hand
 
 - **Mô hình 1 schema duy nhất (`db.c`):** Server không sử dụng `PRAGMA user_version` hay cơ chế auto-migration. Khi khởi động, `db_init()` bật `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`; nếu chưa có bảng `users` thì thực thi [server/sql/schema.sql](../server/sql/schema.sql), ngược lại mở và sử dụng trực tiếp tệp `.db` hiện có. Khi thay đổi schema trong tương lai, cần xóa `server/data/exam_system.db*` rồi chạy lại `make run` hoặc `make seed`.
 - **Các đánh đổi có chủ đích (`shortcut:`):**
-  - `users.temp_password`: lưu plaintext mật khẩu tạm phục vụ demo tài khoản sinh viên; cần gỡ bỏ nếu triển khai production.
+  - `users.temp_password`: vẫn lưu plaintext trong DB/API phục vụ demo tài khoản sinh viên (tự xóa khi SV tự đổi mật khẩu; UI danh sách SV `/teacher/students/import` đã bỏ hiển thị plaintext). Cần gỡ bỏ hoàn toàn nếu triển khai production.
+  - Hồ sơ cố định (`auth_account.c`): `handle_update_profile` bị khóa ở tầng ứng dụng (không cho sửa `display_name`/`email` dù schema SQLite vẫn cho phép `UPDATE`).
   - `g_presence[1024]` (`log_history.c`): lưu trạng thái kết nối `ONLINE`/`OFFLINE` theo cặp `(room_id, user_id)` trong mảng tĩnh RAM dưới khóa `g_db_mutex`, tự ghi đè slot `OFFLINE` cũ nhất khi đầy 1024 phần tử và xóa trắng khi server khởi động lại.
   - `g_db` + `g_db_mutex`: giữ 1 kết nối SQLite toàn cục bảo vệ bằng mutex, đủ đáp ứng quy mô lớp học/đồ án; có thể tách read-pool nếu cần đọc đồng thời cao hơn.

@@ -4,7 +4,7 @@
  *
  * Vai trò nghiệp vụ:
  * - Quản lý đăng ký tài khoản sinh viên toàn hệ thống theo 2 phương thức:
- *   1. Thêm lẻ từng sinh viên thủ công (MSSV/tên đăng nhập, Họ tên, Email).
+ *   1. Thêm lẻ từng sinh viên thủ công (Tên đăng nhập, Họ tên, Email).
  *   2. Nhập hàng loạt từ file Excel `.xlsx` (hỗ trợ tải file mẫu `mau-nhap-sinh-vien.xlsx` và xem trước bảng dòng đọc được).
  * - Server C11 đặt mật khẩu mặc định cố định (`password123`) cho tài khoản mới và lưu vào SQLite.
  *
@@ -16,6 +16,7 @@
  * - Không đăng ký broadcast PUSH; sau khi import thành công, mutation tự invalidate `queryKeys.students.all`.
  */
 import { useState } from 'react'
+import { Search } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { Button, SubmitButton } from '@/components/ui/Button'
@@ -54,6 +55,20 @@ export default function TeacherStudentsImportPage() {
   const [excelRows, setExcelRows] = useState<StudentExcelRow[]>([])
   const [fileName, setFileName] = useState('')
   const [fileError, setFileError] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [onlyPendingReset, setOnlyPendingReset] = useState(false)
+
+  const pendingResetCount = students.filter((s) => s.resetPending).length
+  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const filteredStudents = students.filter((stu) => {
+    if (onlyPendingReset && !stu.resetPending) return false
+    if (!normalizedQuery) return true
+    return (
+      stu.fullName.toLowerCase().includes(normalizedQuery) ||
+      stu.username.toLowerCase().includes(normalizedQuery) ||
+      stu.email.toLowerCase().includes(normalizedQuery)
+    )
+  })
 
   /**
    * Kiểm tra dữ liệu và thêm mới 1 tài khoản sinh viên thủ công thông qua API `import`.
@@ -70,9 +85,9 @@ export default function TeacherStudentsImportPage() {
     event.preventDefault()
     const u = username.trim(), fn = fullName.trim(), em = email.trim()
     const next: { username?: string; fullName?: string; email?: string } = {}
-    // Kiểm tra MSSV/username không rỗng và chưa trùng tài khoản đã tải về.
-    if (!u) next.username = 'Nhập mã sinh viên hoặc tên đăng nhập'
-    else if (students.some((s) => s.username.toLowerCase() === u.toLowerCase())) next.username = 'Mã sinh viên / tên đăng nhập đã tồn tại'
+    // Kiểm tra tên đăng nhập không rỗng và chưa trùng tài khoản đã tải về.
+    if (!u) next.username = 'Nhập tên đăng nhập'
+    else if (students.some((s) => s.username.toLowerCase() === u.toLowerCase())) next.username = 'Tên đăng nhập đã tồn tại'
     if (!fn) next.fullName = 'Nhập họ và tên sinh viên'
     // Kiểm tra email không rỗng, có ký tự '@' và không trùng email hiện có.
     if (!em) next.email = 'Nhập địa chỉ email'
@@ -139,8 +154,8 @@ export default function TeacherStudentsImportPage() {
         <Heading level={2} className="mb-3 text-sm font-bold">Thêm sinh viên thủ công</Heading>
         <Form onSubmit={(e) => void handleAddStudent(e)} noValidate className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <FormField id="stu-username" label="Mã sinh viên / Tên đăng nhập" error={errors.username} required>
-              <Input id="stu-username" placeholder="Nhập MSSV / tên đăng nhập" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => { setUsername(e.target.value); setErrors((p) => ({ ...p, username: undefined })) }} />
+            <FormField id="stu-username" label="Tên đăng nhập" error={errors.username} required>
+              <Input id="stu-username" placeholder="Nhập tên đăng nhập" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => { setUsername(e.target.value); setErrors((p) => ({ ...p, username: undefined })) }} />
             </FormField>
             <FormField id="stu-fullname" label="Họ và tên" error={errors.fullName} required>
               <Input id="stu-fullname" placeholder="Nhập họ và tên" value={fullName} onChange={(e) => { setFullName(e.target.value); setErrors((p) => ({ ...p, fullName: undefined })) }} />
@@ -157,7 +172,7 @@ export default function TeacherStudentsImportPage() {
         <ExcelFileUpload
           id="stu-excel"
           label="Nhập nhanh hàng loạt bằng Excel (.xlsx)"
-          hint="Chỉ nhận file Excel (.xlsx) gồm 3 cột: MSSV / Tên đăng nhập, Họ và tên, Email (không chấp nhận CSV)."
+          hint="Chỉ nhận file Excel (.xlsx) gồm 3 cột: Tên đăng nhập, Họ và tên, Email (không chấp nhận CSV)."
           selectedFileName={fileName}
           fileError={fileError}
           onDownloadTemplate={() => downloadStudentSampleExcel('mau-nhap-sinh-vien.xlsx')}
@@ -168,7 +183,7 @@ export default function TeacherStudentsImportPage() {
         {excelRows.length > 0 && (
           <div className="overflow-x-auto">
             <Table>
-              <TableHeader><TableRow><TableHead>#</TableHead><TableHead>MSSV / Tài khoản</TableHead><TableHead>Họ và tên</TableHead><TableHead>Email</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>#</TableHead><TableHead>Tên đăng nhập</TableHead><TableHead>Họ và tên</TableHead><TableHead>Email</TableHead></TableRow></TableHeader>
               <TableBody>
                 {excelRows.map((r, i) => (
                   <TableRow key={i}>
@@ -186,16 +201,51 @@ export default function TeacherStudentsImportPage() {
           Import tài khoản từ Excel ({excelRows.length})
         </Button>
       </Card>
-      {/* Khối 3: Danh sách tài khoản sinh viên hiện có (kèm mật khẩu tạm do Server sinh nếu còn lưu) */}
+      {/* Khối 3: Danh sách tài khoản sinh viên hiện có (kèm ô tra cứu tài khoản và lọc chờ reset MK) */}
       <Card as="section" className="border border-line-subtle bg-surface-card p-4 shadow-none">
-        <Heading level={2} className="mb-3 text-sm font-bold">Tài khoản hiện có ({students.length})</Heading>
-        {isLoading ? <Text size="sm" tone="muted">Đang tải danh sách sinh viên...</Text> : (
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Heading level={2} className="text-sm font-bold">
+            Tài khoản hiện có ({normalizedQuery || onlyPendingReset ? `${filteredStudents.length}/${students.length}` : students.length})
+          </Heading>
+          <div className="flex flex-wrap items-center gap-2">
+            {(pendingResetCount > 0 || onlyPendingReset) && (
+              <Button
+                type="button"
+                size="sm"
+                variant={onlyPendingReset ? 'primary' : 'outline'}
+                onClick={() => setOnlyPendingReset((v) => !v)}
+              >
+                Chờ reset MK ({pendingResetCount})
+              </Button>
+            )}
+            <div className="w-full sm:w-72">
+              <Input
+                id="stu-search"
+                aria-label="Tra tài khoản sinh viên"
+                placeholder="Tra theo tên, tài khoản, email..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                leftIcon={<Search size={14} />}
+                className="h-9"
+              />
+            </div>
+            {searchQuery && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => setSearchQuery('')}>
+                Xóa
+              </Button>
+            )}
+          </div>
+        </div>
+        {isLoading ? (
+          <Text size="sm" tone="muted">Đang tải danh sách sinh viên...</Text>
+        ) : filteredStudents.length === 0 ? (
+          <Text size="sm" tone="muted">Không tìm thấy tài khoản phù hợp.</Text>
+        ) : (
           <ul className="m-0 list-none space-y-2 p-0">
-            {students.map((stu) => (
+            {filteredStudents.map((stu) => (
               <li key={stu.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-subtle px-3 py-2 text-sm">
                 <span>
                   {stu.fullName} · {stu.username} · {stu.email}
-                  {stu.tempPassword && <> · mk tạm: <code>{stu.tempPassword}</code></>}
                 </span>
                 {/* Hiển thị nhãn nhắc khi có yêu cầu quên mật khẩu đang mở và nút reset về password123. */}
                 <div className="flex flex-wrap items-center gap-2">

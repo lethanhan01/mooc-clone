@@ -122,8 +122,6 @@ export function AppRoutes() {
             <Route path="/teacher/rooms/:roomId/assign" element={<TeacherRoomAssignPage />} />
             <Route path="/teacher/rooms/:roomId/logs" element={<TeacherRoomLogsRedirect />} />
             <Route path="/teacher/students/import" element={<TeacherStudentsImportPage />} />
-            <Route path="/teacher/scores" element={<ScoreSummaryPage />} />
-            <Route path="/teacher/honor-roll" element={<HonorRollPage />} />
             <Route path="/teacher/reports" element={<ReportsPage />} />
           </Route>
 

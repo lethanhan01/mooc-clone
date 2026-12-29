@@ -36,7 +36,8 @@ import { getRoomMonitorAction } from './room-monitor.utils'
  *    phòng đã bắt đầu, kết thúc hoặc bị hủy sẽ ẩn nút chỉnh sửa. Nhật ký phòng tích hợp trong tab Log của `/monitor`.
  */
 export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>) {
-  const monitorAction = getRoomMonitorAction(room.status)
+  const isPractice = String(room.mode || '').toUpperCase() === 'PRACTICE'
+  const monitorAction = isPractice ? null : getRoomMonitorAction(room.status)
   const canEdit = room.status.toUpperCase() === 'WAITING'
 
   return (
@@ -48,7 +49,9 @@ export function TeacherApiRoomCard({ room }: Readonly<{ room: RoomSummaryDto }>)
             <Text className="font-semibold text-fg-primary">{room.roomName}</Text>
             <Badge tone="info" size="sm" className="font-mono">#{room.id}</Badge>
             <Badge tone={room.mode === 'PRACTICE' ? 'info' : 'neutral'} size="sm">{room.mode === 'PRACTICE' ? 'Luyện tập' : 'Thi chính thức'}</Badge>
-            <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status as RoomStatus)}</Badge>
+            {!isPractice ? (
+              <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status as RoomStatus)}</Badge>
+            ) : null}
           </Flex>
           <Text size="xs" tone="muted">
             {room.totalQuestions} câu · Thời lượng: {formatRoomDuration(room.durationSeconds, room.mode)} · {room.participantsCount} thí sinh · Chủ phòng: {room.ownerDisplayName || 'Hệ thống'}

@@ -64,7 +64,7 @@ export const MONITOR_STATUS_TONE: Record<string, Tone> = {
 
 export const ROOM_RESULTS_EXCEL_HEADERS = [
   'STT',
-  'MSSV / Tài khoản',
+  'Tên đăng nhập',
   'Họ và tên',
   'Email',
   'Trạng thái',

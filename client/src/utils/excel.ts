@@ -76,7 +76,7 @@ export async function readExcelMatrix(input: File | ArrayBuffer | Uint8Array): P
 /**
  * Phân tích ma trận dữ liệu Excel danh sách sinh viên (bỏ qua dòng tiêu đề ở chỉ số 0).
  *
- * Yêu cầu 3 cột theo thứ tự: `[MSSV / Tên đăng nhập, Họ và tên, Email]`.
+ * Yêu cầu 3 cột theo thứ tự: `[Tên đăng nhập, Họ và tên, Email]`.
  *
  * @param matrix - Ma trận chuỗi đọc từ `readExcelMatrix()`.
  * @returns Mảng `StudentExcelRow` hợp lệ.
@@ -93,7 +93,7 @@ export function parseStudentExcelMatrix(matrix: string[][]): StudentExcelRow[] {
     const email = rawEmail.trim()
     // `i + 2` tương ứng số dòng thật trong Excel (bỏ dòng tiêu đề + chỉ số Excel bắt đầu từ 1)
     if (!username || !fullName || !email || !email.includes('@')) {
-      throw new Error(`Dòng ${i + 2} trong file Excel thiếu MSSV, họ tên hoặc email hợp lệ (chứa @).`)
+      throw new Error(`Dòng ${i + 2} trong file Excel thiếu tên đăng nhập, họ tên hoặc email hợp lệ (chứa @).`)
     }
     out.push({ username, fullName, email })
   }

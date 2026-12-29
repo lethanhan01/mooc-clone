@@ -12,6 +12,7 @@
 #include "db.h"
 #include "handlers.h"
 #include "server.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -339,35 +340,58 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
 /*   phiên đăng nhập) bằng cách gộp chung vào bảng student_reports.          */
 /* Đầu vào JSON (req): "usernameOrEmail" (tên đăng nhập hoặc email SV).      */
 /* Đầu ra: 1 kèm {"requested": true, "message": "..."}; 0 nếu thiếu khóa.    */
-/* Bảo mật & chống trùng:                                                    */
-/*   - Chỉ ghi dòng nếu khớp đúng tài khoản system_role='STUDENT'.           */
-/*   - Luôn trả thông báo chung dù không tồn tại hay là giáo viên (tránh lộ  */
-/*     danh sách tài khoản hợp lệ).                                          */
-/*   - Điều kiện WHERE NOT EXISTS ngăn spam nhiều dòng mở cho cùng 1 SV.     */
+/* Bảo mật & kiểm tra khớp tài khoản:                                        */
+/*   - Trim khoảng trắng đầu/cuối; tra cứu không phân biệt hoa/thường theo   */
+/*     username hoặc email (COLLATE NOCASE).                                 */
+/*   - Nếu không tìm thấy hoặc không phải tài khoản STUDENT -> trả lỗi (0)   */
+/*     và không ghi dòng nào vào student_reports.                            */
+/*   - Điều kiện WHERE NOT EXISTS ngăn tạo trùng nhiều dòng OPEN cho 1 SV.   */
 /* ------------------------------------------------------------------------- */
 int handle_password_reset_request(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz) {
     (void)cli;
-    const char *key = jstr(req, "usernameOrEmail", "");
-    if (!key[0]) { snprintf(err, err_sz, "Nhập tên đăng nhập hoặc email"); return 0; }
+    const char *raw = jstr(req, "usernameOrEmail", "");
+    while (*raw && isspace((unsigned char)*raw)) raw++;
+    size_t len = strlen(raw);
+    while (len > 0 && isspace((unsigned char)raw[len - 1])) len--;
+    if (len == 0) { snprintf(err, err_sz, "Nhập tên đăng nhập hoặc email"); return 0; }
+    char key[256];
+    if (len >= sizeof(key)) len = sizeof(key) - 1;
+    memcpy(key, raw, len);
+    key[len] = '\0';
 
-    /* Tra cứu không phân biệt hoa/thường theo username hoặc email của STUDENT. */
-    sqlite3_stmt *st = db_prepare("SELECT id, username FROM users WHERE (username=? OR email=?) AND system_role='STUDENT' LIMIT 1;");
+    /* Tra cứu không phân biệt hoa/thường theo username hoặc email. */
+    sqlite3_stmt *st = db_prepare("SELECT id, username, system_role FROM users WHERE username=? OR email=? LIMIT 1;");
     db_set_text(st, 1, key); db_set_text(st, 2, key);
-    int uid = 0; char uname[64] = {0};
-    if (db_next_row(st)) { uid = (int)db_read_int(st, 0); snprintf(uname, sizeof(uname), "%s", db_read_text(st, 1)); }
+    int uid = 0; char uname[64] = {0}; char role[16] = {0};
+    if (db_next_row(st)) {
+        uid = (int)db_read_int(st, 0);
+        snprintf(uname, sizeof(uname), "%s", db_read_text(st, 1));
+        snprintf(role, sizeof(role), "%s", db_read_text(st, 2));
+    }
     db_close_stmt(st);
 
-    /* Chỉ tạo tối đa 1 báo cáo 'PASSWORD_RESET' đang mở (status='OPEN') cho mỗi sinh viên. */
-    if (uid > 0) {
-        char msg[128]; snprintf(msg, sizeof(msg), "Yêu cầu cấp lại mật khẩu (%s)", uname);
-        sqlite3_stmt *ins = db_prepare(
-            "INSERT INTO student_reports (user_id, category, title, content) "
-            "SELECT ?, 'PASSWORD_RESET', 'Quên mật khẩu', ? WHERE NOT EXISTS ("
-            "SELECT 1 FROM student_reports WHERE user_id=? AND category='PASSWORD_RESET' AND status='OPEN');");
-        db_set_int(ins, 1, uid); db_set_text(ins, 2, msg); db_set_int(ins, 3, uid);
-        db_insert_and_close(ins);
+    if (uid <= 0) {
+        snprintf(err, err_sz, "Không tìm thấy tài khoản khớp với tên đăng nhập hoặc email này");
+        return 0;
     }
-    *out = json_pack("{s:b,s:s}", "requested", 1, "message", "Đã gửi yêu cầu tới giáo viên");
+    if (strcmp(role, "STUDENT") != 0) {
+        snprintf(err, err_sz, "Tài khoản giáo viên không hỗ trợ yêu cầu quên mật khẩu");
+        return 0;
+    }
+
+    /* Chỉ tạo tối đa 1 báo cáo 'PASSWORD_RESET' đang mở (status='OPEN') cho mỗi sinh viên. */
+    char msg[128]; snprintf(msg, sizeof(msg), "Yêu cầu cấp lại mật khẩu (%s)", uname);
+    sqlite3_stmt *ins = db_prepare(
+        "INSERT INTO student_reports (user_id, category, title, content) "
+        "SELECT ?, 'PASSWORD_RESET', 'Quên mật khẩu', ? WHERE NOT EXISTS ("
+        "SELECT 1 FROM student_reports WHERE user_id=? AND category='PASSWORD_RESET' AND status='OPEN');");
+    db_set_int(ins, 1, uid); db_set_text(ins, 2, msg); db_set_int(ins, 3, uid);
+    int inserted = db_insert_and_close(ins);
+
+    const char *reply = inserted > 0
+        ? "Đã gửi yêu cầu tới giáo viên"
+        : "Yêu cầu cấp lại mật khẩu đã được gửi trước đó, vui lòng chờ giáo viên xử lý";
+    *out = json_pack("{s:b,s:s}", "requested", 1, "message", reply);
     return *out != NULL;
 }
 

@@ -227,6 +227,7 @@ static json_t *build_room_detail_by_id(int room_id, int include_teacher_data) {
     }
 
     json_t *detail = NULL;
+    int is_practice = 0;
     if (db_next_row(st)) {
         detail = json_object();
         jset_int(detail, "id", db_read_int(st, 0));
@@ -261,7 +262,9 @@ static json_t *build_room_detail_by_id(int room_id, int include_teacher_data) {
         } else {
             jset_str(detail, "bankId", NULL);
         }
-        jset_str(detail, "mode", db_read_text(st, 16));
+        const char *mode_val = db_read_text(st, 16);
+        is_practice = (strcmp(mode_val, "PRACTICE") == 0);
+        jset_str(detail, "mode", mode_val);
         jset_str(detail, "subjectName", db_read_text(st, 17));
         jset_str(detail, "subjectCode", db_read_text(st, 18));
     }
@@ -305,7 +308,7 @@ static json_t *build_room_detail_by_id(int room_id, int include_teacher_data) {
             json_array_append_new(a_students, stu);
         }
         db_close_stmt(m_st);
-        m_rows = build_monitor_rows(room_id);
+        m_rows = is_practice ? json_array() : build_monitor_rows(room_id);
     } else {
         m_rows = json_array();
     }

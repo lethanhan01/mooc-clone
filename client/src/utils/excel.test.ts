@@ -6,7 +6,7 @@
  * 1. Chặn tuyệt đối file `.csv`, file `.txt`, và file văn bản giả mạo đuôi `.xlsx`.
  * 2. Round-trip ghi -> đọc (`buildExcelBuffer` -> `readExcelMatrix`) đối với danh sách sinh viên.
  * 3. Round-trip câu hỏi gồm cả `SINGLE_CHOICE`, `MULTIPLE_CHOICE` và nhãn độ khó tiếng Việt (`Khó`).
- * 4. Báo lỗi rõ ràng thay vì tự điền dữ liệu rác khi thiếu MSSV/email, ít hơn 2 phương án, thiếu đáp án, sai độ khó hoặc trống chủ đề.
+ * 4. Báo lỗi rõ ràng thay vì tự điền dữ liệu rác khi thiếu tên đăng nhập/email, ít hơn 2 phương án, thiếu đáp án, sai độ khó hoặc trống chủ đề.
  * 5. Thu thập ĐẦY ĐỦ tất cả lỗi trên nhiều dòng và phát hiện đáp án đúng trỏ vào ô trống.
  * 6. Round-trip Export -> Import gồm cả câu hỏi 2 phương án và 6 phương án (`A..F`).
  * 7. Kiểm tra trực tiếp cả 3 tệp mẫu thật trong `client/templates/` không có lỗi và đúng dữ liệu nền.
@@ -49,7 +49,7 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
   // Kiểm thử chu trình ghi buffer rồi đọc ngược lại đối với bảng sinh viên
   it('round-trips valid .xlsx student workbook via buildExcelBuffer + readExcelMatrix', async () => {
     const buf = await buildExcelBuffer(
-      ['MSSV / Tên đăng nhập', 'Họ và tên', 'Email'],
+      ['Tên đăng nhập', 'Họ và tên', 'Email'],
       [
         ['20236001', 'Lê Văn C', 'c.lv236001@sis.hust.edu.vn'],
         ['20236002', 'Phạm Thị D', 'd.pt236002@sis.hust.edu.vn'],
@@ -82,18 +82,18 @@ describe('excel utilities (.xlsx only, CSV forbidden)', () => {
     expect(parsed[1].options.filter((o) => o.isCorrect).map((o) => o.position)).toEqual([1, 2])
   })
 
-  // Kiểm thử các ràng buộc validate nghiêm ngặt: thiếu email, thiếu MSSV, <2 phương án, thiếu đáp án, độ khó lạ, trống chủ đề
+  // Kiểm thử các ràng buộc validate nghiêm ngặt: thiếu email, thiếu tên đăng nhập, <2 phương án, thiếu đáp án, độ khó lạ, trống chủ đề
   it('throws clear errors instead of auto-filling invalid student or question rows', () => {
     expect(() =>
       parseStudentExcelMatrix([
-        ['MSSV', 'Họ và tên', 'Email'],
+        ['Tên đăng nhập', 'Họ và tên', 'Email'],
         ['SV001', 'Nguyễn Văn A', ''],
       ])
     ).toThrow(/Dòng 2/)
 
     expect(() =>
       parseStudentExcelMatrix([
-        ['MSSV', 'Họ và tên', 'Email'],
+        ['Tên đăng nhập', 'Họ và tên', 'Email'],
         ['', 'Nguyễn Văn A', 'a@b.c'],
       ])
     ).toThrow(/Dòng 2/)

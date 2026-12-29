@@ -13,6 +13,25 @@
 
 const { contextBridge, ipcRenderer } = require('electron')
 
+/** Loại bỏ tiền tố kỹ thuật do Electron tự gắn khi `ipcRenderer.invoke()` reject. */
+function cleanIpcErrorMessage(err) {
+  const raw = err instanceof Error ? err.message : String(err ?? '')
+  return (
+    raw
+      .replace(/^(?:[A-Za-z]*Error:\s*)?Error invoking remote method '[^']+':\s*/i, '')
+      .replace(/^(?:[A-Za-z]*Error:\s*)+/i, '')
+      .trim() || 'Đã xảy ra lỗi, vui lòng thử lại'
+  )
+}
+
+async function invokeClean(channel, ...args) {
+  try {
+    return await ipcRenderer.invoke(channel, ...args)
+  } catch (err) {
+    throw new Error(cleanIpcErrorMessage(err))
+  }
+}
+
 /**
  * Phơi bày API `window.gatewayApi` cho tầng giao diện React/TypeScript sử dụng.
  *
@@ -34,7 +53,7 @@ contextBridge.exposeInMainWorld('gatewayApi', {
    * @param {object} payload Dữ liệu JSON gửi kèm yêu cầu.
    * @returns {Promise<any>} Promise resolve với JSON phản hồi hoặc reject kèm lỗi.
    */
-  request: (msgType, payload) => ipcRenderer.invoke('gateway:request', msgType, payload),
+  request: (msgType, payload) => invokeClean('gateway:request', msgType, payload),
 
   /**
    * Đăng ký nhận các sự kiện đẩy realtime (`gateway:push`) từ Main Process.
@@ -95,8 +114,8 @@ contextBridge.exposeInMainWorld('gatewayApi', {
   readRoleLog: (role, logKey) => ipcRenderer.sendSync('role-log:read', role, logKey),
 
   /** Lấy địa chỉ/cổng Server C hiện tại và trạng thái kết nối. */
-  getServerConfig: () => ipcRenderer.invoke('server-config:get'),
+  getServerConfig: () => invokeClean('server-config:get'),
 
   /** Đổi địa chỉ/cổng Server C và khởi động lại cầu nối Client Native C. */
-  connectServer: (config) => ipcRenderer.invoke('server-config:connect', config),
+  connectServer: (config) => invokeClean('server-config:connect', config),
 })

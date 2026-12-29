@@ -291,7 +291,9 @@ export default function StudentWaitingRoomPage() {
               </li>
             ) : null}
           </ul>
-          <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status)}</Badge>
+          {!isPractice || (room.status.toUpperCase() !== 'RUNNING' && room.status.toLowerCase() !== 'in_progress') ? (
+            <Badge tone={roomStatusTone(room.status)} size="sm">{roomStatusLabel(room.status)}</Badge>
+          ) : null}
         </Card>
       </aside>
     </div>

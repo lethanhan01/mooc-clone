@@ -519,7 +519,7 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %d", attempt_id);
         return 0;
     }
-    if (cli && cli->user_id > 0 && owner_uid != user_id) {
+    if (user_id <= 0 || owner_uid != user_id) {
         snprintf(err, err_sz, "Bạn không có quyền nộp bài thi của thí sinh khác");
         return 0;
     }
@@ -584,14 +584,26 @@ int handle_attempt_get_result(ClientSession *cli, const json_t *req,
     char role[16] = {0};
     resolve_actor_user(cli, req, &user_id, role, sizeof(role), NULL, 0);
 
-    sqlite3_stmt *st = db_prepare("SELECT user_id FROM exam_attempts WHERE id = ? LIMIT 1;");
+    sqlite3_stmt *st = db_prepare(
+        "SELECT ea.user_id, r.mode FROM exam_attempts ea "
+        "JOIN exam_rooms r ON r.id = ea.room_id WHERE ea.id = ? LIMIT 1;");
     db_set_int(st, 1, attempt_id);
-    int owner_uid = db_get_int_and_close(st);
+    int owner_uid = 0;
+    char mode[16] = {0};
+    if (db_next_row(st)) {
+        owner_uid = (int)db_read_int(st, 0);
+        snprintf(mode, sizeof(mode), "%s", db_read_text(st, 1));
+    }
+    db_close_stmt(st);
     if (owner_uid <= 0) {
         snprintf(err, err_sz, "Không tìm thấy lượt thi với ID: %d", attempt_id);
         return 0;
     }
-    if (cli && cli->user_id > 0 && strcmp(role, "TEACHER") != 0 && owner_uid != user_id) {
+    if (strcmp(role, "TEACHER") == 0 && strcmp(mode, "PRACTICE") == 0) {
+        snprintf(err, err_sz, "Giáo viên không xem điểm hoặc bài làm của phòng luyện tập");
+        return 0;
+    }
+    if (user_id <= 0 || (strcmp(role, "TEACHER") != 0 && owner_uid != user_id)) {
         snprintf(err, err_sz, "Bạn không có quyền xem kết quả bài thi của thí sinh khác");
         return 0;
     }

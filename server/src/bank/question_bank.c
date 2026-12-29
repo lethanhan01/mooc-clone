@@ -407,7 +407,7 @@ int handle_question_import(ClientSession *cli, const json_t *req,
 /* ---------------------------------------------------------------------------- */
 int handle_question_query(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
-    (void)cli;
+    if (!require_teacher(cli, req, NULL, err, err_sz, NULL)) return 0;
     int qid = jint(req, "questionId", 0);
     int bank_id = jint(req, "bankId", 0);
 
