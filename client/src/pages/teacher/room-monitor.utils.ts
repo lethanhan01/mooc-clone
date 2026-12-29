@@ -204,6 +204,53 @@ export function filterRoomMonitorRows(
   })
 }
 
+/** Một cột trên biểu đồ phổ số câu đúng (hỗ trợ cả cột 1 giá trị lẫn cột gộp khoảng). */
+export interface ScoreBucket {
+  label: string
+  min: number
+  max: number
+  count: number
+}
+
+/** Số cột tối đa trên biểu đồ phổ điểm. */
+export const MAX_SCORE_BUCKETS = 15
+
+/** Kiểm tra bài làm đã được chốt điểm (`SUBMITTED`, `AUTO_SUBMITTED`, `ABANDONED`). */
+export function isGradedMonitorRow(row: UnifiedMonitorRow): boolean {
+  return row.status === 'SUBMITTED' || row.status === 'AUTO_SUBMITTED' || row.status === 'ABANDONED'
+}
+
+/**
+ * Gom các bài đã chấm theo **số câu đúng** từ `0` đến `maxQ`.
+ * Nếu `maxQ + 1 > 15` sẽ tự động chia đều liên tiếp thành đúng **15 cột** (không hở, không chồng).
+ */
+export function buildCorrectCountBuckets(rows: UnifiedMonitorRow[], totalQuestions = 0): ScoreBucket[] {
+  const graded = rows.filter(isGradedMonitorRow)
+  const maxQ = Math.max(0, totalQuestions, ...graded.map((r) => r.correctCount))
+  const totalValues = maxQ + 1
+  const bucketCount = Math.min(MAX_SCORE_BUCKETS, totalValues)
+
+  const buckets: ScoreBucket[] = Array.from({ length: bucketCount }, (_, i) => {
+    const min = Math.floor((i * totalValues) / bucketCount)
+    const max = Math.floor(((i + 1) * totalValues) / bucketCount) - 1
+    return {
+      label: min === max ? String(min) : `${min}–${max}`,
+      min,
+      max,
+      count: 0,
+    }
+  })
+
+  for (const r of graded) {
+    const correct = Number.isFinite(r.correctCount)
+      ? Math.max(0, Math.min(maxQ, Math.floor(r.correctCount)))
+      : 0
+    const idx = buckets.findIndex((b) => correct >= b.min && correct <= b.max)
+    if (idx >= 0) buckets[idx].count += 1
+  }
+  return buckets
+}
+
 /**
  * Chuyển danh sách dòng hợp nhất thành ma trận 11 cột cho tệp Excel `.xlsx` (giữ kiểu số ở cột điểm và tỉ lệ).
  */

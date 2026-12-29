@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  buildCorrectCountBuckets,
   buildRoomResultsExcelRows,
   filterRoomMonitorRows,
   getRoomMonitorAction,
@@ -210,5 +211,46 @@ describe('room-monitor.utils', () => {
     expect(excelRows[0][8]).toBe(8.26)
     expect(excelRows[0][9]).toBe(80)
     expect(excelRows[0][10]).toBe('')
+  })
+
+  it('buildCorrectCountBuckets groups graded attempts from 0 to totalQuestions and skips ungraded rows', () => {
+    const rows = mergeRoomMonitorRows(
+      [],
+      [
+        { userId: 1, username: 'sv1', displayName: 'A', email: '', attemptId: 1, status: 'ABANDONED', totalQuestions: 5, answeredCount: 0, correctCount: 0, wrongCount: 0, score10: 0, correctPercent: 0, submittedAt: null },
+        { userId: 2, username: 'sv2', displayName: 'B', email: '', attemptId: 2, status: 'SUBMITTED', totalQuestions: 5, answeredCount: 5, correctCount: 2, wrongCount: 3, score10: 4, correctPercent: 40, submittedAt: null },
+        { userId: 3, username: 'sv3', displayName: 'C', email: '', attemptId: 3, status: 'AUTO_SUBMITTED', totalQuestions: 5, answeredCount: 5, correctCount: 4, wrongCount: 1, score10: 8, correctPercent: 80, submittedAt: null },
+        { userId: 4, username: 'sv4', displayName: 'D', email: '', attemptId: 4, status: 'SUBMITTED', totalQuestions: 5, answeredCount: 5, correctCount: 4, wrongCount: 1, score10: 8, correctPercent: 80, submittedAt: null },
+        { userId: 5, username: 'sv5', displayName: 'E', email: '', attemptId: 5, status: 'SUBMITTED', totalQuestions: 5, answeredCount: 5, correctCount: 5, wrongCount: 0, score10: 10, correctPercent: 100, submittedAt: null },
+        { userId: 6, username: 'sv6', displayName: 'F', email: '', attemptId: 6, status: 'IN_PROGRESS', totalQuestions: 5, answeredCount: 3, correctCount: 2, wrongCount: 1, score10: 0, correctPercent: 0, submittedAt: null },
+        { userId: 7, username: 'sv7', displayName: 'G', email: '', attemptId: null, status: 'NOT_STARTED', totalQuestions: 5, answeredCount: 0, correctCount: 0, wrongCount: 0, score10: 0, correctPercent: 0, submittedAt: null },
+      ],
+      undefined,
+      5
+    )
+
+    expect(buildCorrectCountBuckets(rows, 5)).toEqual([
+      { label: '0', min: 0, max: 0, count: 1 },
+      { label: '1', min: 1, max: 1, count: 0 },
+      { label: '2', min: 2, max: 2, count: 1 },
+      { label: '3', min: 3, max: 3, count: 0 },
+      { label: '4', min: 4, max: 4, count: 2 },
+      { label: '5', min: 5, max: 5, count: 1 },
+    ])
+
+    // Đề lớn (29 câu -> 30 giá trị 0..29) tự chia đều đúng 15 cột (mỗi cột 2 giá trị).
+    const largeRows = mergeRoomMonitorRows(
+      [],
+      [
+        { userId: 1, username: 'sv1', displayName: 'A', email: '', attemptId: 1, status: 'SUBMITTED', totalQuestions: 29, answeredCount: 29, correctCount: 0, wrongCount: 29, score10: 0, correctPercent: 0, submittedAt: null },
+        { userId: 2, username: 'sv2', displayName: 'B', email: '', attemptId: 2, status: 'SUBMITTED', totalQuestions: 29, answeredCount: 29, correctCount: 29, wrongCount: 0, score10: 10, correctPercent: 100, submittedAt: null },
+      ],
+      undefined,
+      29
+    )
+    const largeBuckets = buildCorrectCountBuckets(largeRows, 29)
+    expect(largeBuckets).toHaveLength(15)
+    expect(largeBuckets[0]).toEqual({ label: '0–1', min: 0, max: 1, count: 1 })
+    expect(largeBuckets[14]).toEqual({ label: '28–29', min: 28, max: 29, count: 1 })
   })
 })

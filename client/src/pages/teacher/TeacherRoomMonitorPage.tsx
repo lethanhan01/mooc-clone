@@ -35,11 +35,13 @@ import { downloadExcelFile } from '@/utils/excel'
 import { formatDateTime } from '@/utils/date'
 import { formatRoomDuration, roomStatusLabel, roomStatusTone } from '@/utils/room-status'
 import { toast } from '@/utils/toast'
+import { ScoreDistributionChart } from './ScoreDistributionChart'
 import { TeacherRoomLogsPanel } from './TeacherRoomLogsPanel'
 import { TeacherRoomMonitorTable } from './TeacherRoomMonitorTable'
 import {
   buildRoomResultsExcelRows,
   filterRoomMonitorRows,
+  isGradedMonitorRow,
   mergeRoomMonitorRows,
   ROOM_RESULTS_EXCEL_COL_WIDTHS,
   ROOM_RESULTS_EXCEL_HEADERS,
@@ -112,6 +114,10 @@ export default function TeacherRoomMonitorPage() {
   const filteredRows = useMemo(
     () => filterRoomMonitorRows(mergedRows, statusFilter, query),
     [mergedRows, statusFilter, query]
+  )
+  const hasGradedRows = useMemo(
+    () => mergedRows.some(isGradedMonitorRow),
+    [mergedRows]
   )
 
   if (isRoomLoading || isResultsLoading) {
@@ -256,15 +262,20 @@ export default function TeacherRoomMonitorPage() {
       {activeTab === 'logs' ? (
         <TeacherRoomLogsPanel roomId={room.id} refreshSignal={logRefreshSignal} />
       ) : (
-        <TeacherRoomMonitorTable
-          roomId={room.id}
-          rows={filteredRows}
-          totalCount={mergedRows.length}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
-          query={query}
-          onQueryChange={setQuery}
-        />
+        <div className="space-y-6">
+          {!isResultsError && (isEnded || hasGradedRows) ? (
+            <ScoreDistributionChart rows={mergedRows} totalQuestions={totalQ} />
+          ) : null}
+          <TeacherRoomMonitorTable
+            roomId={room.id}
+            rows={filteredRows}
+            totalCount={mergedRows.length}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            query={query}
+            onQueryChange={setQuery}
+          />
+        </div>
       )}
     </div>
   )

@@ -12,6 +12,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import TeacherRoomMonitorPage from './TeacherRoomMonitorPage'
 import type { RoomDetailResponse, RoomLogsTextResponse, RoomResultsResponse } from '@/types'
 
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+}
+
 const mockRefetchRoom = vi.fn()
 const mockRefetchResults = vi.fn()
 const mockGetRoomLogsText = vi.fn<(roomId: number | string, afterId?: number) => Promise<RoomLogsTextResponse>>()
@@ -169,5 +177,30 @@ describe('TeacherRoomMonitorPage query sync, error resilience & Log tab integrat
     await waitFor(() => {
       expect(mockGetRoomLogsText).toHaveBeenNthCalledWith(2, 42, 0)
     })
+  })
+
+  it('renders connected correct-count distribution chart and summary bands on ended room', () => {
+    mockRoomQueryState = { data: makeRoom('ENDED'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = {
+      data: {
+        rows: [
+          { userId: 1, username: 'sv01', displayName: 'An', email: '', attemptId: 1, status: 'SUBMITTED', totalQuestions: 10, answeredCount: 10, correctCount: 9, wrongCount: 1, score10: 9, correctPercent: 90, submittedAt: null },
+          { userId: 2, username: 'sv02', displayName: 'Binh', email: '', attemptId: 2, status: 'AUTO_SUBMITTED', totalQuestions: 10, answeredCount: 10, correctCount: 5, wrongCount: 5, score10: 5, correctPercent: 50, submittedAt: null },
+        ],
+        summary: { submittedCount: 2, totalStudents: 2, averageScore10: 7, highestScore10: 9, passRate: 100 },
+      },
+      isLoading: false,
+      isError: false,
+      refetch: mockRefetchResults,
+    }
+
+    renderPage()
+
+    expect(screen.getByText('Phổ điểm theo số câu đúng')).toBeTruthy()
+    expect(screen.getByText('Đã chấm: 2 bài · Số câu đúng (0–10, 11 cột)')).toBeTruthy()
+    expect(screen.getByLabelText('Biểu đồ phổ điểm theo số câu đúng')).toBeTruthy()
+    expect(screen.getByText('Dưới 5đ: 0 thí sinh')).toBeTruthy()
+    expect(screen.getByText('Từ 5–<8đ: 1 thí sinh')).toBeTruthy()
+    expect(screen.getByText('Từ 8–10đ: 1 thí sinh')).toBeTruthy()
   })
 })
