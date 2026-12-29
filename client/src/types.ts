@@ -62,7 +62,7 @@ export interface AuthResponse {
 }
 /** Bản ghi tài khoản sinh viên hiển thị ở màn hình quản trị/import sinh viên (kèm mật khẩu tạm `tempPassword` khi mới tạo). */
 export interface StudentAccountDto {
-  id: number; username: string; fullName: string; displayName: string; email: string; status: string; tempPassword: string; createdAt: string
+  id: number; username: string; fullName: string; email: string; status: string; tempPassword: string; createdAt: string
 }
 /** Kết quả import hàng loạt tài khoản sinh viên từ file Excel. */
 export interface ImportStudentsResponse { createdCount: number; skippedCount: number; students: StudentAccountDto[] }
@@ -130,8 +130,8 @@ export interface QuestionBankDto {
 }
 /** Payload tạo ngân hàng câu hỏi mới cho một môn học. */
 export interface CreateBankRequest { subjectId: number; description?: string }
-/** Payload cập nhật mô tả/tên môn của ngân hàng câu hỏi. */
-export interface UpdateBankRequest { id: number; subjectName?: string; description?: string }
+/** Payload cập nhật mô tả của ngân hàng câu hỏi. */
+export interface UpdateBankRequest { id: number; description?: string }
 /** Kết quả sau khi import hàng loạt câu hỏi vào ngân hàng. */
 export interface ImportQuestionsResponse { importedCount: number; skippedCount: number }
 /** Thông tin một lỗi dữ liệu theo số dòng Excel (đánh số bắt đầu từ dòng 2 vì dòng 1 là tiêu đề). */

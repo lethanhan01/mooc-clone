@@ -24,8 +24,8 @@
 /* Ánh xạ cột SELECT:                                                        */
 /*   0=id, 1=username, 2=display_name, 3=email, 4=status, 5=temp_password,   */
 /*   6=created_at.                                                           */
-/* Lưu ý tương thích frontend: Cột display_name được xuất thành cả hai khóa  */
-/*   "fullName" lẫn "displayName". tempPassword là mật khẩu tạm phục vụ demo.*/
+/* Lưu ý tương thích frontend: Cột display_name được xuất qua khóa "fullName". */
+/*   tempPassword là mật khẩu tạm phục vụ demo.                              */
 /* ------------------------------------------------------------------------- */
 static json_t *build_students_array(void) {
     json_t *arr = json_array();
@@ -40,7 +40,6 @@ static json_t *build_students_array(void) {
         jset_int(item, "id", db_read_int(st, 0));
         jset_str(item, "username", db_read_text(st, 1));
         jset_str(item, "fullName", name);
-        jset_str(item, "displayName", name);
         jset_str(item, "email", db_read_text(st, 3));
         jset_str(item, "status", db_read_text(st, 4));
         jset_str(item, "tempPassword", db_read_text(st, 5));
@@ -318,7 +317,7 @@ int handle_student_admin(ClientSession *cli, const json_t *req,
         char meta[192];
         snprintf(meta, sizeof(meta), "roomId=%d mode=%s assigned=%d created=%d",
                  room_id, action, assigned_cnt, created_cnt);
-        log_activity(teacher_id, "ROOM_ASSIGN", room_id, 0, ip, meta);
+        log_activity(teacher_id, "ROOM_ASSIGN", room_id, ip, meta);
 
         *out = json_object();
         /* jset_obj chuyển quyền sở hữu assigned_ids sang *out. */

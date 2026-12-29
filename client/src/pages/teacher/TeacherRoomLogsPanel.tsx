@@ -7,14 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PlainTextLogViewer } from '@/components/shared/PlainTextLogViewer'
 import { roomService } from '@/api'
-import {
-  downloadTextFile,
-  extractRoomLogChunk,
-  filterLogLines,
-  LOG_FILTER_OPTIONS,
-  prependNewLogChunk,
-  type LogFilterGroup,
-} from './room-logs.utils'
+import { downloadTextFile, formatLogLineToVnTime, hasExactLogToken } from '@/utils/student-exam-log'
 
 export interface TeacherRoomLogsPanelProps {
   roomId: number
@@ -32,20 +25,21 @@ export function TeacherRoomLogsPanel({
   const [isInitialLoading, setIsInitialLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [group, setGroup] = useState<LogFilterGroup>('all')
 
   const runIdRef = useRef(0)
   const inFlightRunIdRef = useRef(0)
   const prevRefreshSignalRef = useRef(refreshSignal)
 
+  // shortcut: tải toàn bộ server.log theo batch rồi lọc ở client, chuyển lọc roomId lên server nếu server.log lớn hơn vài chục MB
   const loadLogs = useCallback(async (targetRoomId: number, runId: number) => {
     if (!Number.isInteger(targetRoomId) || targetRoomId <= 0) return
     if (inFlightRunIdRef.current === runId) return
     inFlightRunIdRef.current = runId
 
     try {
+      const roomToken = `roomId=${targetRoomId}`
       let cursor = 0
-      let collected: string[] = []
+      const collected: string[] = []
       while (runIdRef.current === runId) {
         const res = await roomService.getRoomLogsText(targetRoomId, cursor)
         if (runIdRef.current !== runId) return
@@ -53,10 +47,11 @@ export function TeacherRoomLogsPanel({
         if (typeof res.text !== 'string' || (res.count > 0 && res.text.length === 0)) {
           throw new Error('Dữ liệu nhật ký từ máy chủ không hợp lệ')
         }
-        if (res.count > 0) {
-          const roomChunk = extractRoomLogChunk(res.text, targetRoomId)
-          if (roomChunk.length > 0) {
-            collected = prependNewLogChunk(collected, roomChunk)
+        if (res.count > 0 && res.text.length > 0) {
+          for (const line of res.text.split(/\r?\n/)) {
+            if (line.length > 0 && hasExactLogToken(line, roomToken)) {
+              collected.push(formatLogLineToVnTime(line))
+            }
           }
         }
         // Dừng khi hết dữ liệu hoặc server không tăng được cursor (chặn lặp vô hạn)
@@ -64,6 +59,7 @@ export function TeacherRoomLogsPanel({
         cursor = res.lastId
       }
       if (runIdRef.current !== runId) return
+      collected.reverse()
       setErrorMessage(null)
       setLines(collected)
     } catch (err) {
@@ -102,7 +98,10 @@ export function TeacherRoomLogsPanel({
     void loadLogs(roomId, runIdRef.current)
   }, [refreshSignal, roomId, loadLogs])
 
-  const filteredLines = useMemo(() => filterLogLines(lines, group, query), [lines, group, query])
+  const filteredLines = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q ? lines.filter((line) => line.toLowerCase().includes(q)) : lines
+  }, [lines, query])
   const filteredText = useMemo(() => filteredLines.join('\n'), [filteredLines])
 
   function handleDownloadTxt() {
@@ -117,9 +116,6 @@ export function TeacherRoomLogsPanel({
       searchPlaceholder="Lọc theo tên SV, IP, sự kiện, chi tiết..."
       query={query}
       onQueryChange={setQuery}
-      filterGroup={group}
-      onFilterGroupChange={(v) => setGroup(v as LogFilterGroup)}
-      filterOptions={LOG_FILTER_OPTIONS}
       totalCount={lines.length}
       filteredCount={filteredLines.length}
       filteredText={filteredText}

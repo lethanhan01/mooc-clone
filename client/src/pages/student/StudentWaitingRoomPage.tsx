@@ -8,14 +8,14 @@
  *
  * Luồng giao tiếp & trạng thái:
  * - Query sử dụng:
- *   1. `useRoomDetailQuery(roomId, { polling: true })`: tải chi tiết phòng và poll thích nghi
- *      (2 giây khi `WAITING`, 3 giây khi `RUNNING`) để tự động chuyển nút khi phòng mở/đóng.
+ *   1. `useRoomDetailQuery(roomId, { polling: true })`: tải chi tiết phòng và poll nền 20s
+ *      khi phòng chưa kết thúc (`WAITING`/`RUNNING`) để tự động chuyển nút khi phòng mở/đóng.
  *   2. `useAcademicCatalogQuery()`: tra cứu thông tin môn học theo `room.subjectId`.
  *   3. `useMyAttemptsQuery()`: kiểm tra học sinh đã có lượt làm trong phòng này chưa (`existingAttempt`).
  * - Mutation sử dụng:
  *   1. `useJoinRoomMutation()`: tự động ghi danh khi học sinh bấm bắt đầu làm bài (`ROOM_JOIN_REQ` `0x14`).
  *   2. `useStartAttemptMutation()`: khởi tạo hoặc tiếp tục lượt thi (`EXAM_START_REQ` `0x20`).
- * - Sự kiện realtime (`gatewayClient.onBroadcast`): lắng nghe `EXAM_STARTED` và `ROOM_OPENED`
+ * - Sự kiện realtime (`gatewayClient.onBroadcast`): lắng nghe `EXAM_STARTED` và `SERVER_RECONNECTED`
  *   của đúng phòng để hiện thông báo ngay và làm mới query `queryKeys.rooms.detail(roomId)`.
  * - Lưu ý thực tế mã nguồn: trang hiện **không** dùng `setInterval` để hiển thị đồng hồ đếm ngược từng giây;
  *   việc cập nhật trạng thái mở/đóng phòng dựa vào broadcast mở phòng và adaptive polling của `useRoomDetailQuery`.
@@ -60,7 +60,7 @@ export default function StudentWaitingRoomPage() {
   const queryClient = useQueryClient()
   // Dùng `username` hiện tại để gửi heartbeat nếu thí sinh đã ghi danh phòng EXAM
   const currentUsername = useAuthStore((s) => s.user?.username ?? '')
-  // Query chi tiết phòng kèm adaptive polling (2s ở WAITING, 3s ở RUNNING)
+  // Query chi tiết phòng kèm polling nền 20s khi phòng chưa kết thúc
   const { data: room, isLoading } = useRoomDetailQuery(roomId, { polling: true })
   const { data: catalog } = useAcademicCatalogQuery()
   const { data: myAttempts } = useMyAttemptsQuery()
@@ -81,7 +81,7 @@ export default function StudentWaitingRoomPage() {
     return () => window.clearInterval(id)
   }, [canPing, room?.id, numericRoomId])
 
-  // Effect lắng nghe broadcast realtime từ server C khi phòng mở theo lịch hoặc giáo viên bấm bắt đầu
+  // Effect lắng nghe broadcast realtime từ server C khi phòng mở theo lịch hoặc khôi phục kết nối
   useEffect(() => {
     const targetId = room?.id ?? numericRoomId
     // Bỏ qua nếu chưa xác định được ID phòng số nguyên dương hợp lệ
@@ -89,13 +89,20 @@ export default function StudentWaitingRoomPage() {
     return gatewayClient.onBroadcast((raw) => {
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; roomId?: number }
-      // Khi nhận `EXAM_STARTED` hoặc `ROOM_OPENED` cho đúng phòng -> báo toast và invalidate cache phòng
-      if ((ev.eventType === 'EXAM_STARTED' || ev.eventType === 'ROOM_OPENED') && Number(ev.roomId) === targetId) {
+      // Khi nhận `EXAM_STARTED` cho đúng phòng -> báo toast và invalidate cache phòng
+      if (ev.eventType === 'EXAM_STARTED' && Number(ev.roomId) === targetId) {
         toast.info('Phòng thi đã mở theo lịch! Bạn có thể bắt đầu làm bài ngay.')
+        void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.detail(roomId) })
+        return
+      }
+      if (ev.eventType === 'SERVER_RECONNECTED') {
+        if (canPing) {
+          void roomService.heartbeat(targetId).catch(() => {})
+        }
         void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.detail(roomId) })
       }
     })
-  }, [room?.id, numericRoomId, roomId, queryClient])
+  }, [room?.id, numericRoomId, roomId, canPing, queryClient])
 
   // Trạng thái đang tải hoặc không tìm thấy phòng thi
   if (isLoading) return <PageStateCard message="Đang tải thông tin phòng thi..." backTo="/student/dashboard" backLabel="Quay lại" />

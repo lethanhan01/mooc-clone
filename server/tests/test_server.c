@@ -868,7 +868,7 @@ static void test_business_modules_and_timer(void) {
             char off_meta[64];
             snprintf(off_meta, sizeof(off_meta), "roomId=%d", eq06_id);
             presence_touch(eq06_id, student_cli.user_id, "OFFLINE", "127.0.0.1");
-            log_activity(student_cli.user_id, "OFFLINE", eq06_id, eq_aid, "127.0.0.1", off_meta);
+            log_activity(student_cli.user_id, "OFFLINE", eq06_id, "127.0.0.1", off_meta);
             json_t *greq = json_pack("{s:i}", "attemptId", eq_aid);
             json_t *gout = NULL;
             ASSERT_TRUE(handle_attempt_get_result(&student_cli, greq, &gout, err, sizeof(err)) == 1, "resume after offline");
@@ -2615,12 +2615,12 @@ static void test_audit_logs_text_incremental_and_index(void) {
 
     /* 3. Ghi 5 dòng log gồm 1 dòng chứa ký tự \r và \n trong metadata, kiểm tra mốc giờ ISO+07:00 có ms */
     time_t log_before = time(NULL);
-    log_activity(student_uid, "JOIN_ROOM", rid, 0, "10.0.0.1:1001", "step=1");
+    log_activity(student_uid, "JOIN_ROOM", rid, "10.0.0.1:1001", "step=1");
     time_t log_after = time(NULL);
-    log_activity(student_uid, "START_EXAM", rid, 0, "10.0.0.1:1001", "step=2");
-    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "q=1");
-    log_activity(student_uid, "TAB_SWITCH", rid, 0, "10.0.0.1:1001", "count=1");
-    log_activity(student_uid, "SUBMIT_EXAM", rid, 0, "10.0.0.1:1001", "line1\r\nline2");
+    log_activity(student_uid, "START_EXAM", rid, "10.0.0.1:1001", "step=2");
+    log_activity(student_uid, "ANSWER_CHANGE", rid, "10.0.0.1:1001", "q=1");
+    log_activity(student_uid, "TAB_SWITCH", rid, "10.0.0.1:1001", "count=1");
+    log_activity(student_uid, "SUBMIT_EXAM", rid, "10.0.0.1:1001", "line1\r\nline2");
 
     /* 4. Batch 1: afterId=teacher_offset, limit=2 -> 2 dòng, hasMore=true */
     req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
@@ -2712,8 +2712,8 @@ static void test_audit_logs_text_incremental_and_index(void) {
     char long_vn_meta[560];
     memset(long_vn_meta, 'a', 509);
     memcpy(long_vn_meta + 509, "ệ", 4);
-    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", long_vn_meta);
-    log_activity(student_uid, "ANSWER_CHANGE", rid, 0, "10.0.0.1:1001", "ctrl\x01\x07ok");
+    log_activity(student_uid, "ANSWER_CHANGE", rid, "10.0.0.1:1001", long_vn_meta);
+    log_activity(student_uid, "ANSWER_CHANGE", rid, "10.0.0.1:1001", "ctrl\x01\x07ok");
 
     req = json_pack("{s:s, s:i, s:s, s:i, s:i}",
                     "action", "logs", "roomId", rid, "format", "text", "afterId", last_id_3, "limit", 10);
@@ -2832,6 +2832,176 @@ static void test_operational_error_logs(void) {
     printf("[PASS] test_operational_error_logs\n");
 }
 
+/* Kiểm tra broadcast_all lọc đúng vai trò: sự kiện giám sát chỉ tới TEACHER, EXAM_ENDED tới cả 2. */
+static void test_broadcast_role_filtering(void) {
+    int t_sv[2];
+    int s_sv[2];
+    ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, t_sv) == 0, "socketpair teacher");
+    ASSERT_TRUE(socketpair(AF_UNIX, SOCK_STREAM, 0, s_sv) == 0, "socketpair student");
+
+    pthread_mutex_lock(&g_clients_mutex);
+    memset(&g_clients[0], 0, sizeof(g_clients[0]));
+    memset(&g_clients[1], 0, sizeof(g_clients[1]));
+    pthread_mutex_init(&g_clients[0].send_lock, NULL);
+    pthread_mutex_init(&g_clients[1].send_lock, NULL);
+    g_clients[0].active = 1;
+    g_clients[0].fd = t_sv[0];
+    g_clients[0].user_id = 1;
+    snprintf(g_clients[0].role, sizeof(g_clients[0].role), "TEACHER");
+    g_clients[1].active = 1;
+    g_clients[1].fd = s_sv[0];
+    g_clients[1].user_id = 2;
+    snprintf(g_clients[1].role, sizeof(g_clients[1].role), "STUDENT");
+    pthread_mutex_unlock(&g_clients_mutex);
+
+    /* 1. STUDENT_SUBMITTED chỉ tới TEACHER, không gửi tới STUDENT */
+    broadcast_all(json_pack("{s:s, s:i}", "eventType", "STUDENT_SUBMITTED", "roomId", 7));
+    int flen = 0;
+    char *t_msg = recv_frame(t_sv[1], &flen);
+    ASSERT_TRUE(t_msg != NULL && strstr(t_msg, "STUDENT_SUBMITTED") != NULL,
+                "teacher receives STUDENT_SUBMITTED");
+    free(t_msg);
+    char peek_buf[8];
+    errno = 0;
+    ssize_t s_peek = recv(s_sv[1], peek_buf, sizeof(peek_buf), MSG_DONTWAIT);
+    ASSERT_TRUE(s_peek < 0 && (errno == EAGAIN || errno == EWOULDBLOCK),
+                "student does not receive STUDENT_SUBMITTED");
+
+    /* 2. TAB_SWITCH chỉ tới TEACHER, không gửi tới STUDENT */
+    broadcast_all(json_pack("{s:s, s:i}", "eventType", "TAB_SWITCH", "roomId", 7));
+    t_msg = recv_frame(t_sv[1], &flen);
+    ASSERT_TRUE(t_msg != NULL && strstr(t_msg, "TAB_SWITCH") != NULL,
+                "teacher receives TAB_SWITCH");
+    free(t_msg);
+    errno = 0;
+    s_peek = recv(s_sv[1], peek_buf, sizeof(peek_buf), MSG_DONTWAIT);
+    ASSERT_TRUE(s_peek < 0 && (errno == EAGAIN || errno == EWOULDBLOCK),
+                "student does not receive TAB_SWITCH");
+
+    /* 3. EXAM_ENDED gửi tới cả TEACHER và STUDENT */
+    broadcast_all(json_pack("{s:s, s:i}", "eventType", "EXAM_ENDED", "roomId", 7));
+    t_msg = recv_frame(t_sv[1], &flen);
+    ASSERT_TRUE(t_msg != NULL && strstr(t_msg, "EXAM_ENDED") != NULL,
+                "teacher receives EXAM_ENDED");
+    free(t_msg);
+    char *s_msg = recv_frame(s_sv[1], &flen);
+    ASSERT_TRUE(s_msg != NULL && strstr(s_msg, "EXAM_ENDED") != NULL,
+                "student receives EXAM_ENDED");
+    free(s_msg);
+
+    pthread_mutex_lock(&g_clients_mutex);
+    g_clients[0].active = 0;
+    g_clients[0].fd = -1;
+    g_clients[1].active = 0;
+    g_clients[1].fd = -1;
+    pthread_mutex_destroy(&g_clients[0].send_lock);
+    pthread_mutex_destroy(&g_clients[1].send_lock);
+    pthread_mutex_unlock(&g_clients_mutex);
+
+    close(t_sv[0]);
+    close(t_sv[1]);
+    close(s_sv[0]);
+    close(s_sv[1]);
+
+    g_pass++;
+    printf("[PASS] test_broadcast_role_filtering\n");
+}
+
+/* Kiểm tra ROOM_LIST_REQ (detail=true) ẩn monitorRows/assignedStudents với STUDENT nhưng giữ cho TEACHER. */
+static void test_room_detail_hides_monitor_for_student(void) {
+    const char *tmp_db = "/tmp/mooc_test_detail_student_filter.db";
+    cleanup_tmp_db(tmp_db);
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init student detail filter");
+
+    ClientSession tcli;
+    ClientSession scli;
+    init_client(&tcli);
+    init_client(&scli);
+    char err[256] = {0};
+    json_t *req = NULL;
+    json_t *out = NULL;
+
+    req = json_pack("{s:s, s:s}", "usernameOrEmail", "admin", "password", "admin");
+    ASSERT_TRUE(handle_auth_login(&tcli, req, &out, err, sizeof(err)) == 1, "login teacher");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s, s:s}",
+                    "username", "sv_det1", "email", "sv_det1@mooc.local",
+                    "password", "pass123", "displayName", "SV Detail 1");
+    ASSERT_TRUE(handle_auth_register(&scli, req, &out, err, sizeof(err)) == 1, "register student");
+    int suid = jint(out, "id", 0);
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:s, s:s, s:s}", "action", "create-subject", "code", "DF1", "name", "Detail Filter");
+    ASSERT_TRUE(handle_bank_mutate(&tcli, req, &out, err, sizeof(err)) == 1, "create subject");
+    int bid = jint(out, "bankId", 0);
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:{s:i,s:s,s:s,s:s,s:s,s:[{s:s,s:b},{s:s,s:b}]}}",
+                    "question", "bankId", bid, "topic", "TCP", "difficulty", "EASY",
+                    "questionType", "SINGLE_CHOICE", "content", "Q1",
+                    "options", "content", "A", "isCorrect", 1, "content", "B", "isCorrect", 0);
+    ASSERT_TRUE(handle_question_create(&tcli, req, &out, err, sizeof(err)) == 1, "create q1");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    char s_iso[32];
+    char e_iso[32];
+    make_future_window(600, s_iso, sizeof(s_iso), e_iso, sizeof(e_iso));
+    req = json_pack("{s:s, s:i, s:i, s:i, s:[i], s:s, s:s}",
+                    "name", "Detail Filter Room", "bankId", bid, "totalQuestions", 1,
+                    "durationSeconds", 600, "assignedStudentIds", suid,
+                    "startsAt", s_iso, "endsAt", e_iso);
+    ASSERT_TRUE(handle_room_create_or_update(&tcli, req, &out, err, sizeof(err)) == 1, "create room");
+    int rid = jint(out, "id", 0);
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    req = json_pack("{s:i}", "roomId", rid);
+    ASSERT_TRUE(handle_room_join_or_leave(&scli, req, &out, err, sizeof(err)) == 1, "student joins room");
+    json_decref(req);
+    json_decref(out);
+    out = NULL;
+
+    /* Sinh viên nhận participantUsernames nhưng monitorRows/assignedStudents rỗng */
+    req = json_pack("{s:i, s:b}", "roomId", rid, "detail", 1);
+    ASSERT_TRUE(handle_room_list(&scli, req, &out, err, sizeof(err)) == 1, "student detail ok");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "participantUsernames")) == 1,
+                "student keeps participantUsernames");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "monitorRows")) == 0,
+                "student monitorRows is empty");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "assignedStudents")) == 0,
+                "student assignedStudents is empty");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "assignedStudentIds")) == 0,
+                "student assignedStudentIds is empty");
+    json_decref(out);
+    out = NULL;
+
+    /* Giáo viên vẫn nhận đầy đủ monitorRows và assignedStudents */
+    ASSERT_TRUE(handle_room_list(&tcli, req, &out, err, sizeof(err)) == 1, "teacher detail ok");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "monitorRows")) == 1,
+                "teacher keeps monitorRows");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "assignedStudents")) == 1,
+                "teacher keeps assignedStudents");
+    ASSERT_TRUE(json_array_size(json_object_get(out, "assignedStudentIds")) == 1,
+                "teacher keeps assignedStudentIds");
+    json_decref(req);
+    json_decref(out);
+
+    db_close();
+    cleanup_tmp_db(tmp_db);
+    g_pass++;
+    printf("[PASS] test_room_detail_hides_monitor_for_student\n");
+}
+
 /* ---------------------------------------------------------------------------- */
 /* Hàm: main                                                                    */
 /* Mục đích: Điểm vào chương trình unit_tests; chạy tuần tự toàn bộ suite       */
@@ -2856,6 +3026,8 @@ int main(void) {
     test_room_end_grading_all_cases();
     test_seed_sql_integrity();
     test_operational_error_logs();
+    test_broadcast_role_filtering();
+    test_room_detail_hides_monitor_for_student();
     printf("All %d server test suites passed.\n", g_pass);
     return 0;
 }

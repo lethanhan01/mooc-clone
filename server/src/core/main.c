@@ -59,7 +59,6 @@ static void reset_client_slot(ClientSession *cli, int fd, int active, const char
     cli->fd = fd;
     cli->active = active;
     cli->user_id = 0;
-    cli->username[0] = '\0';
     cli->display_name[0] = '\0';
     cli->role[0] = '\0';
     cli->token[0] = '\0';
@@ -88,8 +87,6 @@ static void *client_thread_fn(void *arg) {
 
     /* Bước 2: Nếu sinh viên rớt mạng khi đang thi chính thức (EXAM) thì ghi OFFLINE */
     /* và đánh dấu OFFLINE trong bảng RAM g_presence.                                */
-    int off_rids[16];
-    int off_cnt = 0;
     if (cli->user_id > 0 && strcmp(cli->role, "STUDENT") == 0) {
         pthread_mutex_lock(&g_db_mutex);
         int active_exam_rid = 0;
@@ -105,27 +102,13 @@ static void *client_thread_fn(void *arg) {
             active_exam_rid = r_id;
             char meta[128];
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", r_id, att_id);
-            log_activity(cli->user_id, "OFFLINE", r_id, att_id, cli->ip_address, meta);
-            /* Đồng bộ OFFLINE vào RAM g_presence và giữ r_id trong danh sách broadcast */
-            if (presence_touch(r_id, cli->user_id, "OFFLINE", cli->ip_address) && off_cnt < 16) {
-                off_rids[off_cnt++] = r_id;
-            }
+            log_activity(cli->user_id, "OFFLINE", r_id, cli->ip_address, meta);
+            presence_touch(r_id, cli->user_id, "OFFLINE", cli->ip_address);
         }
         db_close_stmt(st);
 
-        off_cnt += presence_mark_user_offline(cli->user_id, active_exam_rid,
-                                              off_rids + off_cnt, 16 - off_cnt);
+        presence_mark_user_offline(cli->user_id, active_exam_rid);
         pthread_mutex_unlock(&g_db_mutex);
-
-        /* Đẩy sự kiện PRESENCE_UPDATED sau khi đã mở khóa g_db_mutex */
-        for (int i = 0; i < off_cnt; i++) {
-            json_t *ev = json_object();
-            jset_str(ev, "eventType", "PRESENCE_UPDATED");
-            jset_int(ev, "roomId", off_rids[i]);
-            jset_int(ev, "userId", cli->user_id);
-            jset_str(ev, "connectionStatus", "OFFLINE");
-            broadcast_all(ev);
-        }
     }
 
     /* Bước 3: Đóng file descriptor TCP và giải phóng ô về mảng g_clients. */

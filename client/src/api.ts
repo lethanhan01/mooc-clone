@@ -215,7 +215,6 @@ export const queryKeys = {
     list: () => ['questions', 'list'] as const,
     detail: (id: string) => ['questions', 'detail', id] as const,
     byBank: (bankId: number | string) => ['questions', 'byBank', String(bankId)] as const,
-    byTopic: (topic: string) => ['questions', 'byTopic', topic] as const,
   },
   students: { all: ['students'] as const, list: () => ['students', 'list'] as const },
   attempts: {
@@ -418,14 +417,12 @@ export const academicService = {
     gatewayClient.request<ImportQuestionsResponse>(GATEWAY_OPCODES.BANK_MUTATE_REQ, { action: 'import-questions', bankId, questions }),
 }
 
-/** Dịch vụ CRUD câu hỏi đơn lẻ và truy vấn theo ngân hàng/chủ đề. */
+/** Dịch vụ CRUD câu hỏi đơn lẻ và truy vấn theo ngân hàng. */
 export const questionService = {
   /** Lấy toàn bộ câu hỏi. */
   getQuestions: () => gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { type: 'questions' }),
   /** Lấy danh sách câu hỏi thuộc một ngân hàng. */
   getQuestionsByBank: (bankId: number) => gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { bankId }),
-  /** Lọc câu hỏi theo tên chủ đề. */
-  getQuestionsByTopic: (topic: string) => gatewayClient.request<QuestionResponse[]>(GATEWAY_OPCODES.ROOM_LIST_REQ, { topic }),
   /** Lấy chi tiết một câu hỏi theo ID. */
   getQuestionById: (id: number) => gatewayClient.request<QuestionResponse>(GATEWAY_OPCODES.ROOM_LIST_REQ, { questionId: id }),
   /** Tạo mới một câu hỏi. */
@@ -451,19 +448,21 @@ export const studentAdminService = {
  * ============================================================================ */
 
 /**
- * Tính chu kỳ polling thích ứng cho chi tiết phòng thi dựa trên trạng thái hiện tại.
+ * Tính chu kỳ polling cho phòng thi dựa trên trạng thái hiện tại.
  *
- * - `WAITING`: 2000ms (cập nhật nhanh danh sách chờ và phát hiện ngay lúc phòng chuyển sang mở thi).
- * - `RUNNING` / `in_progress`: 3000ms (cập nhật vừa phải tiến độ giám sát mà không quá tải TCP).
+ * - `WAITING` / `RUNNING` / `in_progress`: trả `intervalMs` (mặc định `20000ms`; màn hình giám sát GV truyền `5000ms`).
  * - `ENDED` / `CANCELLED` / không rõ: `false` (dừng hẳn polling vì phòng không còn thay đổi).
  *
  * @param status - Trạng thái phòng thi hiện tại.
+ * @param intervalMs - Chu kỳ polling mong muốn (ms) khi phòng còn hoạt động.
  * @returns Khoảng thời gian polling tính bằng ms, hoặc `false` để tắt.
  */
-export function computeAdaptiveRoomPollingInterval(status?: RoomStatus | string | null): number | false {
+export function computeAdaptiveRoomPollingInterval(
+  status?: RoomStatus | string | null,
+  intervalMs = 20000
+): number | false {
   const s = status?.toUpperCase()
-  if (s === 'WAITING') return 2000
-  if (s === 'RUNNING' || status === 'in_progress') return 3000
+  if (s === 'WAITING' || s === 'RUNNING' || status === 'in_progress') return intervalMs
   return false
 }
 
@@ -471,28 +470,37 @@ export function computeAdaptiveRoomPollingInterval(status?: RoomStatus | string 
 export const useRoomsListQuery = () => useQuery({ queryKey: queryKeys.rooms.list(), queryFn: roomService.getRooms })
 
 /**
- * Lấy chi tiết một phòng thi với polling thích ứng (mặc định bật `polling: true`).
+ * Lấy chi tiết một phòng thi; polling mặc định tắt (opt-in qua `{ polling: true }` cho 20s hoặc `{ polling: 5000 }` cho chu kỳ tùy chỉnh).
+ * Chu kỳ số vẫn luôn đi qua `computeAdaptiveRoomPollingInterval` để dừng hẳn khi phòng `ENDED`/`CANCELLED`.
  * Tắt `refetchIntervalInBackground` để không gửi gói tin TCP nền khi cửa sổ bị ẩn.
  */
-export const useRoomDetailQuery = (roomId: number | string, options?: { polling?: boolean }) => {
+export const useRoomDetailQuery = (roomId: number | string, options?: { polling?: boolean | number }) => {
   const numId = Number(roomId)
+  const intervalMs = typeof options?.polling === 'number' ? options.polling : 20000
   return useQuery({
     queryKey: queryKeys.rooms.detail(roomId),
     queryFn: () => roomService.getRoomDetail(numId),
     enabled: Number.isInteger(numId) && numId > 0,
-    refetchInterval: (options?.polling ?? true) ? (q) => computeAdaptiveRoomPollingInterval(q.state.data?.status) : false,
+    refetchInterval: options?.polling
+      ? (q) => computeAdaptiveRoomPollingInterval(q.state.data?.status, intervalMs)
+      : false,
     refetchIntervalInBackground: false,
   })
 }
 
 /** Lấy bảng kết quả phòng thi (chỉ chạy khi `roomId` là số nguyên dương hợp lệ; hỗ trợ polling theo trạng thái phòng). */
-export const useRoomResultsQuery = (roomId: number | string, options?: { pollingStatus?: RoomStatus | string | null }) => {
+export const useRoomResultsQuery = (
+  roomId: number | string,
+  options?: { pollingStatus?: RoomStatus | string | null; pollingMs?: number }
+) => {
   const numId = Number(roomId)
   return useQuery({
     queryKey: queryKeys.rooms.results(roomId),
     queryFn: () => roomService.getRoomResults(numId),
     enabled: Number.isInteger(numId) && numId > 0,
-    refetchInterval: options?.pollingStatus ? computeAdaptiveRoomPollingInterval(options.pollingStatus) : false,
+    refetchInterval: options?.pollingStatus
+      ? computeAdaptiveRoomPollingInterval(options.pollingStatus, options.pollingMs ?? 20000)
+      : false,
     refetchIntervalInBackground: false,
   })
 }
@@ -532,7 +540,6 @@ export const useQuestionsByBankQuery = (bankId: number | string) => {
   const idNum = Number(bankId)
   return useQuery({ queryKey: queryKeys.questions.byBank(bankId), queryFn: () => questionService.getQuestionsByBank(idNum), enabled: Boolean(bankId) && Number.isFinite(idNum) && idNum > 0 })
 }
-export const useQuestionsByTopicQuery = (topic: string) => useQuery({ queryKey: queryKeys.questions.byTopic(topic), queryFn: () => questionService.getQuestionsByTopic(topic), enabled: Boolean(topic) })
 export const useQuestionDetailQuery = (questionId: number | string) => {
   const idNum = Number(questionId)
   return useQuery({ queryKey: queryKeys.questions.detail(String(questionId)), queryFn: () => questionService.getQuestionById(idNum), enabled: Boolean(questionId) && Number.isFinite(idNum) && idNum > 0 })
@@ -542,7 +549,12 @@ export const useUpdateQuestionMutation = () => useMut(({ id, payload }: { id: nu
 export const useDeleteQuestionMutation = () => useMut(questionService.deleteQuestion, [queryKeys.questions.all, queryKeys.banks.all])
 
 // Nhóm query & mutation lượt làm bài thi
-export const useStartAttemptMutation = () => useMut(attemptService.startAttempt, [queryKeys.attempts.all])
+export const useStartAttemptMutation = () =>
+  useMut(
+    attemptService.startAttempt,
+    [queryKeys.attempts.all],
+    (d, qc) => qc.setQueryData(queryKeys.attempts.detail(String(d.attemptId)), d)
+  )
 /** Lưu đáp án từng câu: cố ý KHÔNG invalidate cache để tránh refetch cả đề thi mỗi lần sinh viên tick chọn. */
 export const useSubmitAnswerMutation = () => useMutation({ mutationFn: ({ attemptId, payload }: { attemptId: number; payload: SubmitAnswerRequest }) => attemptService.submitAnswer(attemptId, payload) })
 /** Nộp bài thi: hỗ trợ truyền attemptId hoặc { attemptId, autoSubmit } và ghi thẳng kết quả vào cache chi tiết. */

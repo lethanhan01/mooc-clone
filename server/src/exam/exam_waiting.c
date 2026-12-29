@@ -3,10 +3,9 @@
 /* Mục đích: Xử lý nghiệp vụ phòng chờ trước giờ thi (vào/rời phòng chờ).       */
 /* Tầng kiến trúc: Tầng nghiệp vụ (Handler) chạy dưới khóa g_db_mutex.          */
 /* Luồng nghiệp vụ chính:                                                       */
-/*   - action='leave': rời phòng chờ (giữ dòng phân công nếu is_assigned=1),    */
-/*     phát sự kiện realtime STUDENT_LEFT.                                      */
+/*   - action='leave': rời phòng chờ (giữ dòng phân công nếu is_assigned=1).    */
 /*   - Mặc định (join): kiểm tra trạng thái phòng, quyền PRIVATE, sức chứa      */
-/*     max_participants, UPSERT joined_at và phát sự kiện PARTICIPANT_JOINED.   */
+/*     max_participants và UPSERT joined_at.                                    */
 /* ============================================================================ */
 
 #include "db.h"
@@ -29,7 +28,6 @@
 /*   - Mọi phòng đều riêng tư: chỉ TEACHER hoặc SV có is_assigned=1 truy cập.  */
 /*   - Rời phòng khi is_assigned=1 chỉ xóa joined_at để SV vẫn vào lại được.    */
 /*   - Sức chứa max_participants chỉ chặn người chưa có trong room_members.     */
-/* Broadcast: Đẩy STUDENT_LEFT hoặc PARTICIPANT_JOINED qua queue của phiên.     */
 /* ---------------------------------------------------------------------------- */
 int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
                               json_t **out, char *err, int err_sz) {
@@ -41,10 +39,8 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
     }
 
     int user_id = 0;
-    char display_name[128] = {0};
     char role[16] = {0};
-    if (!resolve_actor_user(cli, req, &user_id, role, sizeof(role),
-                            display_name, sizeof(display_name))) {
+    if (!resolve_actor_user(cli, req, &user_id, role, sizeof(role), NULL, 0)) {
         snprintf(err, err_sz, "Vui lòng đăng nhập để vào phòng thi");
         return 0;
     }
@@ -104,18 +100,11 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
             if (strcmp(room_mode, "EXAM") == 0) {
                 char meta[64];
                 snprintf(meta, sizeof(meta), "roomId=%d", room_id);
-                log_activity(user_id, "LEAVE_ROOM", room_id, 0, ip, meta);
+                log_activity(user_id, "LEAVE_ROOM", room_id, ip, meta);
             }
         }
         *out = json_object();
         jset_bool(*out, "left", 1);
-
-        json_t *ev = json_object();
-        jset_str(ev, "eventType", "STUDENT_LEFT");
-        jset_int(ev, "roomId", room_id);
-        jset_int(ev, "userId", user_id);
-        jset_str(ev, "displayName", display_name);
-        session_queue_broadcast(cli, ev);
         return *out != NULL;
     }
 
@@ -171,16 +160,10 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req,
         if (strcmp(room_mode, "EXAM") == 0) {
             char meta[64];
             snprintf(meta, sizeof(meta), "roomId=%d", room_id);
-            log_activity(user_id, "JOIN_ROOM", room_id, 0, ip, meta);
+            log_activity(user_id, "JOIN_ROOM", room_id, ip, meta);
         }
     }
 
     *out = build_room_summary_by_id(room_id);
-    json_t *ev = json_object();
-    jset_str(ev, "eventType", "PARTICIPANT_JOINED");
-    jset_int(ev, "roomId", room_id);
-    jset_int(ev, "userId", user_id);
-    jset_str(ev, "displayName", display_name);
-    session_queue_broadcast(cli, ev);
     return *out != NULL;
 }

@@ -203,8 +203,7 @@ static const char *infer_audit_level(const char *action) {
 }
 
 void log_activity(int actor_user_id, const char *action, int room_id,
-                  int attempt_id, const char *ip_address, const char *metadata_text) {
-    (void)attempt_id;
+                  const char *ip_address, const char *metadata_text) {
     if (action == NULL || action[0] == '\0') {
         return;
     }
@@ -267,29 +266,21 @@ void log_server_event(const char *level, const char *component, const char *acti
 
     int uid = (user_id > 0) ? user_id : 0;
     int mirror_stderr = (strcmp(lvl_clean, "WARN") == 0 || strcmp(lvl_clean, "ERROR") == 0);
+    char seq_part[24] = "";
+    if (seq_id > 0) {
+        snprintf(seq_part, sizeof(seq_part), " seq=%d", seq_id);
+    }
 
     pthread_mutex_lock(&g_log_mutex);
     FILE *fp = ensure_log_fp_locked();
-    if (seq_id > 0) {
-        if (fp != NULL) {
-            (void)fprintf(fp, "[%s] [%s] [%s] [%s] userId=%d seq=%d | %s | %s\n",
-                          now_vn, lvl_clean, comp_clean, act_clean, uid, seq_id, ip_clean, meta_clean);
-            (void)fflush(fp);
-        }
-        if (mirror_stderr) {
-            (void)fprintf(stderr, "[%s] [%s] [%s] [%s] userId=%d seq=%d | %s | %s\n",
-                          now_vn, lvl_clean, comp_clean, act_clean, uid, seq_id, ip_clean, meta_clean);
-        }
-    } else {
-        if (fp != NULL) {
-            (void)fprintf(fp, "[%s] [%s] [%s] [%s] userId=%d | %s | %s\n",
-                          now_vn, lvl_clean, comp_clean, act_clean, uid, ip_clean, meta_clean);
-            (void)fflush(fp);
-        }
-        if (mirror_stderr) {
-            (void)fprintf(stderr, "[%s] [%s] [%s] [%s] userId=%d | %s | %s\n",
-                          now_vn, lvl_clean, comp_clean, act_clean, uid, ip_clean, meta_clean);
-        }
+    if (fp != NULL) {
+        (void)fprintf(fp, "[%s] [%s] [%s] [%s] userId=%d%s | %s | %s\n",
+                      now_vn, lvl_clean, comp_clean, act_clean, uid, seq_part, ip_clean, meta_clean);
+        (void)fflush(fp);
+    }
+    if (mirror_stderr) {
+        (void)fprintf(stderr, "[%s] [%s] [%s] [%s] userId=%d%s | %s | %s\n",
+                      now_vn, lvl_clean, comp_clean, act_clean, uid, seq_part, ip_clean, meta_clean);
     }
     pthread_mutex_unlock(&g_log_mutex);
 }
@@ -308,7 +299,7 @@ static void log_online_for_active_attempt(int room_id, int user_id, const char *
     }
     char meta[128];
     snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-    log_activity(user_id, "ONLINE", room_id, attempt_id, ip_address, meta);
+    log_activity(user_id, "ONLINE", room_id, ip_address, meta);
 }
 
 /* shortcut: fixed 1024-slot presence array, evicts oldest OFFLINE entry when full; upgrade if >1024 active (room,user) pairs */
@@ -390,28 +381,22 @@ int presence_get(int room_id, int user_id, char *status_out, int status_sz,
     return 1;
 }
 
-int presence_mark_user_offline(int user_id, int skip_room_id, int *out_room_ids, int max_count) {
+void presence_mark_user_offline(int user_id, int skip_room_id) {
     if (user_id <= 0) {
-        return 0;
+        return;
     }
     long now_ep = (long)time(NULL);
-    int recorded = 0;
     for (int i = 0; i < PRESENCE_MAX_ENTRIES; i++) {
         if (g_presence[i].room_id > 0 && g_presence[i].user_id == user_id &&
             g_presence[i].is_online && g_presence[i].room_id != skip_room_id) {
             g_presence[i].is_online = 0;
             g_presence[i].last_seen_epoch = now_ep;
-            if (out_room_ids != NULL && recorded < max_count) {
-                out_room_ids[recorded++] = g_presence[i].room_id;
-            }
         }
     }
-    return recorded;
 }
 
-int presence_expire_stale(long now_epoch, int timeout_sec, int *out_rids, int *out_uids, int max_count) {
-    int cnt = 0;
-    for (int i = 0; i < PRESENCE_MAX_ENTRIES && cnt < max_count; i++) {
+void presence_expire_stale(long now_epoch, int timeout_sec) {
+    for (int i = 0; i < PRESENCE_MAX_ENTRIES; i++) {
         PresenceEntry *e = &g_presence[i];
         if (e->room_id <= 0 || !e->is_online || e->last_seen_epoch <= 0 ||
             e->last_seen_epoch + timeout_sec >= now_epoch) {
@@ -425,31 +410,15 @@ int presence_expire_stale(long now_epoch, int timeout_sec, int *out_rids, int *o
         }
         e->is_online = 0;
 
-        sqlite3_stmt *att_q = db_prepare(
-            "SELECT id FROM exam_attempts WHERE room_id = ? AND user_id = ? "
-            "AND status = 'IN_PROGRESS' ORDER BY id DESC LIMIT 1;");
-        db_set_int(att_q, 1, e->room_id);
-        db_set_int(att_q, 2, e->user_id);
-        int att_id = db_get_int_and_close(att_q);
-
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d timeoutSec=%d", e->room_id, timeout_sec);
-        log_activity(e->user_id, "HEARTBEAT_TIMEOUT", e->room_id, att_id, "127.0.0.1", meta);
-
-        if (out_rids != NULL) {
-            out_rids[cnt] = e->room_id;
-        }
-        if (out_uids != NULL) {
-            out_uids[cnt] = e->user_id;
-        }
-        cnt++;
+        log_activity(e->user_id, "HEARTBEAT_TIMEOUT", e->room_id, "127.0.0.1", meta);
     }
-    return cnt;
 }
 
-int presence_touch(int room_id, int user_id, const char *status, const char *ip_address) {
+void presence_touch(int room_id, int user_id, const char *status, const char *ip_address) {
     if (room_id <= 0 || user_id <= 0 || status == NULL || status[0] == '\0') {
-        return 0;
+        return;
     }
 
     char mode[16] = {0};
@@ -464,7 +433,7 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
     }
     db_close_stmt(rst);
     if (!has_room) {
-        return 0;
+        return;
     }
 
     int new_online = (strcmp(status, "ONLINE") == 0) ? 1 : 0;
@@ -482,7 +451,6 @@ int presence_touch(int room_id, int user_id, const char *status, const char *ip_
         strcmp(mode, "EXAM") == 0 && strcmp(rstatus, "RUNNING") == 0) {
         log_online_for_active_attempt(room_id, user_id, ip_address);
     }
-    return (!existed || old_online != new_online) ? 1 : 0;
 }
 
 int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
@@ -506,14 +474,7 @@ int handle_ping(ClientSession *cli, const json_t *req, json_t **out) {
         db_set_int(chk, 2, uid);
         if (db_get_int_and_close(chk)) {
             const char *ip = (cli != NULL) ? cli->ip_address : "127.0.0.1";
-            if (presence_touch(room_id, uid, "ONLINE", ip)) {
-                json_t *ev = json_object();
-                jset_str(ev, "eventType", "PRESENCE_UPDATED");
-                jset_int(ev, "roomId", room_id);
-                jset_int(ev, "userId", uid);
-                jset_str(ev, "connectionStatus", "ONLINE");
-                session_queue_broadcast(cli, ev);
-            }
+            presence_touch(room_id, uid, "ONLINE", ip);
         }
     }
     return 1;
@@ -536,7 +497,7 @@ void log_student_online_if_needed(int user_id, const char *ip_address) {
     if (room_id > 0) {
         PresenceEntry *e = presence_find(room_id, user_id);
         if (e != NULL && !e->is_online) {
-            (void)presence_touch(room_id, user_id, "ONLINE", ip_address);
+            presence_touch(room_id, user_id, "ONLINE", ip_address);
         }
     }
 }
@@ -829,38 +790,7 @@ int handle_get_my_attempts(ClientSession *cli, const json_t *req,
         sync_room_schedule_by_id(exp_rids[i]);
     }
 
-    int exp_aids[16];
-    int exp_arids[16];
-    int exp_aexam[16];
-    int exp_acnt = 0;
-    sqlite3_stmt *ast = db_prepare(
-        "SELECT ea.id, ea.room_id, r.mode FROM exam_attempts ea "
-        "JOIN exam_rooms r ON r.id = ea.room_id "
-        "WHERE ea.user_id = ? AND ea.status = 'IN_PROGRESS' "
-        "  AND ea.deadline_epoch > 0 AND ea.deadline_epoch + 2 <= ? LIMIT 16;");
-    db_set_int(ast, 1, user_id);
-    db_set_int(ast, 2, now_t);
-    while (db_next_row(ast) && exp_acnt < 16) {
-        exp_aids[exp_acnt] = db_read_int(ast, 0);
-        exp_arids[exp_acnt] = db_read_int(ast, 1);
-        exp_aexam[exp_acnt] = (strcmp(db_read_text(ast, 2), "EXAM") == 0);
-        exp_acnt++;
-    }
-    db_close_stmt(ast);
-    if (exp_acnt > 0) {
-        char now_iso[32];
-        format_iso_utc((time_t)now_t, now_iso, sizeof(now_iso));
-        db_run_sql("BEGIN IMMEDIATE;");
-        for (int i = 0; i < exp_acnt; i++) {
-            finalize_and_snapshot_attempt(exp_aids[i], "AUTO_SUBMITTED", now_iso);
-            if (exp_aexam[i]) {
-                char meta[128];
-                snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d timeout=1", exp_arids[i], exp_aids[i]);
-                log_activity(user_id, "FORCE_SUBMIT", exp_arids[i], exp_aids[i], "127.0.0.1", meta);
-            }
-        }
-        db_run_sql("COMMIT;");
-    }
+    auto_submit_expired_attempts(0, user_id, now_t, NULL, NULL, NULL, 16);
 
     json_t *items = json_array();
     sqlite3_stmt *st = db_prepare(

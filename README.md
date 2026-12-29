@@ -210,7 +210,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
 - Hiển thị thông tin phòng, khung giờ `startsAt` – `endsAt`, hạn vào muộn (50% thời lượng đối với `EXAM`), chế độ và quy chế.
 - Hỗ trợ vào/rời phòng chờ khi phòng đang `WAITING`; kiểm tra sức chứa tối đa `maxParticipants` đối với người chưa nằm trong `room_members`.
 - Với phòng `EXAM` chưa kết thúc, khi sinh viên đã ghi danh, trang tự gửi heartbeat `OP_PING` kèm `roomId` mỗi **15 giây**.
-- Lắng nghe sự kiện broadcast `EXAM_STARTED` (kết hợp polling thích ứng 2s ở `WAITING`, 3s ở `RUNNING`) để cập nhật ngay khi phòng mở.
+- Lắng nghe sự kiện broadcast `EXAM_STARTED` (kết hợp polling nền 20s khi phòng chưa kết thúc) để cập nhật ngay khi phòng mở.
 
 #### 3. Làm bài trực tuyến (`/student/rooms/:roomId/exam`)
 - **Rút đề ngẫu nhiên theo cấu hình độ khó**: Server rút đề riêng cho từng thí sinh theo số lượng `easy_count` / `medium_count` / `hard_count` của phòng (tổng `1..64` câu) và ghi vào `attempt_answers`.
@@ -222,7 +222,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
   - **`EXAM` (Thi chính thức)**: giới hạn thời gian (`deadline_epoch = min(ends_epoch, started + duration)`), chỉ được thi **1 lần** (khóa ở cả app lẫn trigger SQLite `trg_exam_attempts_one_per_exam`), ẩn trường `isCorrect` khi đang thi, gửi heartbeat mỗi 15s, cảnh báo rời cửa sổ thi (`visibilitychange` -> `TAB_SWITCH`), ghi log đầy đủ lên `server.log` và `student.log`.
   - **`PRACTICE` (Luyện tập)**: `duration_seconds = 0` (không giới hạn thời lượng riêng mỗi lượt trong khung giờ mở phòng), được làm lại nhiều lần, được bấm **Xem đáp án / Ẩn đáp án** ngay khi làm, không ghi log kiểm toán server, không tính lỗi chuyển tab.
 - **Nộp bài**:
-  - Nộp chủ động (có hộp thoại xác nhận) hoặc tự động nộp khi hết giờ / nhận broadcast `EXAM_ENDED` / `FORCE_SUBMIT`.
+  - Nộp chủ động (có hộp thoại xác nhận) hoặc tự động nộp khi hết giờ / nhận broadcast `EXAM_ENDED`.
   - Server cho phép **ân hạn 2 giây** đường truyền (`SUBMIT_GRACE_PERIOD_SEC = 2`) trước khi khóa chỉnh sửa đáp án và tự thu bài quá hạn.
 
 #### 4. Chấm điểm, Số liệu bài làm & Xem lại đáp án
@@ -279,7 +279,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
      - Khi phòng chưa kết thúc: hiển thị 3 thẻ KPI (Thí sinh tham gia, Tổng câu hỏi đề thi, Thời gian còn lại theo `serverNow`).
      - Khi phòng `ENDED`: hiển thị 4 thẻ KPI tổng kết (**Đã nộp bài**, **Điểm trung bình**, **Điểm cao nhất**, **Tỉ lệ đạt >= 5.0** — điểm TB và tỉ lệ đạt tính trên toàn bộ SV đã chốt điểm, gồm cả `ABANDONED` 0 điểm).
      - **Biểu đồ phổ điểm theo số câu đúng** (`ScoreDistributionChart` — `Recharts BarChart`, cột liền nhau dạng histogram `barCategoryGap={0}`): hiển thị ngay trên bảng `Thí sinh & Điểm` khi phòng `ENDED` hoặc đã có ít nhất 1 bài được chấm (ẩn khi lỗi tải bảng điểm). Trục ngang là số câu đúng `0..maxQ` và tự động chia đều liên tiếp thành tối đa **15 cột** (`MAX_SCORE_BUCKETS = 15`), tô màu đỏ (`< 50%`), xanh dương (`50%–<80%`), xanh ngọc (`>= 80%`), kèm số thí sinh trên đỉnh cột, tooltip chi tiết và dòng tóm tắt `Dưới 5đ` / `Từ 5–<8đ` / `Từ 8–10đ`.
-     - Bảng 9 cột cập nhật trực tiếp qua polling thích ứng + broadcast PUSH (`PARTICIPANT_JOINED`, `STUDENT_LEFT`, `ANSWER_PROGRESS`, `STUDENT_SUBMITTED`, `TAB_SWITCH`, `ROOM_STARTED`, `EXAM_ENDED`, `FORCE_SUBMIT`, `PRESENCE_UPDATED`). Khi có `TAB_SWITCH`, màn hình GV bật toast cảnh báo tức thì.
+     - Bảng 8 cột cập nhật trực tiếp qua polling 5s (khi phòng chưa kết thúc) + 4 sự kiện broadcast PUSH (`EXAM_STARTED`, `EXAM_ENDED`, `TAB_SWITCH`, `STUDENT_SUBMITTED`). Khi có `TAB_SWITCH`, màn hình GV bật toast cảnh báo tức thì.
      - Bấm **Xuất Excel (`.xlsx`)** để tải `ket-qua-phong-<roomId>.xlsx`.
      - Bấm xem chi tiết từng bài làm tại `/teacher/rooms/:roomId/monitor/:attemptId`.
   2. **Log** (`/teacher/rooms/:roomId/monitor?tab=logs`, route cũ `/teacher/rooms/:roomId/logs` tự redirect về đây):
@@ -303,7 +303,7 @@ Bảng phân công chính thức gồm **20 đầu việc** cho **3 thành viên
    - Tự mở phòng `WAITING` -> `RUNNING` khi tới `starts_epoch` (chưa quá `ends_epoch`).
    - Tự đóng phòng `WAITING`/`RUNNING` -> `ENDED` khi tới `ends_epoch`, chấm `AUTO_SUBMITTED` cho bài đang làm dở và chấm `0` điểm (`ABANDONED`, ghi `AUTO_ZERO`) cho sinh viên được phân công vào phòng `EXAM` nhưng chưa tạo lượt thi.
    - Tự nộp các lượt thi cá nhân quá `deadline_epoch + 2` giây ân hạn.
-   - Quét thí sinh mất heartbeat quá `35` giây (`HEARTBEAT_TIMEOUT_SEC`) trong phòng `EXAM` `RUNNING`, đánh dấu `OFFLINE` trong RAM `g_presence`, ghi `HEARTBEAT_TIMEOUT` và đẩy broadcast `PRESENCE_UPDATED`.
+   - Quét thí sinh mất heartbeat quá `35` giây (`HEARTBEAT_TIMEOUT_SEC`) trong phòng `EXAM` `RUNNING`, đánh dấu `OFFLINE` trong RAM `g_presence` và ghi `HEARTBEAT_TIMEOUT`.
    - Mọi broadcast TCP được thực hiện **sau khi mở khóa `g_db_mutex`** để tránh giữ khóa DB khi I/O mạng chậm.
 2. **Bảo mật cơ bản (mức đồ án học thuật)**:
    - Mật khẩu băm bằng OpenSSL `SHA256(salt + password)` với salt 8 byte hex ngẫu nhiên (`rand()` gieo mầm bằng `srand(time(NULL))`).

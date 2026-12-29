@@ -24,7 +24,7 @@
 /* Mục đích: Lưu mới hoặc cập nhật thông tin phiên theo token vào g_sessions.*/
 /* Đầu vào:                                                                  */
 /*   - user_id: ID tài khoản trong bảng users.                               */
-/*   - username, display_name, role: Chuỗi thông tin định danh tài khoản.    */
+/*   - display_name, role: Chuỗi thông tin định danh tài khoản.              */
 /*   - token: Chuỗi hex 64 ký tự làm khóa nhận diện phiên.                   */
 /* Đầu ra: Không (void).                                                     */
 /* Thuật toán/Lưu ý:                                                         */
@@ -33,8 +33,7 @@
 /*   - Trường hợp biên: nếu cả 512 ô đều đầy token khác nhau, hàm bỏ qua mà  */
 /*     không báo lỗi (không ghi đè phiên người dùng khác).                   */
 /* ------------------------------------------------------------------------- */
-void session_save(int user_id, const char *username, const char *display_name,
-                  const char *role, const char *token) {
+void session_save(int user_id, const char *display_name, const char *role, const char *token) {
     int saved = 0;
     pthread_mutex_lock(&g_clients_mutex);
     for (int i = 0; i < MAX_SESSIONS; i++) {
@@ -43,7 +42,6 @@ void session_save(int user_id, const char *username, const char *display_name,
             g_sessions[i].active = 1;
             g_sessions[i].user_id = user_id;
             /* Dùng snprintf để đảm bảo không tràn buffer và luôn có '\0' cuối. */
-            snprintf(g_sessions[i].username, sizeof(g_sessions[i].username), "%s", username);
             snprintf(g_sessions[i].display_name, sizeof(g_sessions[i].display_name), "%s", display_name);
             snprintf(g_sessions[i].role, sizeof(g_sessions[i].role), "%s", role);
             snprintf(g_sessions[i].token, sizeof(g_sessions[i].token), "%s", token);
@@ -119,8 +117,9 @@ void session_remove(const char *token) {
 /*   - Cách 2: Tra req["token"] trong g_sessions. Nếu tìm thấy và cli chưa   */
 /*     gắn user (ví dụ vừa reconnect), tự gắn vào cli để luồng thoát socket  */
 /*     vẫn ghi được log OFFLINE đúng sinh viên.                              */
-/*   - Lưu ý khóa: Branch 2 gán cli->* trực tiếp trong luồng xử lý của chính */
-/*     socket đó (khi đang giữ g_db_mutex); broadcast_all chỉ đọc fd/active. */
+/*   - Lưu ý khóa: Branch 2 khóa g_clients_mutex khi ghi cli->* để tránh     */
+/*     data race với broadcast_all() đọc g_clients[i].role / user_id (đúng   */
+/*     thứ tự khóa g_db_mutex -> g_clients_mutex).                           */
 /* ------------------------------------------------------------------------- */
 int resolve_actor_user(ClientSession *cli, const json_t *req,
                        int *out_uid, char *out_role, int role_sz,
@@ -140,11 +139,12 @@ int resolve_actor_user(ClientSession *cli, const json_t *req,
     if (req_token[0] && session_lookup(req_token, &sess)) {
         /* Gắn phiên vào socket mới để theo dõi mất mạng (OFFLINE) ở client_thread_fn. */
         if (cli && cli->user_id == 0) {
+            pthread_mutex_lock(&g_clients_mutex);
             cli->user_id = sess.user_id;
-            snprintf(cli->username, sizeof(cli->username), "%s", sess.username);
             snprintf(cli->display_name, sizeof(cli->display_name), "%s", sess.display_name);
             snprintf(cli->role, sizeof(cli->role), "%s", sess.role);
             snprintf(cli->token, sizeof(cli->token), "%s", sess.token);
+            pthread_mutex_unlock(&g_clients_mutex);
         }
         if (out_uid) *out_uid = sess.user_id;
         if (out_display) snprintf(out_display, disp_sz, "%s", sess.display_name);
@@ -217,10 +217,22 @@ int require_teacher(ClientSession *cli, const json_t *req, int *out_uid,
 /*      g_clients_mutex -> send_lock.                                        */
 /*   3. Giải phóng chuỗi JSON bằng free(msg).                                */
 /* ------------------------------------------------------------------------- */
+/* Sự kiện giám sát chỉ gửi tới giáo viên để tránh lộ thông tin cho thí sinh. */
+static int is_teacher_only_event(const char *ev_type) {
+    if (ev_type == NULL) {
+        return 0;
+    }
+    return strcmp(ev_type, "TAB_SWITCH") == 0 ||
+           strcmp(ev_type, "STUDENT_SUBMITTED") == 0;
+}
+
 void broadcast_all(json_t *event_payload) {
     if (event_payload == NULL) {
         return;
     }
+
+    /* shortcut: sự kiện vòng đời phòng gửi mọi client, nâng cấp lọc room_id nếu >500 client */
+    int teacher_only = is_teacher_only_event(jstr(event_payload, "eventType", ""));
 
     json_t *env = json_object();
     if (env == NULL) {
@@ -250,16 +262,20 @@ void broadcast_all(json_t *event_payload) {
 
     pthread_mutex_lock(&g_clients_mutex);
     for (int i = 0; i < MAX_CLIENTS; i++) {
-        if (g_clients[i].active && g_clients[i].fd >= 0) {
-            /* send_frame khóa g_clients[i].send_lock để không đè RPC đang gửi. */
-            if (send_frame(g_clients[i].fd, &g_clients[i].send_lock, msg, len) < 0) {
-                int saved_errno = errno;
-                if (saved_errno != EPIPE && saved_errno != ECONNRESET && fail_cnt < 8) {
-                    fail_uids[fail_cnt] = g_clients[i].user_id;
-                    fail_errnos[fail_cnt] = saved_errno;
-                    snprintf(fail_ips[fail_cnt], sizeof(fail_ips[fail_cnt]), "%s", g_clients[i].ip_address);
-                    fail_cnt++;
-                }
+        if (!g_clients[i].active || g_clients[i].fd < 0) {
+            continue;
+        }
+        if (teacher_only && strcmp(g_clients[i].role, "TEACHER") != 0) {
+            continue;
+        }
+        /* send_frame khóa g_clients[i].send_lock để không đè RPC đang gửi. */
+        if (send_frame(g_clients[i].fd, &g_clients[i].send_lock, msg, len) < 0) {
+            int saved_errno = errno;
+            if (saved_errno != EPIPE && saved_errno != ECONNRESET && fail_cnt < 8) {
+                fail_uids[fail_cnt] = g_clients[i].user_id;
+                fail_errnos[fail_cnt] = saved_errno;
+                snprintf(fail_ips[fail_cnt], sizeof(fail_ips[fail_cnt]), "%s", g_clients[i].ip_address);
+                fail_cnt++;
             }
         }
     }

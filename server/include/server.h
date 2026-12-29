@@ -27,8 +27,6 @@ typedef struct {
     int active;
     /** ID người dùng đã đăng nhập trên socket này (`0` nếu chưa đăng nhập). */
     int user_id;
-    /** Tên đăng nhập hiện tại (chuỗi kết thúc `'\0'`, tối đa 63 byte). */
-    char username[64];
     /** Họ tên hiển thị hiện tại (chuỗi UTF-8, tối đa 127 byte). */
     char display_name[128];
     /** Vai trò hệ thống: `"TEACHER"`, `"STUDENT"`, hoặc chuỗi rỗng khi chưa đăng nhập. */
@@ -51,8 +49,6 @@ typedef struct {
     int active;
     /** ID người dùng sở hữu token (khóa ngoại logic tới `users.id`). */
     int user_id;
-    /** Tên đăng nhập của chủ phiên. */
-    char username[64];
     /** Họ tên hiển thị được chụp lại lúc đăng nhập. */
     char display_name[128];
     /** Vai trò hệ thống (`"TEACHER"` hoặc `"STUDENT"`). */
@@ -88,14 +84,12 @@ void server_handle_client(ClientSession *cli);
  * hàm kết thúc mà không lưu thêm được phiên mới.
  *
  * @param[in] user_id      ID người dùng (`users.id`).
- * @param[in] username     Tên đăng nhập.
  * @param[in] display_name Họ tên hiển thị.
  * @param[in] role         Vai trò (`"TEACHER"` hoặc `"STUDENT"`).
  * @param[in] token        Chuỗi token hex 64 ký tự làm khóa.
  * @return Không trả giá trị (void).
  */
-void session_save(int user_id, const char *username, const char *display_name,
-                  const char *role, const char *token);
+void session_save(int user_id, const char *display_name, const char *role, const char *token);
 
 /**
  * @brief Tra cứu thông tin phiên đăng nhập đang hoạt động theo `token`.

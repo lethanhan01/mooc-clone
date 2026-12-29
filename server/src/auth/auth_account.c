@@ -90,19 +90,18 @@ static json_t *load_user_json(int user_id) {
 /* Mục đích: Gắn (hoặc xóa trắng khi logout) danh tính user trên socket cli. */
 /* Đầu vào:                                                                  */
 /*   - cli: Phiên socket đích (bỏ qua nếu NULL).                             */
-/*   - user_id, username, display_name, role: Thông tin tài khoản (rỗng/0 khi*/
+/*   - user_id, display_name, role: Thông tin tài khoản (rỗng/0 khi          */
 /*     đăng xuất).                                                           */
 /*   - token: Token hex 64 ký tự (nếu NULL thì giữ nguyên cli->token cũ).    */
 /* Đầu ra: Không (void).                                                     */
 /* Lưu ý thứ tự khóa: Khóa g_clients_mutex bên trong khi router.c đang giữ   */
 /*   g_db_mutex (tuân thủ đúng phân cấp g_db_mutex -> g_clients_mutex).      */
 /* ------------------------------------------------------------------------- */
-static void save_client_session(ClientSession *cli, int user_id, const char *username,
+static void save_client_session(ClientSession *cli, int user_id,
                                 const char *display_name, const char *role, const char *token) {
     if (!cli) return;
     pthread_mutex_lock(&g_clients_mutex);
     cli->user_id = user_id;
-    snprintf(cli->username, sizeof(cli->username), "%s", username);
     snprintf(cli->display_name, sizeof(cli->display_name), "%s", display_name);
     snprintf(cli->role, sizeof(cli->role), "%s", role);
     if (token) snprintf(cli->token, sizeof(cli->token), "%s", token);
@@ -177,7 +176,7 @@ int handle_auth_register(ClientSession *cli, const json_t *req,
     }
 
     /* Gắn user mới vào socket hiện tại (không cấp token vào g_sessions). */
-    save_client_session(cli, user_id, username, display_name, "STUDENT", NULL);
+    save_client_session(cli, user_id, display_name, "STUDENT", NULL);
     *out = build_user_profile_json(user_id, username, email, display_name, "STUDENT", "ACTIVE", created_at);
     return *out != NULL;
 }
@@ -338,7 +337,7 @@ int handle_auth_login(ClientSession *cli, const json_t *req,
         if (req) tok = jstr(req, "token", "");
         if (!tok[0] && cli) tok = cli->token;
         if (tok[0]) session_remove(tok);
-        save_client_session(cli, 0, "", "", "", "");
+        save_client_session(cli, 0, "", "", "");
         *out = json_object();
         jset_bool(*out, "loggedOut", 1);
         return *out != NULL;
@@ -407,8 +406,8 @@ int handle_auth_login(ClientSession *cli, const json_t *req,
     char token[65];
     auth_random_hex(token, 32);
 
-    session_save(user_id, username, display_name, role, token);
-    save_client_session(cli, user_id, username, display_name, role, token);
+    session_save(user_id, display_name, role, token);
+    save_client_session(cli, user_id, display_name, role, token);
 
     char login_meta[64];
     snprintf(login_meta, sizeof(login_meta), "role=%s", role);

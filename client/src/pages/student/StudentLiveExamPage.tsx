@@ -9,24 +9,23 @@
  *
  * Luồng giao tiếp & trạng thái:
  * - Query & Mutation:
- *   1. `useRoomDetailQuery(roomId, { polling: true })`: lấy thông tin phòng và poll thích nghi
- *      (2 giây khi `WAITING`, 3 giây khi `RUNNING`) để bắt kịp `serverNow`/`endsAt`/trạng thái đóng phòng.
+ *   1. `useRoomDetailQuery(roomId)`: lấy thông tin phòng 1 lần khi vào thi (tắt polling trong lúc làm bài).
  *   2. `useAttemptResultQuery(matchingAttemptId)`: tải đề và đáp án đã lưu khi resume sau F5/reload.
  *   3. `useStartAttemptMutation()`: gửi `EXAM_START_REQ` (`0x20`) để mở lượt thi mới hoặc tiếp tục lượt dở.
- *   4. `useSubmitExamMutation()`: gửi `EXAM_SUBMIT_REQ` (`0x22`) khi bị ép nộp bài (`FORCE_SUBMIT`/`EXAM_ENDED`).
- *   5. `attemptService.reportTabSwitch(matchingAttemptId)`: gửi cảnh báo chuyển tab/cửa sổ trong chế độ thi chính thức.
+ *   4. `attemptService.reportTabSwitch(matchingAttemptId)`: gửi cảnh báo chuyển tab/cửa sổ trong chế độ thi chính thức.
  * - Store `useExamStore` (persist qua file session trên Desktop hoặc `localStorage` để chịu được F5/mất mạng):
  *   giữ `activeAttemptId`, `activeRoomId`, `cachedAttempt`, đồng hồ `endsAtMs`/`clockOffsetMs` và hàng đợi offline.
- * - Sự kiện realtime (`gatewayClient.onBroadcast`): lắng nghe `FORCE_SUBMIT` và `EXAM_ENDED`
- *   của đúng phòng hiện tại để tự động thu bài một lần duy nhất.
+ * - Sự kiện realtime (`gatewayClient.onBroadcast`): lắng nghe `EXAM_ENDED` (chuyển thẳng sang trang kết quả)
+ *   và `SERVER_RECONNECTED` (gửi heartbeat và đồng bộ lại `serverNow`/cache).
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { ExamRunner } from '@/components/exam/ExamRunner'
 import { extractInitialAnswersFromAttempt } from '@/components/exam/exam-session.utils'
-import { attemptService, gatewayClient, roomService, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation, useSubmitExamMutation } from '@/api'
+import { attemptService, gatewayClient, queryKeys, roomService, useAttemptResultQuery, useRoomDetailQuery, useStartAttemptMutation } from '@/api'
 import { useAuthStore, useExamStore } from '@/store'
-import { appendStudentExamLog, quoteLogValue } from '@/utils/student-exam-log'
+import { appendStudentExamLog } from '@/utils/student-exam-log'
 import { toast } from '@/utils/toast'
 
 /**
@@ -60,11 +59,11 @@ export default function StudentLiveExamPage() {
   const { roomId = '' } = useParams()
   const numericRoomId = Number(roomId)
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
 
-  // Query thông tin phòng có bật adaptive polling (để phát hiện phòng đóng và cập nhật `serverNow`)
-  const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId, { polling: true })
+  // Không poll detail 3s khi đang thi; phòng đóng nhận qua PUSH EXAM_ENDED và serverNow qua OP_PING 15s
+  const { data: room, isLoading: isRoomLoading } = useRoomDetailQuery(roomId)
   const startAttemptMutation = useStartAttemptMutation()
-  const submitExamMutation = useSubmitExamMutation()
 
   // Đọc trạng thái phiên thi đang lưu trên đĩa / store (giúp resume lại khi F5 hoặc rớt mạng)
   const activeAttemptId = useExamStore((s) => s.activeAttemptId)
@@ -156,64 +155,81 @@ export default function StudentLiveExamPage() {
     () => (isPractice ? undefined : pickEarlierIso(attemptData?.deadlineAt, room?.endsAt)),
     [isPractice, attemptData?.deadlineAt, room?.endsAt]
   )
+  const effectiveEndsAtRef = useRef<string | undefined>(effectiveEndsAt)
+  effectiveEndsAtRef.current = effectiveEndsAt
 
-  // Effect 3: Liên tục hiệu chỉnh độ lệch đồng hồ (`clockOffsetMs`) trong `useExamStore` theo `serverNow`
-  // mỗi khi poll được thông tin phòng mới, tránh gian lận chỉnh đồng hồ Windows trên máy client
+  // Effect 3: Hiệu chỉnh độ lệch đồng hồ (`clockOffsetMs`) khi có dữ liệu phòng hoặc bài thi mới
   useEffect(() => {
     if (matchingAttemptId && !isPractice && effectiveEndsAt) {
       syncServerClock({ endsAt: effectiveEndsAt, serverNow: room?.serverNow ?? attemptData?.serverNow })
     }
   }, [matchingAttemptId, isPractice, effectiveEndsAt, room?.serverNow, attemptData?.serverNow, syncServerClock])
 
-  // Effect 4: Lắng nghe sự kiện push/broadcast từ server C (giáo viên đóng phòng hoặc hết giờ toàn phòng)
+  // Effect 4: Lắng nghe sự kiện PUSH đóng phòng (`EXAM_ENDED`) và đồng bộ bù khi `SERVER_RECONNECTED`
   useEffect(() => {
     return gatewayClient.onBroadcast((raw) => {
       if (!raw || typeof raw !== 'object') return
       const ev = raw as { eventType?: string; roomId?: number }
-      // Chỉ xử lý khi đúng `roomId`, có lượt đang mở và chưa từng auto-submit trước đó
+
       if (
-        (ev.eventType === 'FORCE_SUBMIT' || ev.eventType === 'EXAM_ENDED') &&
+        ev.eventType === 'EXAM_ENDED' &&
         Number(ev.roomId) === resolvedRoomId &&
         matchingAttemptId &&
         !autoSubmittedRef.current
       ) {
         autoSubmittedRef.current = true
-        toast.warning('Phòng thi đã kết thúc — bài thi đang được nộp tự động')
-        // Gọi nộp bài ngay với cờ autoSubmit; nếu lỗi mạng/đã thu phía server vẫn chuyển sang trang kết quả
-        submitExamMutation
-          .mutateAsync({ attemptId: matchingAttemptId, autoSubmit: true })
-          .then((res) => {
-            appendStudentExamLog({
-              username: useAuthStore.getState().user?.username,
-              roomId: res.roomId ?? resolvedRoomId,
-              attemptId: matchingAttemptId,
-              action: 'EXAM_SUBMIT_OK',
-              detail: `mode=FORCE event=${ev.eventType}`,
+        toast.warning('Phòng thi đã kết thúc — đang chuyển tới trang kết quả')
+        appendStudentExamLog({
+          username: useAuthStore.getState().user?.username,
+          roomId: resolvedRoomId,
+          attemptId: matchingAttemptId,
+          action: 'EXAM_SUBMIT_OK',
+          detail: 'mode=FORCE event=EXAM_ENDED',
+        })
+        // Xóa cache IN_PROGRESS (staleTime 5 phút) để trang /summary tải kết quả AUTO_SUBMITTED mới nhất
+        queryClient.removeQueries({ queryKey: queryKeys.attempts.detail(String(matchingAttemptId)) })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.attempts.all })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.detail(roomId) })
+        navigate(resultUrlForAttempt(matchingAttemptId), { replace: true })
+        return
+      }
+
+      if (ev.eventType === 'SERVER_RECONNECTED') {
+        if (!isPractice && resolvedRoomId > 0) {
+          void roomService
+            .heartbeat(resolvedRoomId)
+            .then((res) => {
+              const targetEndsAt = effectiveEndsAtRef.current
+              if (res.serverNow && targetEndsAt) {
+                syncServerClock({ endsAt: targetEndsAt, serverNow: res.serverNow })
+              }
             })
-            navigate(resultUrlForAttempt(res.attemptId))
-          })
-          .catch((err) => {
-            const errMsg = err instanceof Error ? err.message : 'Server đã thu bài hoặc mất kết nối'
-            appendStudentExamLog({
-              username: useAuthStore.getState().user?.username,
-              roomId: resolvedRoomId,
-              attemptId: matchingAttemptId,
-              action: 'EXAM_SUBMIT_ERROR',
-              detail: `mode=FORCE event=${ev.eventType} err=${quoteLogValue(errMsg)}`,
-            })
-            navigate(resultUrlForAttempt(matchingAttemptId))
-          })
+            .catch(() => {})
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.rooms.detail(roomId) })
+        if (matchingAttemptId) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.attempts.detail(String(matchingAttemptId)) })
+        }
       }
     })
-  }, [resolvedRoomId, matchingAttemptId, submitExamMutation, navigate, resultUrlForAttempt])
+  }, [resolvedRoomId, roomId, matchingAttemptId, isPractice, syncServerClock, queryClient, navigate, resultUrlForAttempt])
 
-  // Effect 5: Gửi heartbeat 15s + báo rời tab (`TAB_SWITCH`) lên server
+  // Effect 5: Gửi heartbeat 15s (đồng thời đồng bộ serverNow) + báo rời tab (`TAB_SWITCH`) lên server
   useEffect(() => {
     if (!matchingAttemptId || isPractice || resolvedRoomId <= 0) return
-    void roomService.heartbeat(resolvedRoomId).catch(() => {})
-    const hbTimer = window.setInterval(() => {
-      void roomService.heartbeat(resolvedRoomId).catch(() => {})
-    }, 15000)
+    const sendHeartbeat = () => {
+      void roomService
+        .heartbeat(resolvedRoomId)
+        .then((res) => {
+          const targetEndsAt = effectiveEndsAtRef.current
+          if (res.serverNow && targetEndsAt) {
+            syncServerClock({ endsAt: targetEndsAt, serverNow: res.serverNow })
+          }
+        })
+        .catch(() => {})
+    }
+    sendHeartbeat()
+    const hbTimer = window.setInterval(sendHeartbeat, 15000)
 
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'hidden') return
@@ -232,7 +248,7 @@ export default function StudentLiveExamPage() {
       window.clearInterval(hbTimer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [matchingAttemptId, isPractice, resolvedRoomId])
+  }, [matchingAttemptId, isPractice, resolvedRoomId, syncServerClock])
 
   // Cờ báo phòng đã kết thúc/hủy (hỗ trợ cả trạng thái viết hoa lẫn `'finished'`) để `ExamRunner` ép nộp
   const isRoomEnded = room?.status?.toUpperCase() === 'ENDED' || room?.status === 'finished' || room?.status?.toUpperCase() === 'CANCELLED'

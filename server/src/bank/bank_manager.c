@@ -57,6 +57,19 @@ static json_t *build_semester_json(int semester_id) {
 /*   5=COUNT câu ACTIVE trong ngân hàng của môn đó.                            */
 /* Thuật toán: LEFT JOIN question_banks + subquery đếm nhờ ix_questions_bank.   */
 /* ---------------------------------------------------------------------------- */
+static json_t *subject_row_to_json(sqlite3_stmt *st) {
+    json_t *sub = json_object();
+    jset_int(sub, "id", db_read_int(st, 0));
+    jset_str(sub, "code", db_read_text(st, 1));
+    jset_str(sub, "name", db_read_text(st, 2));
+    jset_int(sub, "semesterId", db_read_int(st, 3));
+    /* Chỉ gắn trường bankId khi môn học thực sự đã liên kết ngân hàng */
+    int bank_id = (int)db_read_int(st, 4);
+    if (bank_id > 0) jset_int(sub, "bankId", bank_id);
+    jset_int(sub, "questionCount", db_read_int(st, 5));
+    return sub;
+}
+
 static json_t *build_subject_json(int subject_id) {
     sqlite3_stmt *st = db_prepare(
         "SELECT s.id, s.code, s.name, s.semester_id, "
@@ -68,15 +81,7 @@ static json_t *build_subject_json(int subject_id) {
     if (!st) return NULL;
     json_t *sub = NULL;
     if (db_next_row(st)) {
-        sub = json_object();
-        jset_int(sub, "id", db_read_int(st, 0));
-        jset_str(sub, "code", db_read_text(st, 1));
-        jset_str(sub, "name", db_read_text(st, 2));
-        jset_int(sub, "semesterId", db_read_int(st, 3));
-        /* Chỉ gắn trường bankId khi môn học thực sự đã liên kết ngân hàng */
-        int bank_id = (int)db_read_int(st, 4);
-        if (bank_id > 0) jset_int(sub, "bankId", bank_id);
-        jset_int(sub, "questionCount", db_read_int(st, 5));
+        sub = subject_row_to_json(st);
     }
     db_close_stmt(st);
     return sub;
@@ -252,15 +257,7 @@ int handle_bank_list(ClientSession *cli, const json_t *req,
             "FROM subjects s LEFT JOIN question_banks qb ON qb.subject_id = s.id "
             "ORDER BY s.id ASC;");
         while (db_next_row(st)) {
-            json_t *sub = json_object();
-            jset_int(sub, "id", db_read_int(st, 0));
-            jset_str(sub, "code", db_read_text(st, 1));
-            jset_str(sub, "name", db_read_text(st, 2));
-            jset_int(sub, "semesterId", db_read_int(st, 3));
-            int bid = (int)db_read_int(st, 4);
-            if (bid > 0) jset_int(sub, "bankId", bid);
-            jset_int(sub, "questionCount", db_read_int(st, 5));
-            json_array_append_new(subjects, sub);
+            json_array_append_new(subjects, subject_row_to_json(st));
         }
         db_close_stmt(st);
 
@@ -637,12 +634,10 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
         return 0;
     }
 
-    /* Cập nhật thông tin ngân hàng (mô tả; vẫn hỗ trợ subjectName nếu gửi kèm) */
+    /* Cập nhật mô tả và thời điểm sửa của ngân hàng câu hỏi */
     if (strcmp(action, "update-bank") == 0) {
-        const char *sub_name = jstr(req, "subjectName", NULL);
         const char *desc = jstr(req, "description", NULL);
 
-        /* Cập nhật description, updated_at và tùy chọn subjects.name */
         db_run_sql("BEGIN IMMEDIATE;");
         int ok = 1;
         sqlite3_stmt *st = NULL;
@@ -655,17 +650,6 @@ int handle_bank_mutate(ClientSession *cli, const json_t *req,
             st = db_prepare("UPDATE question_banks SET updated_at = ? WHERE id = ?;");
             db_set_text(st, 1, now_iso); db_set_int(st, 2, bank_id);
             if (db_run_and_close(st) < 0) ok = 0;
-        }
-        /* Nếu client gửi kèm subjectName thì đồng bộ sang bảng subjects */
-        if (ok && sub_name && sub_name[0]) {
-            st = db_prepare("SELECT subject_id FROM question_banks WHERE id = ? LIMIT 1;");
-            db_set_int(st, 1, bank_id);
-            int sid = db_get_int_and_close(st);
-            if (sid > 0) {
-                st = db_prepare("UPDATE subjects SET name = ? WHERE id = ?;");
-                db_set_text(st, 1, sub_name); db_set_int(st, 2, sid);
-                if (db_run_and_close(st) < 0) ok = 0;
-            }
         }
         if (!ok) {
             db_run_sql("ROLLBACK;");

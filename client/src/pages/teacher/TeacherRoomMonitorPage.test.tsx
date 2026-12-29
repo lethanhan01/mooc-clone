@@ -23,6 +23,9 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 const mockRefetchRoom = vi.fn()
 const mockRefetchResults = vi.fn()
 const mockGetRoomLogsText = vi.fn<(roomId: number | string, afterId?: number) => Promise<RoomLogsTextResponse>>()
+const mockUseRoomDetailQuery = vi.fn()
+const mockUseRoomResultsQuery = vi.fn()
+let broadcastHandler: ((payload: unknown) => void) | null = null
 
 let mockRoomQueryState: {
   data: RoomDetailResponse | undefined
@@ -39,13 +42,24 @@ let mockResultsQueryState: {
 
 vi.mock('@/api', () => ({
   gatewayClient: {
-    onBroadcast: () => () => {},
+    onBroadcast: (cb: (payload: unknown) => void) => {
+      broadcastHandler = cb
+      return () => {
+        if (broadcastHandler === cb) broadcastHandler = null
+      }
+    },
   },
   roomService: {
     getRoomLogsText: (roomId: number | string, afterId?: number) => mockGetRoomLogsText(roomId, afterId),
   },
-  useRoomDetailQuery: () => mockRoomQueryState,
-  useRoomResultsQuery: () => mockResultsQueryState,
+  useRoomDetailQuery: (...args: unknown[]) => {
+    mockUseRoomDetailQuery(...args)
+    return mockRoomQueryState
+  },
+  useRoomResultsQuery: (...args: unknown[]) => {
+    mockUseRoomResultsQuery(...args)
+    return mockResultsQueryState
+  },
 }))
 
 function makeRoom(status: RoomDetailResponse['status']): RoomDetailResponse {
@@ -85,10 +99,14 @@ function renderPage(initialEntry = '/teacher/rooms/42/monitor') {
 
 describe('TeacherRoomMonitorPage query sync, error resilience & Log tab integration', () => {
   afterEach(() => {
+    vi.useRealTimers()
     cleanup()
+    broadcastHandler = null
     mockRefetchRoom.mockReset()
     mockRefetchResults.mockReset()
     mockGetRoomLogsText.mockReset()
+    mockUseRoomDetailQuery.mockReset()
+    mockUseRoomResultsQuery.mockReset()
   })
 
   it('shows warning banner and disables Excel export when results query fails', () => {
@@ -202,5 +220,66 @@ describe('TeacherRoomMonitorPage query sync, error resilience & Log tab integrat
     expect(screen.getByText('Dưới 5đ: 0 thí sinh')).toBeTruthy()
     expect(screen.getByText('Từ 5–<8đ: 1 thí sinh')).toBeTruthy()
     expect(screen.getByText('Từ 8–10đ: 1 thí sinh')).toBeTruthy()
+  })
+
+  it('passes 5000ms polling cadence to room detail and results queries', () => {
+    mockRoomQueryState = { data: makeRoom('RUNNING'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
+
+    renderPage()
+
+    expect(mockUseRoomDetailQuery).toHaveBeenCalledWith('42', { polling: 5000 })
+    expect(mockUseRoomResultsQuery).toHaveBeenCalledWith('42', { pollingStatus: 'RUNNING', pollingMs: 5000 })
+  })
+
+  it('debounces burst STUDENT_SUBMITTED push events into a single refetch after 600ms and ignores removed events', () => {
+    vi.useFakeTimers()
+    mockRoomQueryState = { data: makeRoom('RUNNING'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
+
+    renderPage()
+    expect(broadcastHandler).not.toBeNull()
+
+    for (const removedEvent of ['ANSWER_PROGRESS', 'PRESENCE_UPDATED', 'PARTICIPANT_JOINED', 'STUDENT_LEFT', 'ROOM_STARTED']) {
+      broadcastHandler?.({ eventType: removedEvent, roomId: 42 })
+    }
+    vi.advanceTimersByTime(1000)
+    expect(mockRefetchRoom).not.toHaveBeenCalled()
+    expect(mockRefetchResults).not.toHaveBeenCalled()
+
+    for (let i = 0; i < 5; i++) {
+      broadcastHandler?.({ eventType: 'STUDENT_SUBMITTED', roomId: 42 })
+      vi.advanceTimersByTime(50)
+    }
+    expect(mockRefetchRoom).not.toHaveBeenCalled()
+    expect(mockRefetchResults).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(600)
+    expect(mockRefetchRoom).toHaveBeenCalledTimes(1)
+    expect(mockRefetchResults).toHaveBeenCalledTimes(1)
+  })
+
+  it('refetches immediately on EXAM_STARTED, EXAM_ENDED, and SERVER_RECONNECTED and cancels pending debounce', () => {
+    vi.useFakeTimers()
+    mockRoomQueryState = { data: makeRoom('WAITING'), isLoading: false, isError: false, refetch: mockRefetchRoom }
+    mockResultsQueryState = { data: makeEmptyResults(), isLoading: false, isError: false, refetch: mockRefetchResults }
+
+    renderPage()
+
+    broadcastHandler?.({ eventType: 'STUDENT_SUBMITTED', roomId: 42 })
+    broadcastHandler?.({ eventType: 'EXAM_STARTED', roomId: 42 })
+    expect(mockRefetchRoom).toHaveBeenCalledTimes(1)
+    expect(mockRefetchResults).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(1000)
+    expect(mockRefetchRoom).toHaveBeenCalledTimes(1)
+
+    broadcastHandler?.({ eventType: 'EXAM_ENDED', roomId: 42 })
+    expect(mockRefetchRoom).toHaveBeenCalledTimes(2)
+    expect(mockRefetchResults).toHaveBeenCalledTimes(2)
+
+    broadcastHandler?.({ eventType: 'SERVER_RECONNECTED' })
+    expect(mockRefetchRoom).toHaveBeenCalledTimes(3)
+    expect(mockRefetchResults).toHaveBeenCalledTimes(3)
   })
 })

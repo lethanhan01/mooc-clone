@@ -398,19 +398,17 @@ int handle_question_import(ClientSession *cli, const json_t *req,
     return *out != NULL;
 }
 
-/* Truy vấn câu hỏi: theo questionId lẻ, theo bankId, theo topic, hoặc tất cả câu ACTIVE */
+/* Truy vấn câu hỏi: theo questionId lẻ, theo bankId, hoặc tất cả câu ACTIVE */
 /* ---------------------------------------------------------------------------- */
 /* Hàm: handle_question_query                                                   */
-/* Mục đích: Truy vấn câu hỏi theo id lẻ, theo bankId, theo topic, hoặc tất cả. */
-/* Đầu vào: req chứa tùy chọn 'questionId', 'bankId', 'topic'.                  */
+/* Mục đích: Truy vấn câu hỏi theo id lẻ, theo bankId, hoặc tất cả.             */
+/* Đầu vào: req chứa tùy chọn 'questionId', 'bankId'.                           */
 /* Đầu ra: JSON object (nếu questionId > 0) hoặc JSON array các câu ACTIVE.     */
-/* Lưu ý: Lọc topic dùng lower(topic) = lower(?) để không phân biệt hoa/thường. */
 /* ---------------------------------------------------------------------------- */
 int handle_question_query(ClientSession *cli, const json_t *req,
                           json_t **out, char *err, int err_sz) {
     (void)cli;
     int qid = jint(req, "questionId", 0);
-    const char *topic = jstr(req, "topic", "");
     int bank_id = jint(req, "bankId", 0);
 
     if (qid > 0) {
@@ -425,12 +423,6 @@ int handle_question_query(ClientSession *cli, const json_t *req,
 
     if (bank_id > 0) {
         *out = list_bank_questions_json(bank_id);
-    } else if (topic[0]) {
-        sqlite3_stmt *st = db_prepare(
-            "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "
-            "FROM questions WHERE status = 'ACTIVE' AND lower(topic) = lower(?) ORDER BY id ASC;");
-        db_set_text(st, 1, topic);
-        *out = read_questions_array(st);
     } else {
         *out = read_questions_array(db_prepare(
             "SELECT id, bank_id, topic, difficulty, question_type, content, status, created_at "

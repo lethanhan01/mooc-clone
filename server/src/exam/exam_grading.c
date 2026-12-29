@@ -130,38 +130,6 @@ int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_
     return 1;
 }
 
-/* Chấm tổng quan 1 lượt thi: đếm tổng câu, đã làm, đúng và theo chủ đề */
-/* ---------------------------------------------------------------------------- */
-/* Hàm: grade_attempt_summary                                                   */
-/* Mục đích: Chấm toàn bộ lượt thi, trả tổng câu, đã làm, đúng và theo chủ đề. */
-/* Đầu vào: attempt_id, các con trỏ đầu ra tùy chọn, tstats/out_tcnt/max_t.     */
-/* Lưu ý: Chấm động trực tiếp trên DB hiện tại (khác với snapshot khi chốt bài).*/
-/* ---------------------------------------------------------------------------- */
-void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, int *out_correct,
-                           TopicStat *tstats, int *out_tcnt, int max_t) {
-    int total = 0, answered = 0, correct = 0, tcnt = 0;
-    sqlite3_stmt *stmt = db_prepare(
-        "SELECT aa.question_id, q.topic "
-        "FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id "
-        "WHERE aa.attempt_id = ? ORDER BY aa.position ASC;");
-    db_set_int(stmt, 1, attempt_id);
-    while (db_next_row(stmt)) {
-        int qid = db_read_int(stmt, 0);
-        const char *qtopic = db_read_text(stmt, 1);
-        int is_ans = 0, is_corr = 0;
-        grade_attempt_question(attempt_id, qid, &is_ans, &is_corr);
-        total++;
-        if (is_ans) answered++;
-        if (is_corr) correct++;
-        if (tstats && max_t > 0) topic_stat_record(tstats, &tcnt, max_t, qtopic, is_corr);
-    }
-    db_close_stmt(stmt);
-    if (out_total) *out_total = total;
-    if (out_answered) *out_answered = answered;
-    if (out_correct) *out_correct = correct;
-    if (out_tcnt) *out_tcnt = tcnt;
-}
-
 /* Chốt điểm lượt thi: lưu snapshot is_correct từng câu và điểm tổng vào DB */
 /* ---------------------------------------------------------------------------- */
 /* Hàm: finalize_and_snapshot_attempt                                           */
@@ -577,7 +545,7 @@ int handle_attempt_submit_exam(ClientSession *cli, const json_t *req,
                 ip = cli->ip_address;
             }
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-            log_activity(owner_uid, audit_action, room_id, attempt_id, ip, meta);
+            log_activity(owner_uid, audit_action, room_id, ip, meta);
         }
         db_run_sql("COMMIT;");
         just_submitted = 1;

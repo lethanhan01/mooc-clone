@@ -195,15 +195,16 @@ describe('TeacherRoomLogsPanel', () => {
     expect(mockGetRoomLogsText).toHaveBeenCalledTimes(1)
   })
 
-  it('splits mixed server.log batches on the client and advances cursor across non-matching batches', async () => {
+  it('splits mixed server.log batches on the client, enforces exact roomId boundary, hides group dropdown, and advances cursor', async () => {
     mockGetRoomLogsText
       .mockResolvedValueOnce({
         text: [
           '[2026-12-27T16:20:00.001+07:00] [INFO] [server] [SERVER_BOOT] userId=0 | 127.0.0.1 | port=8080',
-          '[2026-12-27T16:21:00.002+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1 | roomId=99 name="other"',
+          '[2026-12-27T16:21:00.002+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1 | roomId=420 name="other-prefix"',
+          '[2026-12-27T16:21:30.002+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1 | roomId=4 name="other-short"',
         ].join('\n'),
         lastId: 100,
-        count: 2,
+        count: 3,
         hasMore: true,
       })
       .mockResolvedValueOnce({
@@ -221,6 +222,7 @@ describe('TeacherRoomLogsPanel', () => {
     const pre = await screen.findByTestId('room-logs-pre')
     expect(mockGetRoomLogsText).toHaveBeenNthCalledWith(1, 42, 0)
     expect(mockGetRoomLogsText).toHaveBeenNthCalledWith(2, 42, 100)
+    expect(screen.queryByRole('combobox')).toBeNull()
     expect(pre.textContent).toBe(
       '[2026-12-27T16:22:00.003+07:00] [INFO] [ROOM_CREATE] userId=1 | 127.0.0.1 | roomId=42 name="thi aws"'
     )

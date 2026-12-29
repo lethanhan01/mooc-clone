@@ -1,6 +1,6 @@
 /**
  * @file TeacherRoomMonitorTable.tsx
- * @description Bảng hợp nhất 9 cột cố định (giám sát realtime + kết quả điểm số) kèm thanh lọc trạng thái và tìm kiếm.
+ * @description Bảng hợp nhất 8 cột cố định (giám sát realtime + kết quả điểm số) kèm thanh lọc trạng thái và tìm kiếm.
  */
 import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'

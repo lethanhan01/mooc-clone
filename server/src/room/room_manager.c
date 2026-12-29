@@ -116,29 +116,6 @@ json_t *build_room_summary_by_id(int room_id) {
     return room;
 }
 
-/* Gom user_id không trùng của thí sinh trong phòng (từ room_members và exam_attempts) */
-/* ---------------------------------------------------------------------------- */
-/* Hàm: collect_room_participant_ids                                            */
-/* Mục đích: Gom danh sách user_id duy nhất liên quan tới phòng thi (đã phân    */
-/*   công, đã vào phòng chờ hoặc đã tạo lượt thi).                              */
-/* Đầu vào: room_id, mảng đầu ra uids[], kích thước tối đa max_u.               */
-/* Đầu ra: Số lượng user_id đã ghi vào mảng uids (sắp xếp tăng dần).            */
-/* SQL: UNION tự loại bỏ trùng lặp giữa room_members và exam_attempts.          */
-/* ---------------------------------------------------------------------------- */
-int collect_room_participant_ids(int room_id, int *uids, int max_u) {
-    int cnt = 0;
-    sqlite3_stmt *st = db_prepare(
-        "SELECT user_id FROM room_members WHERE room_id = ? "
-        "UNION SELECT user_id FROM exam_attempts WHERE room_id = ? ORDER BY user_id ASC;");
-    db_set_int(st, 1, room_id);
-    db_set_int(st, 2, room_id);
-    while (db_next_row(st) && cnt < max_u) {
-        uids[cnt++] = db_read_int(st, 0);
-    }
-    db_close_stmt(st);
-    return cnt;
-}
-
 /* Tạo bảng theo dõi tiến độ từng thí sinh trong phòng bằng 1 truy vấn SQL */
 /* ---------------------------------------------------------------------------- */
 /* Hàm: build_monitor_rows                                                      */
@@ -224,7 +201,7 @@ static json_t *build_monitor_rows(int room_id) {
 /*   9=dur, 10=max_participants, 11=starts_at, 12=ends_at, 13=owner_id,         */
 /*   14=ownerDisplayName, 15=subjectId, 16=bankId, 17=mode, 18=s.name, 19=code. */
 /* ---------------------------------------------------------------------------- */
-static json_t *build_room_detail_by_id(int room_id) {
+static json_t *build_room_detail_by_id(int room_id, int include_teacher_data) {
     if (room_id <= 0) {
         return NULL;
     }
@@ -305,33 +282,39 @@ static json_t *build_room_detail_by_id(int room_id) {
     }
     db_close_stmt(p_st);
 
-    /* Danh sách SV được giáo viên phân công (is_assigned = 1, phòng PRIVATE) */
+    /* Chỉ trả danh sách phân công và bảng giám sát cho giáo viên để tránh lộ và giảm tải DB. */
     json_t *a_ids = json_array();
     json_t *a_students = json_array();
-    sqlite3_stmt *m_st = db_prepare(
-        "SELECT u.id, u.username, u.display_name, u.email "
-        "FROM room_members m JOIN users u ON u.id = m.user_id "
-        "WHERE m.room_id = ? AND m.is_assigned = 1 ORDER BY u.id ASC;");
-    db_set_int(m_st, 1, room_id);
-    while (db_next_row(m_st)) {
-        int suid = db_read_int(m_st, 0);
-        const char *suname = db_read_text(m_st, 1);
-        json_array_append_new(a_ids, json_integer(suid));
+    json_t *m_rows = NULL;
+    if (include_teacher_data) {
+        sqlite3_stmt *m_st = db_prepare(
+            "SELECT u.id, u.username, u.display_name, u.email "
+            "FROM room_members m JOIN users u ON u.id = m.user_id "
+            "WHERE m.room_id = ? AND m.is_assigned = 1 ORDER BY u.id ASC;");
+        db_set_int(m_st, 1, room_id);
+        while (db_next_row(m_st)) {
+            int suid = db_read_int(m_st, 0);
+            const char *suname = db_read_text(m_st, 1);
+            json_array_append_new(a_ids, json_integer(suid));
 
-        json_t *stu = json_object();
-        jset_int(stu, "id", suid);
-        jset_str(stu, "username", suname);
-        jset_str(stu, "displayName", db_read_text(m_st, 2));
-        jset_str(stu, "email", db_read_text(m_st, 3));
-        json_array_append_new(a_students, stu);
+            json_t *stu = json_object();
+            jset_int(stu, "id", suid);
+            jset_str(stu, "username", suname);
+            jset_str(stu, "displayName", db_read_text(m_st, 2));
+            jset_str(stu, "email", db_read_text(m_st, 3));
+            json_array_append_new(a_students, stu);
+        }
+        db_close_stmt(m_st);
+        m_rows = build_monitor_rows(room_id);
+    } else {
+        m_rows = json_array();
     }
-    db_close_stmt(m_st);
 
     /* Chuyển toàn bộ quyền sở hữu mảng JSON sang detail (không cần decref) */
     jset_obj(detail, "participantUsernames", p_unames);
     jset_obj(detail, "assignedStudentIds", a_ids);
     jset_obj(detail, "assignedStudents", a_students);
-    jset_obj(detail, "monitorRows", build_monitor_rows(room_id));
+    jset_obj(detail, "monitorRows", m_rows);
     return detail;
 }
 
@@ -396,7 +379,8 @@ int handle_room_list(ClientSession *cli, const json_t *req,
             snprintf(err, err_sz, "Phòng thi riêng tư: bạn chưa được giáo viên phân công");
             return 0;
         }
-        *out = build_room_detail_by_id(target_id);
+        int include_teacher_data = (strcmp(role, "TEACHER") == 0);
+        *out = build_room_detail_by_id(target_id, include_teacher_data);
         if (*out == NULL) {
             snprintf(err, err_sz, "Không tìm thấy phòng thi #%d", target_id);
             return 0;
@@ -690,7 +674,7 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
     snprintf(meta, sizeof(meta),
              "roomId=%d name=%s mode=%s status=%s bankId=%d questions=%d/%d/%d duration=%ds",
              req_id, name_q, eff_mode, cur_status, eff_bank_id, eff_easy, eff_med, eff_hard, eff_dur);
-    log_activity(teacher_id, "ROOM_UPDATE", req_id, 0, ip, meta);
+    log_activity(teacher_id, "ROOM_UPDATE", req_id, ip, meta);
 
     *out = build_room_summary_by_id(req_id);
     if (*out == NULL) {
@@ -712,7 +696,6 @@ static int handle_room_update(ClientSession *cli, int teacher_id, int req_id,
 /*   3. Parse ISO UTC, ép startsAt > now và validate_room_window (> 1,5x dur).   */
 /*   4. Chặn nếu số assignedStudentIds vượt quá maxParticipants.                 */
 /*   5. Transaction BEGIN IMMEDIATE: INSERT phòng WAITING + UPSERT phân công.    */
-/*   6. Broadcast sự kiện ROOM_CREATED qua session_queue_broadcast().            */
 /* ---------------------------------------------------------------------------- */
 int handle_room_create_or_update(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
@@ -755,7 +738,7 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
             log_quote_value(del_name[0] ? del_name : "-", name_q, sizeof(name_q));
             char meta[256];
             snprintf(meta, sizeof(meta), "roomId=%d name=%s", req_id, name_q);
-            log_activity(teacher_id, "ROOM_DELETE", req_id, 0, ip, meta);
+            log_activity(teacher_id, "ROOM_DELETE", req_id, ip, meta);
         }
         *out = json_object();
         jset_bool(*out, "deleted", 1);
@@ -902,18 +885,13 @@ int handle_room_create_or_update(ClientSession *cli, const json_t *req,
     snprintf(create_meta, sizeof(create_meta),
              "roomId=%d name=%s mode=%s bankId=%d questions=%d/%d/%d duration=%ds assigned=%d",
              new_rid, name_q, mode, bank_id, easy_cnt, med_cnt, hard_cnt, duration_sec, an);
-    log_activity(teacher_id, "ROOM_CREATE", new_rid, 0, ip, create_meta);
+    log_activity(teacher_id, "ROOM_CREATE", new_rid, ip, create_meta);
 
     json_t *room = build_room_summary_by_id(new_rid);
     if (room == NULL) {
         snprintf(err, err_sz, "Không thể đọc lại phòng thi vừa tạo");
         return 0;
     }
-    /* Dùng json_object_set (tăng refcount, KHÔNG _new) để ev và *out đều hợp lệ */
-    json_t *ev = json_object();
-    jset_str(ev, "eventType", "ROOM_CREATED");
-    json_object_set(ev, "room", room);
-    session_queue_broadcast(cli, ev);
 
     *out = room;
     return 1;

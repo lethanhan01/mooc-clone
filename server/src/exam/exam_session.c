@@ -24,42 +24,33 @@
 /* Giới hạn số lượng câu hỏi tối đa cho 1 đề thi (khớp validation room_manager) */
 #define MAX_PICK_QUESTIONS 64
 
-/* Bốc ngẫu nhiên want câu hỏi thỏa bộ lọc (bank_id, topic, độ khó) và không trùng câu đã bốc */
+/* Bốc ngẫu nhiên want câu hỏi thỏa bộ lọc (bank_id, độ khó) và không trùng câu đã bốc */
 /* ---------------------------------------------------------------------------- */
 /* Hàm: pick_questions                                                          */
 /* Mục đích: Bốc ngẫu nhiên 'want' câu ACTIVE thỏa bộ lọc và không trùng lặp.    */
 /* Đầu vào:                                                                     */
 /*   - bank_id: lọc theo ngân hàng nếu > 0.                                     */
-/*   - topic: lọc LIKE '%topic%' nếu khác rỗng.                                 */
 /*   - diff: lọc độ khó ('EASY'/'MEDIUM'/'HARD'), hoặc rỗng khi bốc câu bù.     */
 /*   - want: số câu muốn thêm; max_q: trần kích thước mảng qids[].              */
 /*   - qids[], *qcnt: mảng tích lũy id câu đã bốc và số phần tử hiện có.        */
 /* Đầu ra: Ghi bổ sung id câu chưa trùng vào qids[] và tăng *qcnt.              */
 /* Thuật toán: SQL ORDER BY RANDOM() LIMIT max_q + kiểm tra trùng O(*qcnt*want).*/
 /* ---------------------------------------------------------------------------- */
-static void pick_questions(int bank_id, const char *topic, const char *diff,
+static void pick_questions(int bank_id, const char *diff,
                            int want, int max_q, int *qids, int *qcnt) {
     if (want <= 0 || *qcnt >= max_q) return;
-    const char *t = "";
-    if (topic) t = topic;
     const char *d = "";
     if (diff) d = diff;
 
     /* Chỉ thêm điều kiện lọc nào có truyền vào */
     char sql[256] = "SELECT id FROM questions WHERE status = 'ACTIVE'";
     if (bank_id > 0) strcat(sql, " AND bank_id = ?");
-    if (t[0]) strcat(sql, " AND topic LIKE ?");
     if (d[0]) strcat(sql, " AND difficulty = ?");
     strcat(sql, " ORDER BY RANDOM() LIMIT ?;");
 
     sqlite3_stmt *stmt = db_prepare(sql);
     int pos = 1;
     if (bank_id > 0) db_set_int(stmt, pos++, bank_id);
-    char pattern[160];
-    if (t[0]) {
-        snprintf(pattern, sizeof(pattern), "%%%s%%", t);
-        db_set_text(stmt, pos++, pattern);
-    }
     if (d[0]) db_set_text(stmt, pos++, d);
     db_set_int(stmt, pos++, max_q);
     if (!stmt) return;
@@ -142,15 +133,14 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     int found = 0;
     char status[32] = {0};
     char room_mode[16] = "EXAM";
-    char room_topic[128] = {0};
 
     /* Bước 1: Đọc cấu hình phòng thi (trạng thái, chế độ EXAM/PRACTICE, lịch mở/đóng) */
-    /* Ánh xạ cột SELECT exam_rooms (0..9):                                     */
+    /* Ánh xạ cột SELECT exam_rooms (0..8):                                     */
     /*   0=status, 1=duration_seconds, 2=starts_epoch, 3=ends_epoch,            */
-    /*   4=bank_id, 5=topic, 6=easy_count, 7=medium_count, 8=hard_count, 9=mode.*/
+    /*   4=bank_id, 5=easy_count, 6=medium_count, 7=hard_count, 8=mode.         */
     sqlite3_stmt *stmt = db_prepare(
         "SELECT status, duration_seconds, starts_epoch, ends_epoch, "
-        "       bank_id, topic, easy_count, medium_count, hard_count, mode "
+        "       bank_id, easy_count, medium_count, hard_count, mode "
         "FROM exam_rooms WHERE id = ? LIMIT 1;");
     db_set_int(stmt, 1, room_id);
     if (db_next_row(stmt)) {
@@ -160,11 +150,10 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         starts_epoch = db_read_int(stmt, 2);
         ends_epoch = db_read_int(stmt, 3);
         bank_id = db_read_int(stmt, 4);
-        snprintf(room_topic, sizeof(room_topic), "%s", db_read_text(stmt, 5));
-        easy_cnt = db_read_int(stmt, 6);
-        med_cnt = db_read_int(stmt, 7);
-        hard_cnt = db_read_int(stmt, 8);
-        const char *m = db_read_text(stmt, 9);
+        easy_cnt = db_read_int(stmt, 5);
+        med_cnt = db_read_int(stmt, 6);
+        hard_cnt = db_read_int(stmt, 7);
+        const char *m = db_read_text(stmt, 8);
         if (m[0]) {
             snprintf(room_mode, sizeof(room_mode), "%s", m);
         }
@@ -236,17 +225,11 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
         snprintf(err, err_sz, "Số lượng câu hỏi của phòng không hợp lệ (1–64)");
         return 0;
     }
-    const char *eff_topic = "";
-    if (bank_id <= 0) {
-        eff_topic = room_topic;
-    }
-        /* Bốc đúng định mức từng độ khó; thiếu thì bốc bù bất kỳ độ khó nào */
-    if (bank_id > 0 || eff_topic[0]) {
-        pick_questions(bank_id, eff_topic, "EASY", easy_cnt, target, qids, &qcnt);
-        pick_questions(bank_id, eff_topic, "MEDIUM", med_cnt, target, qids, &qcnt);
-        pick_questions(bank_id, eff_topic, "HARD", hard_cnt, target, qids, &qcnt);
-        pick_questions(bank_id, eff_topic, "", target - qcnt, target, qids, &qcnt);
-    }
+    /* Bốc đúng định mức từng độ khó; thiếu thì bốc bù bất kỳ độ khó nào */
+    pick_questions(bank_id, "EASY", easy_cnt, target, qids, &qcnt);
+    pick_questions(bank_id, "MEDIUM", med_cnt, target, qids, &qcnt);
+    pick_questions(bank_id, "HARD", hard_cnt, target, qids, &qcnt);
+    pick_questions(bank_id, "", target - qcnt, target, qids, &qcnt);
     if (qcnt == 0) {
         snprintf(err, err_sz, "Ngân hàng câu hỏi của phòng chưa có câu hỏi nào");
         return 0;
@@ -300,7 +283,7 @@ int handle_attempt_start(ClientSession *cli, const json_t *req,
     if (!is_practice) {
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-        log_activity(user_id, "START_EXAM", room_id, attempt_id, ip, meta);
+        log_activity(user_id, "START_EXAM", room_id, ip, meta);
     }
     *out = build_attempt_result(attempt_id);
     return *out != NULL;
@@ -417,7 +400,6 @@ static int check_active_attempt(ClientSession *cli, const json_t *req, int attem
 /*   - Chặn SINGLE_CHOICE gửi > 1 phương án.                                    */
 /*   - Chặn optionId không thuộc questionId này.                                */
 /* Transaction: DELETE cũ -> INSERT mới -> UPDATE answered_at (BEGIN IMMEDIATE).*/
-/* Broadcast: Đẩy ANSWER_PROGRESS (answeredCount/totalQuestions) cho giáo viên. */
 /* ---------------------------------------------------------------------------- */
 int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
                                  json_t **out, char *err, int err_sz) {
@@ -565,26 +547,8 @@ int handle_attempt_submit_answer(ClientSession *cli, const json_t *req,
             char meta[256];
             snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d questionId=%d answer=%s",
                      room_id, attempt_id, question_id, ans_detail);
-            log_activity(owner_uid, "ANSWER_CHANGE", room_id, attempt_id, ip, meta);
+            log_activity(owner_uid, "ANSWER_CHANGE", room_id, ip, meta);
         }
-
-        /* Đếm tiến độ theo số câu đã có ít nhất 1 lựa chọn để đẩy realtime */
-        sqlite3_stmt *t_st = db_prepare("SELECT COUNT(*) FROM attempt_answers WHERE attempt_id = ?;");
-        db_set_int(t_st, 1, attempt_id);
-        int total_q = db_get_int_and_close(t_st);
-
-        sqlite3_stmt *a_st = db_prepare(
-            "SELECT COUNT(DISTINCT question_id) FROM attempt_answer_options WHERE attempt_id = ?;");
-        db_set_int(a_st, 1, attempt_id);
-        int answered_q = db_get_int_and_close(a_st);
-
-        json_t *ev = json_object();
-        jset_str(ev, "eventType", "ANSWER_PROGRESS");
-        jset_int(ev, "roomId", room_id);
-        jset_int(ev, "userId", owner_uid);
-        jset_int(ev, "answeredCount", answered_q);
-        jset_int(ev, "totalQuestions", total_q);
-        session_queue_broadcast(cli, ev);
     }
 
     *out = json_object();
@@ -662,7 +626,7 @@ int handle_attempt_tab_switch(ClientSession *cli, const json_t *req,
         presence_touch(room_id, owner_uid, "ONLINE", ip);
         char meta[128];
         snprintf(meta, sizeof(meta), "roomId=%d attemptId=%d", room_id, attempt_id);
-        log_activity(owner_uid, "TAB_SWITCH", room_id, attempt_id, ip, meta);
+        log_activity(owner_uid, "TAB_SWITCH", room_id, ip, meta);
 
         json_t *ev = json_object();
         jset_str(ev, "eventType", "TAB_SWITCH");

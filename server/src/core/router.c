@@ -113,7 +113,7 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
     /* OP_ROOM_LIST_REQ: đa hợp truy vấn câu hỏi, lịch sử thi, danh sách phòng. */
     if (msg_type == OP_ROOM_LIST_REQ) {
         const char *type = jstr(req, "type", "");
-        if (strcmp(type, "questions") == 0 || jhas(req, "topic") || jhas(req, "questionId") || jhas(req, "bankId")) {
+        if (strcmp(type, "questions") == 0 || jhas(req, "questionId") || jhas(req, "bankId")) {
             return handle_question_query(cli, req, out, err_buf, err_sz);
         }
         if (strcmp(type, "my-attempts") == 0) return handle_get_my_attempts(cli, req, out, err_buf, err_sz);
@@ -139,13 +139,12 @@ static int dispatch_opcode(ClientSession *cli, int msg_type, const json_t *req,
         snprintf(err_buf, err_sz, "Thiếu attemptId khi nộp bài");
         return 0;
     }
-    /* OP_BANK_MUTATE_REQ: import nhiều câu hỏi, tạo/sửa 1 câu, hoặc sửa ngân hàng. */
+    /* OP_BANK_MUTATE_REQ: import nhiều câu hỏi, sửa 1 câu, hoặc sửa ngân hàng. */
     if (msg_type == OP_BANK_MUTATE_REQ) {
-        if (strcmp(action, "import-questions") == 0 || json_is_array(json_object_get(req, "questions"))) {
+        if (strcmp(action, "import-questions") == 0) {
             return handle_question_import(cli, req, out, err_buf, err_sz);
         }
-        if (strcmp(action, "create-question") == 0 || strcmp(action, "update-question") == 0 ||
-            json_is_object(json_object_get(req, "question"))) {
+        if (strcmp(action, "update-question") == 0) {
             return handle_question_create(cli, req, out, err_buf, err_sz);
         }
         return handle_bank_mutate(cli, req, out, err_buf, err_sz);

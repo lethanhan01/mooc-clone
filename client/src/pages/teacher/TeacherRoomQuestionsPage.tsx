@@ -9,7 +9,7 @@
  *   (tạo bản ghi câu hỏi mới trong `room.bankId`), KHÔNG gọi `useUpdateQuestionMutation()` ngay cả khi đang mở một câu có sẵn.
  *
  * API / TanStack Query / Mutation sử dụng:
- * - `useRoomDetailQuery(roomId)` -> tải thông tin phòng (chủ đề, `bankId`, lịch mở phòng; có polling thích ứng mặc định).
+ * - `useRoomDetailQuery(roomId)` -> tải thông tin phòng (chủ đề, `bankId`, lịch mở phòng; polling mặc định tắt).
  * - `useQuestionsListQuery()` -> tải toàn bộ câu hỏi từ `ROOM_LIST_REQ` (`type: 'questions'`).
  * - `useCreateQuestionMutation()` -> lưu câu hỏi mới vào SQLite qua `ROOM_CREATE_REQ`.
  * - `useDeleteQuestionMutation()` -> xóa câu hỏi đã chọn khỏi SQLite qua `ROOM_CREATE_REQ` (`action: 'delete'`).

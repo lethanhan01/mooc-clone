@@ -48,18 +48,20 @@ import {
   type MonitorFilterKey,
 } from './room-monitor.utils'
 
-/** Tập hợp sự kiện PUSH realtime khiến màn hình cần refetch đồng bộ cả chi tiết phòng và bảng điểm. */
-const MONITOR_EVENTS = new Set([
-  'PARTICIPANT_JOINED',
-  'STUDENT_LEFT',
-  'ANSWER_PROGRESS',
+/** Sự kiện vòng đời phòng ít tần suất -> refetch ngay để đổi trạng thái phòng tức thì. */
+const IMMEDIATE_MONITOR_EVENTS = new Set([
+  'EXAM_STARTED',
+  'EXAM_ENDED',
+])
+
+/** Sự kiện giám sát tức thì còn lại từ server -> gom debounce 600ms để tránh bão query SQL. */
+const DEBOUNCED_MONITOR_EVENTS = new Set([
   'STUDENT_SUBMITTED',
   'TAB_SWITCH',
-  'ROOM_STARTED',
-  'EXAM_ENDED',
-  'FORCE_SUBMIT',
-  'PRESENCE_UPDATED',
 ])
+
+const MONITOR_REFETCH_DEBOUNCE_MS = 600
+const MONITOR_POLLING_INTERVAL_MS = 5000
 
 export default function TeacherRoomMonitorPage() {
   const { roomId = '' } = useParams()
@@ -69,7 +71,9 @@ export default function TeacherRoomMonitorPage() {
   const [statusFilter, setStatusFilter] = useState<MonitorFilterKey>('all')
   const [logRefreshSignal, setLogRefreshSignal] = useState(0)
 
-  const { data: room, isLoading: isRoomLoading, isError: isRoomError, refetch: refetchRoom } = useRoomDetailQuery(roomId)
+  const { data: room, isLoading: isRoomLoading, isError: isRoomError, refetch: refetchRoom } = useRoomDetailQuery(roomId, {
+    polling: MONITOR_POLLING_INTERVAL_MS,
+  })
   const {
     data: resultsData,
     isLoading: isResultsLoading,
@@ -77,6 +81,7 @@ export default function TeacherRoomMonitorPage() {
     refetch: refetchResults,
   } = useRoomResultsQuery(roomId, {
     pollingStatus: room?.status,
+    pollingMs: MONITOR_POLLING_INTERVAL_MS,
   })
   const isEnded = Boolean(room && (room.status?.toUpperCase() === 'ENDED' || room.status === 'finished'))
   const prevEndedRef = useRef<boolean | null>(null)
@@ -93,17 +98,49 @@ export default function TeacherRoomMonitorPage() {
   useEffect(() => {
     const targetId = room?.id ?? Number(roomId)
     if (!Number.isInteger(targetId) || targetId <= 0) return
-    return gatewayClient.onBroadcast((raw) => {
-      if (!raw || typeof raw !== 'object') return
-      const ev = raw as { eventType?: string; roomId?: number; displayName?: string; username?: string }
-      if (ev.roomId !== undefined && Number(ev.roomId) !== targetId) return
-      if (!ev.eventType || !MONITOR_EVENTS.has(ev.eventType)) return
-      if (ev.eventType === 'TAB_SWITCH') {
-        toast.warning(`Cảnh báo chuyển tab: ${ev.displayName || ev.username || 'Thí sinh'}`)
+
+    let debounceTimer: number | null = null
+    const flushRefetch = () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer)
+        debounceTimer = null
       }
       void refetchRoom()
       void refetchResults()
+    }
+
+    const unsub = gatewayClient.onBroadcast((raw) => {
+      if (!raw || typeof raw !== 'object') return
+      const ev = raw as { eventType?: string; roomId?: number; displayName?: string; username?: string }
+      if (!ev.eventType) return
+
+      if (ev.eventType === 'SERVER_RECONNECTED') {
+        flushRefetch()
+        return
+      }
+      if (ev.roomId !== undefined && Number(ev.roomId) !== targetId) return
+
+      if (IMMEDIATE_MONITOR_EVENTS.has(ev.eventType)) {
+        flushRefetch()
+        return
+      }
+      if (!DEBOUNCED_MONITOR_EVENTS.has(ev.eventType)) return
+
+      if (ev.eventType === 'TAB_SWITCH') {
+        toast.warning(`Cảnh báo chuyển tab: ${ev.displayName || ev.username || 'Thí sinh'}`)
+      }
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer)
+      }
+      debounceTimer = window.setTimeout(flushRefetch, MONITOR_REFETCH_DEBOUNCE_MS)
     })
+
+    return () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer)
+      }
+      unsub()
+    }
   }, [room?.id, roomId, refetchRoom, refetchResults])
 
   const totalQ = room ? room.easyCount + room.mediumCount + room.hardCount : 0

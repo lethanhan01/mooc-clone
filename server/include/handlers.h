@@ -96,13 +96,12 @@ json_t *topic_stats_to_json(const TopicStat *stats, int cnt);
  * @param[in] actor_user_id ID người thực hiện (`<= 0` ghi `userId=0`).
  * @param[in] action        Mã hành động bắt buộc (ví dụ `"ROOM_CREATE"`, `"OFFLINE"`); NULL/rỗng bỏ qua.
  * @param[in] room_id       ID phòng thi liên quan (`> 0` bảo đảm có token `roomId=<id>` để Client lọc).
- * @param[in] attempt_id    ID lượt làm bài liên quan (thông tin phụ, không bắt buộc).
  * @param[in] ip_address    Địa chỉ IP client; NULL/rỗng mặc định thành `"127.0.0.1"`.
  * @param[in] metadata_text Chuỗi mô tả bổ sung; NULL đổi thành `"-"`.
  * @return Không trả giá trị (void).
  */
 void log_activity(int actor_user_id, const char *action, int room_id,
-                  int attempt_id, const char *ip_address, const char *metadata_text);
+                  const char *ip_address, const char *metadata_text);
 
 /**
  * @brief Ghi một sự kiện vận hành/lỗi (operational log) vào `<log_dir>/server.log` (thread-safe).
@@ -144,10 +143,8 @@ void log_set_dir(const char *dir_path);
 
 /**
  * @brief Cập nhật trạng thái kết nối (`ONLINE`/`OFFLINE`) trong bảng RAM `g_presence`.
- *
- * @return `1` nếu trạng thái kết nối vừa thay đổi (để caller broadcast nếu cần); `0` nếu giữ nguyên.
  */
-int presence_touch(int room_id, int user_id, const char *status, const char *ip_address);
+void presence_touch(int room_id, int user_id, const char *status, const char *ip_address);
 
 /**
  * @brief Đọc trạng thái kết nối và mốc `last_seen_at` (ISO UTC) từ bảng RAM `g_presence`.
@@ -159,17 +156,13 @@ int presence_get(int room_id, int user_id, char *status_out, int status_sz,
 
 /**
  * @brief Chuyển toàn bộ phòng đang `ONLINE` của `user_id` sang `OFFLINE` (bỏ qua `skip_room_id`).
- *
- * @return Số `room_id` đã ghi vào `out_room_ids` (tối đa `max_count`).
  */
-int presence_mark_user_offline(int user_id, int skip_room_id, int *out_room_ids, int max_count);
+void presence_mark_user_offline(int user_id, int skip_room_id);
 
 /**
  * @brief Quét thí sinh quá hạn heartbeat trong phòng `EXAM` `RUNNING`, đánh dấu `OFFLINE` và ghi `HEARTBEAT_TIMEOUT`.
- *
- * @return Số cặp `(room_id, user_id)` đã ghi vào `out_rids`/`out_uids` (tối đa `max_count`).
  */
-int presence_expire_stale(long now_epoch, int timeout_sec, int *out_rids, int *out_uids, int max_count);
+void presence_expire_stale(long now_epoch, int timeout_sec);
 
 /**
  * @brief Xóa trắng bảng trạng thái `g_presence` trong RAM (dùng cho unit test).
@@ -349,16 +342,6 @@ int handle_question_import(ClientSession *cli, const json_t *req, json_t **out, 
 /* ==== Nhóm 5: Quản lý phòng thi và điều phối thời gian ==== */
 
 /**
- * @brief Thu thập danh sách ID sinh viên tham gia phòng thi vào mảng `uids`.
- *
- * @param[in]  room_id ID phòng thi.
- * @param[out] uids    Mảng số nguyên nhận danh sách `user_id`.
- * @param[in]  max_u   Số phần tử tối đa của mảng `uids`.
- * @return Số lượng `user_id` đã ghi vào `uids`.
- */
-int collect_room_participant_ids(int room_id, int *uids, int max_u);
-
-/**
  * @brief Xây dựng đối tượng JSON tóm tắt thông tin phòng thi theo ID.
  *
  * @param[in] target_id ID phòng thi trong bảng `exam_rooms`.
@@ -419,6 +402,17 @@ int finish_room_by_id(int room_id);
 int sync_room_schedule_by_id(int room_id);
 
 /**
+ * @brief Tự động chốt (`AUTO_SUBMITTED`) các lượt thi cá nhân đã quá hạn `deadline_epoch + 2`.
+ *
+ * Lọc theo `room_id > 0`, hoặc `user_id > 0`, hoặc toàn hệ thống (cả hai `<= 0`).
+ * Các con trỏ `out_rids`/`out_uids`/`out_scores` đều tùy chọn (truyền NULL nếu không cần broadcast).
+ *
+ * @return Số lượt thi đã chốt thành công (tối đa `min(max_out, 64)`).
+ */
+int auto_submit_expired_attempts(int room_id, int user_id, long now_t,
+                                 int *out_rids, int *out_uids, double *out_scores, int max_out);
+
+/**
  * @brief Quét định kỳ mọi phòng thi và tự động mở/kết thúc các phòng/lượt thi đến hạn.
  *
  * Được gọi mỗi 1 giây từ `timer_thread_fn` trong `main.c`; tự chịu trách nhiệm khóa `g_db_mutex`.
@@ -451,21 +445,6 @@ int handle_room_join_or_leave(ClientSession *cli, const json_t *req, json_t **ou
  * @return Luôn trả `1`.
  */
 int grade_attempt_question(int attempt_id, int qid, int *out_answered, int *out_correct);
-
-/**
- * @brief Chấm điểm và thống kê kết quả theo chủ đề cho một lượt làm bài.
- *
- * @param[in]  attempt_id   ID lượt làm bài cần chấm.
- * @param[out] out_total    Nhận tổng số câu hỏi.
- * @param[out] out_answered Nhận số câu đã trả lời.
- * @param[out] out_correct  Nhận số câu trả lời đúng.
- * @param[out] tstats       Mảng nhận thống kê theo từng chủ đề (có thể NULL).
- * @param[out] out_tcnt     Nhận số phần tử chủ đề đã ghi vào `tstats`.
- * @param[in]  max_t        Số phần tử tối đa của mảng `tstats`.
- * @return Không trả giá trị (void).
- */
-void grade_attempt_summary(int attempt_id, int *out_total, int *out_answered, int *out_correct,
-                           TopicStat *tstats, int *out_tcnt, int max_t);
 
 /**
  * @brief Chấm điểm và lưu snapshot kết quả cuối cùng của một lượt làm bài vào `exam_attempts`.

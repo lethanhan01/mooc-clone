@@ -20,9 +20,9 @@ export interface PlainTextLogViewerProps {
   searchPlaceholder: string
   query: string
   onQueryChange: (value: string) => void
-  filterGroup: string
-  onFilterGroupChange: (value: string) => void
-  filterOptions: PlainTextLogFilterOption[]
+  filterGroup?: string
+  onFilterGroupChange?: (value: string) => void
+  filterOptions?: PlainTextLogFilterOption[]
   totalCount: number
   filteredCount: number
   filteredText: string
@@ -80,15 +80,17 @@ export function PlainTextLogViewer({
               className="h-9"
             />
           </div>
-          <div className="w-full sm:w-64">
-            <Select
-              ariaLabel="Lọc theo nhóm sự kiện"
-              size="sm"
-              value={filterGroup}
-              onValueChange={onFilterGroupChange}
-              options={filterOptions}
-            />
-          </div>
+          {filterOptions && filterOptions.length > 0 && filterGroup !== undefined && onFilterGroupChange ? (
+            <div className="w-full sm:w-64">
+              <Select
+                ariaLabel="Lọc theo nhóm sự kiện"
+                size="sm"
+                value={filterGroup}
+                onValueChange={onFilterGroupChange}
+                options={filterOptions}
+              />
+            </div>
+          ) : null}
         </div>
         <div className="flex items-center gap-3">
           <Text size="xs" tone="muted" className="font-mono whitespace-nowrap">
