@@ -1,5 +1,5 @@
 -- ============================================================================
--- Dữ liệu nền sạch cho hệ thống mooc-clone (khớp schema SQLite3 v3)
+-- Dữ liệu nền sạch cho hệ thống mooc-clone (khớp server/sql/schema.sql)
 -- Khởi tạo bằng lệnh: cd server && make seed
 -- Phạm vi: Chỉ nạp dữ liệu danh mục nền sạch (users, semesters, subjects,
 --   question_banks 1-1, 143 câu hỏi ACTIVE gồm cả SINGLE_CHOICE & MULTIPLE_CHOICE).

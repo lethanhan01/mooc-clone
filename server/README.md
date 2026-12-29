@@ -9,7 +9,7 @@ server/
 |-- Makefile                # Biên dịch tường minh -> server/build/
 |-- include/                # 5 file header (.h) giữ phẳng: auth, db, handlers, protocol, server
 |-- sql/
-|   |-- schema.sql          # Khởi tạo 12 bảng SQLite3 (v9, 10 index, 2 trigger) và tài khoản admin/admin
+|   |-- schema.sql          # Khởi tạo 12 bảng SQLite3 (11 index, 2 trigger) và tài khoản admin/admin
 |   `-- seed.sql            # Dữ liệu nền sạch: 6 tài khoản demo, 4 học kỳ, 6 môn/bank 1-1, 143 câu ACTIVE
 |-- src/
 |   |-- core/               # main.c, protocol.c, db.c, session.c, router.c
@@ -27,7 +27,7 @@ server/
 
 ### Ghi chú nhanh về dữ liệu & nhật ký
 
-- **CSDL SQLite3 schema v9** (`PRAGMA user_version = 9`, khớp `DB_SCHEMA_VERSION = 9` trong [include/db.h](include/db.h)): 12 bảng, 10 index, 2 trigger (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`). Chỉ bổ sung 1 bảng `student_reports` (`id, user_id, title, content, is_done, created_at` — dùng chung cho báo cáo sự cố và yêu cầu quên mật khẩu); `db_init()` tự động nâng cấp DB v8 lên v9 khi khởi động. Bảng `audit_logs` và `presence` đã được bỏ khỏi DB.
+- **CSDL SQLite3 (1 schema duy nhất)**: 12 bảng, 11 index, 2 trigger (`trg_exam_attempts_one_per_exam`, `trg_questions_ignore_duplicate`), không quản lý phiên bản hay auto-migration (`db_init()` nạp [sql/schema.sql](sql/schema.sql) khi CSDL chưa có bảng `users` và mở dùng thẳng khi đã tồn tại). Bảng `student_reports` (`id, user_id, category, room_id, question_id, title, content, status, teacher_note, resolved_at, created_at`) dùng chung cho báo cáo sự cố và yêu cầu quên mật khẩu; bảng `audit_logs` và `presence` đã được bỏ khỏi DB.
 - **4 tính năng mở rộng (đặt đúng từng module nghiệp vụ)**: tái sử dụng các opcode hiện có để không phải sửa `client/native/`:
   - `OP_ROOM_LIST_REQ` (`0x10`): `type="honor-roll"` (`src/exam/honor_roll.c`, Top 5 học kỳ hiện tại — TB cộng điểm TB từng môn), `type="score-summary"` (`src/exam/score_summary.c`, Bảng điểm TB từng môn học kỳ hiện tại).
   - `OP_AUTH_LOGIN_REQ` (`0x01`): `action="request-reset"` (`src/auth/student_admin.c`, SV gửi yêu cầu quên mật khẩu, ghi vào `student_reports`).
@@ -55,7 +55,7 @@ Chạy từ thư mục `server/` (đảm bảo đường dẫn tương đối `d
 ```bash
 make all                    # Biên dịch -> build/exam_server
 make test                   # Biên dịch và chạy toàn bộ 19 unit test suite -> build/unit_tests
-make seed                   # Tái tạo data/exam_system.db (schema v9 + 143 câu hỏi mẫu sạch)
+make seed                   # Tái tạo data/exam_system.db (schema + 143 câu hỏi mẫu sạch)
 make run                    # Chạy server trên cổng 8080 (./build/exam_server 8080)
 ./build/exam_server 18080   # Chạy server trên cổng tùy chọn
 make clean                  # Xóa toàn bộ thư mục build/ (giữ nguyên data/ và logs/)

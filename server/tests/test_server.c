@@ -6,7 +6,7 @@
 /* Phạm vi kiểm thử:                                                            */
 /*   - Đóng khung TCP 4 byte Big-Endian (dính gói/cắt gói) & roundtrip Jansson. */
 /*   - Băm mật khẩu SHA-256 + salt bằng OpenSSL libcrypto.                      */
-/*   - Schema v2 (PRAGMA user_version=2, CHECK 1.5x, composite FK, trigger).    */
+/*   - Schema SQLite3 (CHECK 1.5x, composite FK, trigger, mở lại DB hiện có).   */
 /*   - Clone-on-Edit câu hỏi, import Excel all-or-nothing, quan hệ 1-1 môn/bank.*/
 /*   - Phòng PRIVATE, sức chứa max_participants, vào muộn 50%, F5 resume.       */
 /*   - Tự động mở/đóng phòng, tự nộp khi hết giờ, audit log & chống N+1 CTE.    */
@@ -918,20 +918,19 @@ static void cleanup_tmp_db(const char *path) {
 }
 
 /* ---------------------------------------------------------------------------- */
-/* Hàm test: test_db_schema_v2_constraints_and_version                          */
-/* Mục đích: Kiểm chứng toàn bộ ràng buộc toàn vẹn tầng CSDL schema v2:         */
-/*   - PRAGMA user_version == DB_SCHEMA_VERSION (2) và từ chối DB version 1.    */
+/* Hàm test: test_db_schema_constraints_and_reopen                              */
+/* Mục đích: Kiểm chứng toàn bộ ràng buộc toàn vẹn tầng CSDL và mở lại DB:      */
 /*   - parse_iso_utc() chấp nhận epoch 0/ms và từ chối ngày sai hoặc thiếu 'Z'. */
 /*   - CHECK system_role, UNIQUE COLLATE NOCASE, chặn loại FILL, NOT NULL FK.   */
 /*   - CHECK khung giờ 2*(ends-starts) > 3*duration (chặn biên 1.5x, nhận 901s).*/
 /*   - Trigger trg_exam_attempts_one_per_exam chặn thi lần 2 ở EXAM, mở PRACTICE*/
 /*   - Composite FK attempt_answer_options chặn ghép option_id của câu khác.     */
+/*   - Mở lại DB đã khởi tạo giữ nguyên dữ liệu, bật FK và báo lỗi khi thiếu SQL*/
 /* ---------------------------------------------------------------------------- */
-static void test_db_schema_v2_constraints_and_version(void) {
-    const char *tmp_db = "/tmp/mooc_test_schema_v2.db";
+static void test_db_schema_constraints_and_reopen(void) {
+    const char *tmp_db = "/tmp/mooc_test_schema.db";
     cleanup_tmp_db(tmp_db);
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init v2");
-    ASSERT_TRUE(db_get_user_version() == DB_SCHEMA_VERSION, "user_version == 2");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init fresh");
 
     /* parse_iso_utc checks */
     time_t parsed_ep = 0;
@@ -1008,15 +1007,26 @@ static void test_db_schema_v2_constraints_and_version(void) {
         "SELECT COUNT(*) FROM pragma_table_info('question_banks') WHERE name = 'owner_id';")) == 0,
         "question_banks has no owner_id column");
 
-    /* Version mismatch check (user_version = 7 rejected by schema v8) */
-    ASSERT_TRUE(db_run_sql("PRAGMA user_version = 7;") == 0, "downgrade version to 7");
+    /* Mở lại DB đã khởi tạo: không chạy lại schema.sql, giữ nguyên dữ liệu và bật FK */
     db_close();
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == -1, "db_init rejects user_version = 7");
-    ASSERT_TRUE(g_db == NULL, "db_init closes g_db on mismatch");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "db_init reopens existing DB");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM exam_attempts;")) == 3,
+                "existing rows preserved on reopen");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("PRAGMA foreign_keys;")) == 1,
+                "foreign_keys stays ON after reopen");
+    db_close();
     cleanup_tmp_db(tmp_db);
 
+    /* DB trống với schema_path không tồn tại phải đóng kết nối sạch và trả -1 */
+    const char *missing_db = "/tmp/mooc_test_missing_schema.db";
+    cleanup_tmp_db(missing_db);
+    ASSERT_TRUE(db_init(missing_db, "/tmp/no_such_schema.sql") == -1,
+                "db_init fails when schema file missing");
+    ASSERT_TRUE(g_db == NULL, "db_init closes g_db on missing schema");
+    cleanup_tmp_db(missing_db);
+
     g_pass++;
-    printf("[PASS] test_db_schema_v2_constraints_and_version\n");
+    printf("[PASS] test_db_schema_constraints_and_reopen\n");
 }
 
 /* ---------------------------------------------------------------------------- */
@@ -2395,8 +2405,7 @@ static void test_seed_sql_integrity(void) {
     free(sql);
     ASSERT_TRUE(rc == 0, "execute sql/seed.sql cleanly");
 
-    /* 1. Khóa ngoại và phiên bản schema */
-    ASSERT_TRUE(db_get_user_version() == DB_SCHEMA_VERSION, "seed DB schema v3");
+    /* 1. Khóa ngoại toàn vẹn trên dữ liệu mẫu */
     sqlite3_stmt *fk = db_prepare("PRAGMA foreign_key_check;");
     ASSERT_TRUE(db_next_row(fk) == 0, "0 foreign key violations in seed.sql");
     db_close_stmt(fk);
@@ -3004,42 +3013,16 @@ static void test_room_detail_hides_monitor_for_student(void) {
 
 /* ---------------------------------------------------------------------------- */
 /* Hàm: test_extra_features                                                     */
-/* Mục đích: Kiểm thử toàn bộ 4 tính năng mở rộng (schema v9, tự nâng v8 -> v9, */
-/*   Bảng Vinh danh Top 5, Bảng điểm tổng hợp, Báo cáo sự cố và Quên/Reset MK   */
-/*   cố định password123 kèm kiểm tra không còn bảng password_reset_requests).  */
+/* Mục đích: Kiểm thử toàn bộ 4 tính năng mở rộng (Bảng Vinh danh Top 5,        */
+/*   Bảng điểm tổng hợp, Báo cáo sự cố và Quên/Reset MK cố định password123     */
+/*   kèm kiểm tra bảng student_reports và không còn password_reset_requests).   */
 /* ---------------------------------------------------------------------------- */
 static void test_extra_features(void) {
     const char *tmp_db = "/tmp/test_extra_features.db";
     cleanup_tmp_db(tmp_db);
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "init db v10");
-    ASSERT_TRUE(db_get_user_version() == 10, "schema user_version == 10");
-
-    /* Kiểm tra tự nâng cấp schema v8 -> v10 */
-    ASSERT_TRUE(db_run_sql("DROP TABLE IF EXISTS student_reports; PRAGMA user_version = 8;") == 0, "simulate v8");
-    db_close();
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "auto migrate v8->v10");
-    ASSERT_TRUE(db_get_user_version() == 10, "migrated v8->v10 version == 10");
+    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "init db");
+    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='student_reports';")) == 1, "student_reports table exists");
     ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='password_reset_requests';")) == 0, "no separate password_reset_requests table");
-
-    /* Kiểm tra tự nâng cấp schema v9 -> v10 bảo toàn báo cáo thường & yêu cầu Quên mật khẩu */
-    ASSERT_TRUE(db_run_sql(
-        "DROP TABLE IF EXISTS student_reports;"
-        "CREATE TABLE student_reports ("
-        " id INTEGER PRIMARY KEY,"
-        " user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
-        " title TEXT NOT NULL, content TEXT NOT NULL,"
-        " is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),"
-        " created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z');"
-        "INSERT INTO student_reports (id, user_id, title, content, is_done, created_at) VALUES "
-        " (10, 1, 'Lỗi cũ', 'Nội dung cũ', 1, '2026-01-01T00:00:00Z'),"
-        " (11, 1, 'Quên mật khẩu', 'Reset cũ', 0, '2026-01-02T00:00:00Z');"
-        "PRAGMA user_version = 9;") == 0, "simulate v9 with data");
-    db_close();
-    ASSERT_TRUE(db_init(tmp_db, "sql/schema.sql") == 0, "auto migrate v9->v10");
-    ASSERT_TRUE(db_get_user_version() == 10, "migrated v9->v10 version == 10");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM student_reports WHERE id=10 AND category='SYSTEM' AND status='RESOLVED' AND resolved_at='2026-01-01T00:00:00Z';")) == 1, "v9 normal report migrated");
-    ASSERT_TRUE(db_get_int_and_close(db_prepare("SELECT COUNT(*) FROM student_reports WHERE id=11 AND category='PASSWORD_RESET' AND status='OPEN' AND resolved_at IS NULL;")) == 1, "v9 password reset migrated");
-    ASSERT_TRUE(db_run_sql("DELETE FROM student_reports;") == 0, "cleanup migrated test rows");
 
     ClientSession tcli;
     ClientSession scli;
@@ -3253,7 +3236,7 @@ int main(void) {
     test_protocol_framing_and_sticky_stream();
     test_format_client_addr();
     test_sha256_hashing();
-    test_db_schema_v2_constraints_and_version();
+    test_db_schema_constraints_and_reopen();
     test_question_clone_on_edit_and_validation();
     test_room_transactions_security_and_members();
     test_attempt_options_snapshot_and_auto_submit();

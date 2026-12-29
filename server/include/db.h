@@ -13,22 +13,19 @@
 #include <sqlite3.h>
 #include <time.h>
 
-/** Phiên bản schema SQLite yêu cầu; phải khớp với `PRAGMA user_version` trong `sql/schema.sql`. */
-#define DB_SCHEMA_VERSION 10
-
 /** Con trỏ kết nối SQLite toàn cục; mọi truy cập đa luồng phải giữ `g_db_mutex`. */
 extern sqlite3 *g_db;
 
 /**
- * @brief Mở CSDL SQLite, cấu hình WAL + khóa ngoại và kiểm tra/khởi tạo schema.
+ * @brief Mở CSDL SQLite, cấu hình WAL + khóa ngoại và khởi tạo schema nếu DB còn trống.
  *
  * Tạo sẵn thư mục `data` và `logs` nếu chưa có, đặt `busy_timeout` 5000 ms, bật
  * `journal_mode=WAL` và `foreign_keys=ON`. Nếu chưa có bảng `users` thì thực thi
- * toàn bộ `schema_path`; ngược lại kiểm tra `PRAGMA user_version == DB_SCHEMA_VERSION`.
+ * toàn bộ `schema_path`; ngược lại mở và sử dụng trực tiếp tệp CSDL hiện có.
  *
  * @param[in] db_path     Đường dẫn tệp SQLite (ví dụ `"data/exam_system.db"`).
  * @param[in] schema_path Đường dẫn tệp SQL tạo bảng (ví dụ `"sql/schema.sql"`).
- * @return `0` nếu khởi tạo thành công; `-1` nếu lỗi mở file, thiếu schema hoặc lệch phiên bản.
+ * @return `0` nếu khởi tạo thành công; `-1` nếu lỗi mở file hoặc lỗi nạp schema.
  */
 int db_init(const char *db_path, const char *schema_path);
 
@@ -40,13 +37,6 @@ int db_init(const char *db_path, const char *schema_path);
  * @return Không trả giá trị (void).
  */
 void db_close(void);
-
-/**
- * @brief Đọc giá trị `PRAGMA user_version` hiện tại của tệp SQLite.
- *
- * @return Phiên bản schema (số nguyên không âm); trả `0` nếu chưa gán hoặc lỗi truy vấn.
- */
-int db_get_user_version(void);
 
 /* ==== Bộ hàm SQLite tối giản (giống đọc file: mở -> đọc từng dòng -> đóng) ====
  *   1. sqlite3_stmt *st = db_prepare(sql);   (mở câu SQL, giống fopen)

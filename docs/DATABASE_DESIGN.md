@@ -1,6 +1,6 @@
-# Thiết kế Cơ sở dữ liệu & Kiến trúc Lưu trữ SQLite3 — `mooc-clone` (Schema v10)
+# Thiết kế Cơ sở dữ liệu & Kiến trúc Lưu trữ SQLite3 — `mooc-clone`
 
-Tài liệu kỹ thuật mô tả thiết kế cơ sở dữ liệu SQLite3 chuẩn hóa **12 bảng (1NF–3NF, strict DAG 7 tầng không phụ thuộc vòng tròn)**, trạng thái hiện diện `g_presence[1024]` trong RAM và hệ thống lưu nhật ký thuần tệp của dự án `mooc-clone` (`PRAGMA user_version = 10`).
+Tài liệu kỹ thuật mô tả thiết kế cơ sở dữ liệu SQLite3 chuẩn hóa **12 bảng (1NF–3NF, strict DAG 7 tầng không phụ thuộc vòng tròn)**, trạng thái hiện diện `g_presence[1024]` trong RAM và hệ thống lưu nhật ký thuần tệp của dự án `mooc-clone` (1 phiên bản schema duy nhất).
 
 Tham chiếu nguồn trong kho mã:
 - Schema đích & seed `admin`: [server/sql/schema.sql](../server/sql/schema.sql)
@@ -13,11 +13,11 @@ Tham chiếu nguồn trong kho mã:
 ## Mục lục
 
 1. [Tổng quan kiến trúc lưu trữ & đồng bộ](#1-tổng-quan-kiến-trúc-lưu-trữ--đồng-bộ)
-2. [Sơ đồ ERD 11 bảng & Kiểm chứng DAG 7 tầng](#2-sơ-đồ-erd-11-bảng--kiểm-chứng-dag-7-tầng)
+2. [Sơ đồ ERD 12 bảng & Kiểm chứng DAG 7 tầng](#2-sơ-đồ-erd-12-bảng--kiểm-chứng-dag-7-tầng)
 3. [Chuẩn hóa 1NF–3NF & Bất biến lịch sử thi](#3-chuẩn-hóa-1nf3nf--bất-biến-lịch-sử-thi)
-4. [Từ điển dữ liệu (11 bảng nghiệp vụ)](#4-từ-điển-dữ-liệu-11-bảng-nghiệp-vụ)
+4. [Từ điển dữ liệu (12 bảng nghiệp vụ)](#4-từ-điển-dữ-liệu-12-bảng-nghiệp-vụ)
 5. [Chiến lược chỉ mục & Kết quả EXPLAIN QUERY PLAN](#5-chiến-lược-chỉ-mục--kết-quả-explain-query-plan)
-6. [Quản lý phiên bản schema & Các điểm giữ đơn giản (shortcut)](#6-quản-lý-phiên-bản-schema--các-điểm-giữ-đơn-giản-shortcut)
+6. [Cơ chế khởi tạo CSDL & Các điểm giữ đơn giản (shortcut)](#6-cơ-chế-khởi-tạo-csdl--các-điểm-giữ-đơn-giản-shortcut)
 
 ---
 
@@ -25,15 +25,15 @@ Tham chiếu nguồn trong kho mã:
 
 Chỉ tiến trình Server C11 (`server/build/exam_server`) truy cập trực tiếp tệp SQLite3 `server/data/exam_system.db` qua `libsqlite3` (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; sqlite3_busy_timeout=5000`).
 
-Các mốc tinh gọn lưu trữ chính đến **Schema v8**:
-- **v4–v5:** Loại bỏ bảng `audit_logs` (chuyển sang nhật ký thuần tệp) và bảng `room_client_presence` (chuyển sang mảng RAM `g_presence[1024]` để tránh ghi đĩa ở mỗi nhịp heartbeat 15 giây).
-- **v6–v7:** Gộp toàn bộ audit log và operational log vào **1 tệp duy nhất** `server/logs/server.log` (định dạng ISO-8601 `+07:00`, bảo vệ bằng `g_log_mutex`), bỏ cột `exam_attempts.tab_switch_count` cùng `g_dedup_ring`, và bổ sung trigger `trg_questions_ignore_duplicate`.
-- **v8:** Loại bỏ 2 cột khóa ngoại write-only không được đọc ở bất kỳ đâu (`question_banks.owner_id` và `questions.created_by`) vì mọi tài khoản `TEACHER` đồng quyền quản lý chung bộ đề và truy vết thao tác đã có trong `server/logs/server.log`.
-- **v9–v10:** Bổ sung bảng `student_reports` (tầng 5) gộp báo cáo sự cố có phân loại (`SYSTEM` / `QUESTION` / `EXAM`, gắn tùy chọn `room_id`, `question_id` với `ON DELETE SET NULL`, 3 trạng thái `OPEN` / `RESOLVED` / `REJECTED`, `teacher_note`, `resolved_at`) và yêu cầu quên mật khẩu (`category = 'PASSWORD_RESET'`, ẩn khỏi trang Báo cáo, chỉ xử lý tại Quản lý sinh viên), kèm 2 chỉ mục `ix_student_reports_user` và `ix_student_reports_status_cat`.
+Các nguyên tắc tinh gọn lưu trữ trong thiết kế hiện hành:
+- **Tách log và presence khỏi SQLite:** Không lưu bảng `audit_logs` hay `room_client_presence` trong DB; toàn bộ audit log và operational log ghi chung vào **1 tệp duy nhất** `server/logs/server.log` (ISO-8601 `+07:00`, bảo vệ bằng `g_log_mutex`), còn trạng thái `ONLINE`/`OFFLINE` lưu trong mảng RAM `g_presence[1024]` để tránh ghi đĩa theo nhịp heartbeat 15 giây.
+- **Lược bỏ cột dư thừa:** Không giữ `exam_attempts.tab_switch_count` hay 2 cột khóa ngoại write-only (`question_banks.owner_id`, `questions.created_by`), vì mọi tài khoản `TEACHER` đồng quyền quản lý chung bộ đề và truy vết thao tác nằm trong `server/logs/server.log`.
+- **Chống trùng câu hỏi ở tầng DB:** Trigger `trg_questions_ignore_duplicate` tự bỏ qua câu hỏi `ACTIVE` trùng nội dung trong cùng ngân hàng.
+- **Gộp báo cáo sự cố & quên mật khẩu:** Bảng `student_reports` (tầng 5) lưu chung báo cáo có phân loại (`SYSTEM` / `QUESTION` / `EXAM`, gắn tùy chọn `room_id`, `question_id` với `ON DELETE SET NULL`, 3 trạng thái `OPEN` / `RESOLVED` / `REJECTED`, `teacher_note`, `resolved_at`) và yêu cầu quên mật khẩu (`category = 'PASSWORD_RESET'`, ẩn khỏi trang Báo cáo, chỉ xử lý tại Quản lý sinh viên), kèm 2 chỉ mục `ix_student_reports_user` và `ix_student_reports_status_cat`.
 
 | Vùng lưu trữ | Vị trí | Nội dung | Bền vững |
 | :--- | :--- | :--- | :--- |
-| **SQLite3 WAL** | `server/data/exam_system.db` (`-wal`, `-shm`) | 12 bảng nghiệp vụ, 11 index, 2 trigger (`PRAGMA user_version = 10`) | Có |
+| **SQLite3 WAL** | `server/data/exam_system.db` (`-wal`, `-shm`) | 12 bảng nghiệp vụ, 11 index, 2 trigger | Có |
 | **RAM (Server)** | `g_clients[256]`, `g_sessions[512]`, `g_presence[1024]` | Kết nối TCP, phiên đăng nhập token, hàng đợi `pending_broadcasts[32]` và trạng thái kết nối `ONLINE`/`OFFLINE` theo cặp `(room_id, user_id)` | Mất khi restart |
 | **Log text (Server)** | `server/logs/server.log` | Tệp nhật ký duy nhất chứa cả audit log (`log_activity`) và operational log (`log_server_event`), ghi theo con trỏ `FILE*` dưới `g_log_mutex`, đọc tăng dần theo byte offset | Có (`append`) |
 | **Log text (Client)** | `client/data/logs/student/*.txt` và `client/data/logs/teacher/room-<roomId>.txt` | Nhật ký từng lượt làm bài của Sinh viên (`EXAM` & `PRACTICE`) và bản đồng bộ từng phòng thi của Giáo viên | Có (`append` / `write`) |
@@ -52,7 +52,7 @@ flowchart LR
         T --> LOG
     end
     S --> R
-    DAL -->|"libsqlite3 WAL"| DB[("server/data/exam_system.db (v8)")]
+    DAL -->|"libsqlite3 WAL"| DB[("server/data/exam_system.db")]
     LOG -->|"append / read"| LF["server/logs/server.log"]
 ```
 
@@ -60,7 +60,7 @@ flowchart LR
 
 ---
 
-## 2. Sơ đồ ERD 11 bảng & Kiểm chứng DAG 7 tầng
+## 2. Sơ đồ ERD 12 bảng & Kiểm chứng DAG 7 tầng
 
 Mọi khóa ngoại chỉ trỏ từ tầng cao xuống tầng thấp hơn (0 phụ thuộc vòng tròn, 0 nhánh kim cương do đã bỏ cột bắc cầu `exam_rooms.subject_id` và 2 cạnh FK thừa `question_banks.owner_id`, `questions.created_by`):
 
@@ -70,7 +70,7 @@ Mọi khóa ngoại chỉ trỏ từ tầng cao xuống tầng thấp hơn (0 ph
 | **Tầng 2** | `subjects` | `semester_id -> semesters` (`CASCADE`) |
 | **Tầng 3** | `question_banks` | `subject_id -> subjects` (`CASCADE`, `UNIQUE`) |
 | **Tầng 4** | `questions`, `exam_rooms` | `questions`: `bank_id -> question_banks` (`SET NULL`); `exam_rooms`: `owner_id -> users` (`RESTRICT`), `bank_id -> question_banks` (`RESTRICT`, `NOT NULL`) |
-| **Tầng 5** | `question_options`, `room_members`, `exam_attempts` | `question_options`: `question_id -> questions` (`CASCADE`); `room_members`: `room_id -> exam_rooms` (`CASCADE`), `user_id -> users` (`CASCADE`); `exam_attempts`: `user_id -> users` (`RESTRICT`), `room_id -> exam_rooms` (`RESTRICT`, `NOT NULL`) |
+| **Tầng 5** | `question_options`, `room_members`, `exam_attempts`, `student_reports` | `question_options`: `question_id -> questions` (`CASCADE`); `room_members`: `room_id -> exam_rooms` (`CASCADE`), `user_id -> users` (`CASCADE`); `exam_attempts`: `user_id -> users` (`RESTRICT`), `room_id -> exam_rooms` (`RESTRICT`, `NOT NULL`); `student_reports`: `user_id -> users` (`CASCADE`), `room_id -> exam_rooms` (`SET NULL`), `question_id -> questions` (`SET NULL`) |
 | **Tầng 6** | `attempt_answers` | `attempt_id -> exam_attempts` (`CASCADE`), `question_id -> questions` (`RESTRICT`) |
 | **Tầng 7** | `attempt_answer_options` | `(attempt_id, question_id) -> attempt_answers` (`CASCADE`), `(option_id, question_id) -> question_options(id, question_id)` (`RESTRICT`) |
 
@@ -79,6 +79,7 @@ erDiagram
     users ||--o{ exam_rooms : "owner_id (RESTRICT)"
     users ||--o{ room_members : "user_id (CASCADE)"
     users ||--o{ exam_attempts : "user_id (RESTRICT)"
+    users ||--o{ student_reports : "user_id (CASCADE)"
 
     semesters ||--o{ subjects : "semester_id (CASCADE)"
     subjects ||--|| question_banks : "subject_id UNIQUE (CASCADE)"
@@ -88,9 +89,11 @@ erDiagram
 
     questions ||--o{ question_options : "question_id (CASCADE)"
     questions ||--o{ attempt_answers : "question_id (RESTRICT)"
+    questions ||--o{ student_reports : "question_id (SET NULL)"
 
     exam_rooms ||--o{ room_members : "room_id (CASCADE)"
     exam_rooms ||--o{ exam_attempts : "room_id NOT NULL (RESTRICT)"
+    exam_rooms ||--o{ student_reports : "room_id (SET NULL)"
 
     exam_attempts ||--o{ attempt_answers : "attempt_id (CASCADE)"
 
@@ -107,8 +110,8 @@ erDiagram
 3. **3NF loại bỏ phụ thuộc bắc cầu, cột thừa và tách log ra khỏi CSDL giao dịch:**
    - Bỏ `exam_rooms.subject_id` (suy ra duy nhất qua `exam_rooms.bank_id -> question_banks.subject_id`, quan hệ 1-1 `subject_id UNIQUE`).
    - Bỏ `exam_attempts.mode` (suy ra qua `exam_attempts.room_id -> exam_rooms.mode`).
-   - Bỏ `question_banks.owner_id` và `questions.created_by` (v8): 2 cột write-only không phục vụ truy vấn hay phân quyền; mọi `TEACHER` đồng quyền quản lý chung bộ đề và câu hỏi.
-   - Bỏ bảng `audit_logs` (v4), bảng `room_client_presence` (v5) và cột `exam_attempts.tab_switch_count` (v6–v7): nhật ký tuần tự ghi chung vào 1 tệp `server/logs/server.log`; trạng thái `ONLINE`/`OFFLINE` lưu tạm trong RAM `g_presence[1024]`.
+   - Bỏ `question_banks.owner_id` và `questions.created_by`: 2 cột write-only không phục vụ truy vấn hay phân quyền; mọi `TEACHER` đồng quyền quản lý chung bộ đề và câu hỏi.
+   - Bỏ bảng `audit_logs`, bảng `room_client_presence` và cột `exam_attempts.tab_switch_count`: nhật ký tuần tự ghi chung vào 1 tệp `server/logs/server.log`; trạng thái `ONLINE`/`OFFLINE` lưu tạm trong RAM `g_presence[1024]`.
 4. **Bất biến lịch sử thi (Clone-on-Edit + Score Snapshot + `ON DELETE RESTRICT`):**
    - **Clone-on-Edit (`question_bank.c`):** Khi sửa câu hỏi đã xuất hiện trong `attempt_answers`, server chuyển câu cũ sang `status = 'ARCHIVED'` và `INSERT` bản mới `status = 'ACTIVE'`.
    - **Score Snapshot (`exam_grading.c`):** Khi nộp bài (`SUBMITTED`) hoặc hết giờ (`AUTO_SUBMITTED`), `finalize_and_snapshot_attempt()` chốt `attempt_answers.is_correct` và 3 cột `exam_attempts.{score10, correct_count, total_questions}` trong cùng transaction.
@@ -119,7 +122,7 @@ erDiagram
 
 ---
 
-## 4. Từ điển dữ liệu (11 bảng nghiệp vụ)
+## 4. Từ điển dữ liệu (12 bảng nghiệp vụ)
 
 Tất cả cột thời gian dùng chuẩn ISO-8601 UTC `(strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`.
 
@@ -136,12 +139,13 @@ Tất cả cột thời gian dùng chuẩn ISO-8601 UTC `(strftime('%Y-%m-%dT%H:
 | `exam_attempts` | `id` | `user_id NOT NULL RESTRICT`, `room_id NOT NULL RESTRICT`, `status IN ('IN_PROGRESS','SUBMITTED','AUTO_SUBMITTED','ABANDONED')`, snapshot `score10 REAL`, `correct_count INTEGER`, `total_questions INTEGER` |
 | `attempt_answers` | `(attempt_id, question_id)` | `attempt_id -> exam_attempts(id) CASCADE`, `question_id -> questions(id) RESTRICT`, `position >= 1`, `UNIQUE (attempt_id, position)`, `is_flagged IN (0,1)`, `is_correct IS NULL OR IN (0,1)` |
 | `attempt_answer_options` | `(attempt_id, question_id, option_id)` | FK kép `(attempt_id, question_id) -> attempt_answers CASCADE`, FK kép `(option_id, question_id) -> question_options(id, question_id) RESTRICT` |
+| `student_reports` | `id` | `user_id -> users(id) CASCADE`, `room_id -> exam_rooms(id) SET NULL`, `question_id -> questions(id) SET NULL`, `category IN ('SYSTEM','QUESTION','EXAM','PASSWORD_RESET')`, `status IN ('OPEN','RESOLVED','REJECTED')` |
 
 ---
 
 ## 5. Chiến lược chỉ mục & Kết quả EXPLAIN QUERY PLAN
 
-Ngoài các autoindex từ `PRIMARY KEY` và `UNIQUE COLLATE NOCASE`, schema v8 khai báo **9 chỉ mục tường minh**:
+Ngoài các autoindex từ `PRIMARY KEY` và `UNIQUE COLLATE NOCASE`, schema khai báo **11 chỉ mục tường minh**:
 
 - `ix_subjects_semester (semester_id)`
 - `ix_questions_bank_status (bank_id, status)`
@@ -152,8 +156,10 @@ Ngoài các autoindex từ `PRIMARY KEY` và `UNIQUE COLLATE NOCASE`, schema v8 
 - `ix_exam_attempts_room_status (room_id, status)`
 - `ix_exam_attempts_user_id (user_id, id DESC)`
 - `ix_attempt_answer_options_opt (option_id)`
+- `ix_student_reports_user (user_id, id DESC)`
+- `ix_student_reports_status_cat (status, category, id DESC)`
 
-Kết quả đo `EXPLAIN QUERY PLAN` thực tế trên `sqlite3` `3.37.2` với [server/sql/schema.sql](../server/sql/schema.sql) (v8) và [server/sql/seed.sql](../server/sql/seed.sql):
+Kết quả đo `EXPLAIN QUERY PLAN` thực tế trên `sqlite3` `3.37.2` với [server/sql/schema.sql](../server/sql/schema.sql) và [server/sql/seed.sql](../server/sql/seed.sql):
 
 ```text
 -- Quét phòng WAITING tới giờ mở (timer 1s)
@@ -179,9 +185,9 @@ Các truy vấn tổng hợp (`handle_room_results`, `build_monitor_rows`, `hand
 
 ---
 
-## 6. Quản lý phiên bản schema & Các điểm giữ đơn giản (shortcut)
+## 6. Cơ chế khởi tạo CSDL & Các điểm giữ đơn giản (shortcut)
 
-- **Kiểm tra `PRAGMA user_version` (`db.c`):** `schema.sql` đặt `PRAGMA user_version = 10;` khớp `#define DB_SCHEMA_VERSION 10` trong `server/include/db.h`. Khi khởi động trên tệp `.db` đã tồn tại, `db_init()` tự động nâng cấp `v8 -> v10` hoặc `v9 -> v10` (bảo toàn dữ liệu `student_reports` cũ); với các phiên bản lệch khác, `db_init()` đóng kết nối sạch (`db_close()`) và trả `-1`.
+- **Mô hình 1 schema duy nhất (`db.c`):** Server không sử dụng `PRAGMA user_version` hay cơ chế auto-migration. Khi khởi động, `db_init()` bật `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`; nếu chưa có bảng `users` thì thực thi [server/sql/schema.sql](../server/sql/schema.sql), ngược lại mở và sử dụng trực tiếp tệp `.db` hiện có. Khi thay đổi schema trong tương lai, cần xóa `server/data/exam_system.db*` rồi chạy lại `make run` hoặc `make seed`.
 - **Các đánh đổi có chủ đích (`shortcut:`):**
   - `users.temp_password`: lưu plaintext mật khẩu tạm phục vụ demo tài khoản sinh viên; cần gỡ bỏ nếu triển khai production.
   - `g_presence[1024]` (`log_history.c`): lưu trạng thái kết nối `ONLINE`/`OFFLINE` theo cặp `(room_id, user_id)` trong mảng tĩnh RAM dưới khóa `g_db_mutex`, tự ghi đè slot `OFFLINE` cũ nhất khi đầy 1024 phần tử và xóa trắng khi server khởi động lại.

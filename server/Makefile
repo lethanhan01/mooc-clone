@@ -1,6 +1,6 @@
 # ============================================================================
 # Makefile cho máy chủ thi trực tuyến C11 (IT4062 - Lập trình mạng)
-# Chức năng chính: biên dịch exam_server, chạy unit test, seed DB v3 và dọn rác
+# Chức năng chính: biên dịch exam_server, chạy unit test, seed DB và dọn rác
 # Luôn chạy từ thư mục server/, ví dụ: make all && make test, make seed, make run
 # ============================================================================
 
@@ -99,13 +99,13 @@ $(OBJ_DIR)/%.o: %.c
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
-# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới schema v5 + dữ liệu nền sạch
+# Target `make seed`: xóa sạch DB cũ (kể cả tệp WAL/SHM) rồi tạo mới CSDL + dữ liệu nền sạch
 # Cảnh báo: lệnh này làm mất dữ liệu hiện có trong server/data/exam_system.db
 #   1. Tạo thư mục data/ nếu chưa có
 #   2. Xóa tệp .db, .db-wal, .db-shm để tránh lệch dữ liệu journal cũ
 #   3. Bật chế độ WAL (cho phép đọc/ghi đồng thời) và kiểm tra khóa ngoại
-#   4. Nạp sql/schema.sql (11 bảng, 9 index, trigger, user_version = 5; đã bỏ audit_logs và chuyển presence sang RAM)
-#   5. Nạp sql/seed.sql (tài khoản demo, 3 học kỳ, 5 môn/bank 1-1, 25 câu hỏi sạch)
+#   4. Nạp sql/schema.sql (12 bảng, 11 index, 2 trigger; đã bỏ audit_logs và chuyển presence sang RAM)
+#   5. Nạp sql/seed.sql (tài khoản demo, 4 học kỳ, 6 môn/bank 1-1, 143 câu hỏi sạch)
 #      (ưu tiên CLI sqlite3; tự fallback sang python3 tích hợp sẵn nếu chưa cài sqlite3 CLI)
 seed:
 	@mkdir -p data
@@ -119,7 +119,7 @@ seed:
 	else \
 		echo "[ERR] Thiếu cả 'sqlite3' lẫn 'python3' để chạy seed." >&2; exit 1; \
 	fi
-	@echo "[DB] Đã khởi tạo schema v4 và nạp dữ liệu mẫu vào data/exam_system.db"
+	@echo "[DB] Đã khởi tạo CSDL và nạp dữ liệu mẫu vào data/exam_system.db"
 
 # Target `make run`: biên dịch máy chủ (nếu cần) và khởi chạy lắng nghe cổng TCP 8080
 run: $(TARGET)

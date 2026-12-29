@@ -1,5 +1,5 @@
 -- ============================================================================
--- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone (schema v10)
+-- CSDL SQLite3 chuẩn 1NF-3NF cho hệ thống thi trực tuyến mooc-clone
 -- Gồm 12 bảng tạo thành đồ thị khóa ngoại có hướng không chu trình (DAG 7 tầng):
 --   Tầng 1: users, semesters
 --   Tầng 2: subjects
@@ -360,7 +360,3 @@ CREATE INDEX IF NOT EXISTS ix_student_reports_status_cat ON student_reports (sta
 -- Chỉ chèn trực tiếp khi chạy schema.sql tạo DB mới (không dùng OR IGNORE).
 INSERT INTO users (id, username, email, password_hash, salt, display_name, system_role)
 VALUES (1, 'admin', 'admin@mooc.local', 'fca822c85880348170a905a08099087c84a98bc0b7ca7db5d45f01da12123a42', 'a1b2c3d4e5f60708', 'Quản trị hệ thống', 'TEACHER');
-
--- Đánh dấu phiên bản schema = 10 (khớp hằng DB_SCHEMA_VERSION trong include/db.h).
--- Khi server khởi động, db_init() kiểm tra PRAGMA user_version (tự nâng từ v8/v9 lên v10).
-PRAGMA user_version = 10;

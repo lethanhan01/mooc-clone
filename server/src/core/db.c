@@ -258,29 +258,18 @@ static char *read_file_text(const char *path) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Hàm: db_get_user_version                                                  */
-/* Mục đích: Đọc phiên bản schema hiện tại từ PRAGMA user_version của SQLite.*/
-/* Đầu vào: Không.                                                           */
-/* Đầu ra: Số nguyên phiên bản (cột 0); 0 nếu chưa đặt hoặc lỗi.             */
-/* ------------------------------------------------------------------------- */
-int db_get_user_version(void) {
-    return db_get_int_and_close(db_prepare("PRAGMA user_version;"));
-}
-
-/* ------------------------------------------------------------------------- */
 /* Hàm: db_init                                                              */
-/* Mục đích: Mở file SQLite, cấu hình chế độ an toàn và tạo/kiểm tra schema. */
+/* Mục đích: Mở file SQLite, cấu hình chế độ an toàn và tạo schema khi trống.*/
 /* Đầu vào:                                                                  */
 /*   - db_path: Đường dẫn file SQLite (vd "data/exam_system.db").            */
 /*   - schema_path: Đường dẫn script khởi tạo (vd "sql/schema.sql").         */
-/* Đầu ra: 0 nếu thành công; -1 nếu lỗi mở file, thiếu schema hoặc lệch ver. */
+/* Đầu ra: 0 nếu thành công; -1 nếu lỗi mở file hoặc lỗi nạp schema.         */
 /* Thuật toán:                                                               */
 /*   1. Tạo thư mục data/ và logs/ (0755; bỏ qua nếu đã tồn tại).            */
 /*   2. Mở file SQLite, đặt busy_timeout = 5000 ms, bật WAL và foreign_keys. */
 /*   3. Kiểm tra bảng users trong sqlite_master (cột 0 = COUNT(*)).          */
-/*      - Nếu == 0: nạp và chạy schema.sql (tự giải phóng sql và errmsg).    */
-/*      - Nếu > 0: tự nâng cấp schema v8 -> v9 (tạo bảng student_reports và  */
-/*        index ix_student_reports_user); từ chối mọi phiên bản lệch khác.   */
+/*      - Nếu == 0: nạp và chạy schema.sql (tự giải phóng bộ nhớ sql).       */
+/*      - Nếu > 0: mở và dùng trực tiếp tệp CSDL hiện có.                    */
 /* ------------------------------------------------------------------------- */
 int db_init(const char *db_path, const char *schema_path) {
     mkdir("data", 0755);
@@ -311,73 +300,7 @@ int db_init(const char *db_path, const char *schema_path) {
             db_close();
             return -1;
         }
-        printf("[DB] Đã khởi tạo SQLite WAL (v%d) từ %s\n", DB_SCHEMA_VERSION, schema_path);
-    } else {
-        /* CSDL đã tồn tại: tự nâng v8/v9 -> v10, từ chối các phiên bản lệch khác. */
-        int ver = db_get_user_version();
-        if (ver == 8) {
-            const char *mig_sql =
-                "BEGIN IMMEDIATE;"
-                "CREATE TABLE IF NOT EXISTS student_reports ("
-                " id INTEGER PRIMARY KEY,"
-                " user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
-                " category TEXT NOT NULL DEFAULT 'SYSTEM' CHECK (category IN ('SYSTEM', 'QUESTION', 'EXAM', 'PASSWORD_RESET')),"
-                " room_id INTEGER REFERENCES exam_rooms(id) ON DELETE SET NULL,"
-                " question_id INTEGER REFERENCES questions(id) ON DELETE SET NULL,"
-                " title TEXT NOT NULL,"
-                " content TEXT NOT NULL,"
-                " status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RESOLVED', 'REJECTED')),"
-                " teacher_note TEXT NOT NULL DEFAULT '',"
-                " resolved_at TEXT,"
-                " created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));"
-                "CREATE INDEX IF NOT EXISTS ix_student_reports_user ON student_reports (user_id, id DESC);"
-                "CREATE INDEX IF NOT EXISTS ix_student_reports_status_cat ON student_reports (status, category, id DESC);"
-                "PRAGMA user_version = 10;"
-                "COMMIT;";
-            if (db_run_sql(mig_sql) != 0) {
-                db_run_sql("ROLLBACK;");
-                db_close();
-                return -1;
-            }
-            printf("[DB] Đã nâng cấp schema SQLite v8 -> v10\n");
-        } else if (ver == 9) {
-            const char *mig_sql =
-                "BEGIN IMMEDIATE;"
-                "CREATE TABLE student_reports_v10 ("
-                " id INTEGER PRIMARY KEY,"
-                " user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
-                " category TEXT NOT NULL DEFAULT 'SYSTEM' CHECK (category IN ('SYSTEM', 'QUESTION', 'EXAM', 'PASSWORD_RESET')),"
-                " room_id INTEGER REFERENCES exam_rooms(id) ON DELETE SET NULL,"
-                " question_id INTEGER REFERENCES questions(id) ON DELETE SET NULL,"
-                " title TEXT NOT NULL,"
-                " content TEXT NOT NULL,"
-                " status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RESOLVED', 'REJECTED')),"
-                " teacher_note TEXT NOT NULL DEFAULT '',"
-                " resolved_at TEXT,"
-                " created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));"
-                "INSERT INTO student_reports_v10 (id, user_id, category, title, content, status, resolved_at, created_at) "
-                "SELECT id, user_id, "
-                " CASE WHEN title = 'Quên mật khẩu' THEN 'PASSWORD_RESET' ELSE 'SYSTEM' END, "
-                " title, content, "
-                " CASE WHEN is_done = 1 THEN 'RESOLVED' ELSE 'OPEN' END, "
-                " CASE WHEN is_done = 1 THEN created_at ELSE NULL END, "
-                " created_at FROM student_reports;"
-                "DROP TABLE student_reports;"
-                "ALTER TABLE student_reports_v10 RENAME TO student_reports;"
-                "CREATE INDEX IF NOT EXISTS ix_student_reports_user ON student_reports (user_id, id DESC);"
-                "CREATE INDEX IF NOT EXISTS ix_student_reports_status_cat ON student_reports (status, category, id DESC);"
-                "PRAGMA user_version = 10;"
-                "COMMIT;";
-            if (db_run_sql(mig_sql) != 0) {
-                db_run_sql("ROLLBACK;");
-                db_close();
-                return -1;
-            }
-            printf("[DB] Đã nâng cấp schema SQLite v9 -> v10\n");
-        } else if (ver != DB_SCHEMA_VERSION) {
-            db_close();
-            return -1;
-        }
+        printf("[DB] Đã khởi tạo SQLite WAL từ %s\n", schema_path);
     }
     return 0;
 }
