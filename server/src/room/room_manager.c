@@ -467,7 +467,7 @@ static int validate_room_window(long long starts_epoch, long long ends_epoch,
     return 1;
 }
 
-/* Cập nhật cấu hình phòng thi trong 1 câu UPDATE nguyên tử để không vi phạm CHECK trung gian */
+/* Cập nhật cấu hình phòng thi trong 1 câu UPDATE để không vi phạm CHECK trung gian */
 /* ---------------------------------------------------------------------------- */
 /* Hàm: handle_room_update                                                      */
 /* Mục đích: Cập nhật từng phần cấu hình phòng thi bằng 1 câu UPDATE nguyên tử. */

@@ -21,6 +21,91 @@
 sqlite3 *g_db = NULL;
 
 /* ------------------------------------------------------------------------- */
+/* Hàm: read_file_text (static)                                              */
+/* Mục đích: Đọc toàn bộ nội dung file văn bản (schema.sql) vào bộ nhớ heap. */
+/* Đầu vào: path - Đường dẫn tệp cần đọc.                                    */
+/* Đầu ra: Chuỗi kết thúc '\0' do malloc() cấp phát (caller phải free());    */
+/*   trả NULL nếu mở file thất bại, kích thước <= 0 hoặc hết RAM.            */
+/* ------------------------------------------------------------------------- */
+static char *read_file_text(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    /* Nhảy xuống cuối file để xác định tổng dung lượng byte cần cấp phát. */
+    fseek(f, 0, SEEK_END);
+    int size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buf = NULL;
+    if (size > 0) buf = malloc(size + 1);
+    if (buf) {
+        int n = fread(buf, 1, size, f);
+        /* Đặt '\0' tại vị trí byte thực tế đọc được để luôn là C-string sạch. */
+        buf[n] = '\0';
+    }
+    fclose(f);
+    return buf;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hàm: db_init                                                              */
+/* Mục đích: Mở file SQLite, cấu hình chế độ an toàn và tạo schema khi trống.*/
+/* Đầu vào:                                                                  */
+/*   - db_path: Đường dẫn file SQLite (vd "data/exam_system.db").            */
+/*   - schema_path: Đường dẫn script khởi tạo (vd "sql/schema.sql").         */
+/* Đầu ra: 0 nếu thành công; -1 nếu lỗi mở file hoặc lỗi nạp schema.         */
+/* Thuật toán:                                                               */
+/*   1. Tạo thư mục data/ và logs/ (0755; bỏ qua nếu đã tồn tại).            */
+/*   2. Mở file SQLite, đặt busy_timeout = 5000 ms, bật WAL và foreign_keys. */
+/*   3. Kiểm tra bảng users trong sqlite_master (cột 0 = COUNT(*)).          */
+/*      - Nếu == 0: nạp và chạy schema.sql (tự giải phóng bộ nhớ sql).       */
+/*      - Nếu > 0: mở và dùng trực tiếp tệp CSDL hiện có.                    */
+/* ------------------------------------------------------------------------- */
+int db_init(const char *db_path, const char *schema_path) {
+    mkdir("data", 0755);
+    mkdir("logs", 0755);
+    if (sqlite3_open(db_path, &g_db) != SQLITE_OK) {
+        db_close();
+        return -1;
+    }
+
+    /* Chờ tối đa 5 giây nếu CSDL tạm thời bận khóa ghi từ tiến trình khác. */
+    sqlite3_busy_timeout(g_db, 5000);
+    /* WAL (Write-Ahead Logging): ghi nhật ký trước, tăng độ bền và song song. */
+    db_run_sql("PRAGMA journal_mode=WAL;");
+    /* Bắt buộc kiểm tra khóa ngoại vì SQLite mặc định tắt cho mỗi kết nối mới. */
+    db_run_sql("PRAGMA foreign_keys=ON;");
+
+    int has_users = db_get_int_and_close(db_prepare(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users';"));
+    if (has_users == 0) {
+        char *sql = read_file_text(schema_path);
+        if (sql == NULL) {
+            db_close();
+            return -1;
+        }
+        int rc = sqlite3_exec(g_db, sql, NULL, NULL, NULL);
+        free(sql);
+        if (rc != SQLITE_OK) {
+            db_close();
+            return -1;
+        }
+        printf("[DB] Đã khởi tạo SQLite WAL từ %s\n", schema_path);
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hàm: db_close                                                             */
+/* Mục đích: Đóng kết nối SQLite g_db khi server tắt hoặc khởi tạo lỗi.      */
+/* Đầu vào: Không. Đầu ra: Không (void). Gọi an toàn nếu g_db == NULL.       */
+/* ------------------------------------------------------------------------- */
+void db_close(void) {
+    if (g_db) {
+        sqlite3_close(g_db);
+        g_db = NULL;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
 /* Hàm: db_prepare                                                           */
 /* Mục đích: Bước 1 trong chu trình truy vấn — biên dịch chuỗi SQL (có thể   */
 /*   chứa dấu ?) thành sqlite3_stmt để bind tham số chống SQL Injection.     */
@@ -207,16 +292,6 @@ double db_read_double(sqlite3_stmt *st, int col) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Hàm: db_is_null                                                           */
-/* Mục đích: Kiểm tra ô dữ liệu ở cột col có phải giá trị SQL NULL không.    */
-/* Đầu vào: st, col (>= 0).                                                  */
-/* Đầu ra: 1 nếu st NULL hoặc cột là SQLITE_NULL; 0 nếu có dữ liệu khác NULL.*/
-/* ------------------------------------------------------------------------- */
-int db_is_null(sqlite3_stmt *st, int col) {
-    return !st || sqlite3_column_type(st, col) == SQLITE_NULL;
-}
-
-/* ------------------------------------------------------------------------- */
 /* Hàm: db_read_text                                                         */
 /* Mục đích: Đọc cột col (đếm từ 0) dạng C-string UTF-8 an toàn NULL.        */
 /* Đầu vào: st (có thể NULL), col (>= 0).                                    */
@@ -233,88 +308,13 @@ const char *db_read_text(sqlite3_stmt *st, int col) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Hàm: read_file_text (static)                                              */
-/* Mục đích: Đọc toàn bộ nội dung file văn bản (schema.sql) vào bộ nhớ heap. */
-/* Đầu vào: path - Đường dẫn tệp cần đọc.                                    */
-/* Đầu ra: Chuỗi kết thúc '\0' do malloc() cấp phát (caller phải free());    */
-/*   trả NULL nếu mở file thất bại, kích thước <= 0 hoặc hết RAM.            */
+/* Hàm: db_is_null                                                           */
+/* Mục đích: Kiểm tra ô dữ liệu ở cột col có phải giá trị SQL NULL không.    */
+/* Đầu vào: st, col (>= 0).                                                  */
+/* Đầu ra: 1 nếu st NULL hoặc cột là SQLITE_NULL; 0 nếu có dữ liệu khác NULL.*/
 /* ------------------------------------------------------------------------- */
-static char *read_file_text(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    /* Nhảy xuống cuối file để xác định tổng dung lượng byte cần cấp phát. */
-    fseek(f, 0, SEEK_END);
-    int size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *buf = NULL;
-    if (size > 0) buf = malloc(size + 1);
-    if (buf) {
-        int n = fread(buf, 1, size, f);
-        /* Đặt '\0' tại vị trí byte thực tế đọc được để luôn là C-string sạch. */
-        buf[n] = '\0';
-    }
-    fclose(f);
-    return buf;
-}
-
-/* ------------------------------------------------------------------------- */
-/* Hàm: db_init                                                              */
-/* Mục đích: Mở file SQLite, cấu hình chế độ an toàn và tạo schema khi trống.*/
-/* Đầu vào:                                                                  */
-/*   - db_path: Đường dẫn file SQLite (vd "data/exam_system.db").            */
-/*   - schema_path: Đường dẫn script khởi tạo (vd "sql/schema.sql").         */
-/* Đầu ra: 0 nếu thành công; -1 nếu lỗi mở file hoặc lỗi nạp schema.         */
-/* Thuật toán:                                                               */
-/*   1. Tạo thư mục data/ và logs/ (0755; bỏ qua nếu đã tồn tại).            */
-/*   2. Mở file SQLite, đặt busy_timeout = 5000 ms, bật WAL và foreign_keys. */
-/*   3. Kiểm tra bảng users trong sqlite_master (cột 0 = COUNT(*)).          */
-/*      - Nếu == 0: nạp và chạy schema.sql (tự giải phóng bộ nhớ sql).       */
-/*      - Nếu > 0: mở và dùng trực tiếp tệp CSDL hiện có.                    */
-/* ------------------------------------------------------------------------- */
-int db_init(const char *db_path, const char *schema_path) {
-    mkdir("data", 0755);
-    mkdir("logs", 0755);
-    if (sqlite3_open(db_path, &g_db) != SQLITE_OK) {
-        db_close();
-        return -1;
-    }
-
-    /* Chờ tối đa 5 giây nếu CSDL tạm thời bận khóa ghi từ tiến trình khác. */
-    sqlite3_busy_timeout(g_db, 5000);
-    /* WAL (Write-Ahead Logging): ghi nhật ký trước, tăng độ bền và song song. */
-    db_run_sql("PRAGMA journal_mode=WAL;");
-    /* Bắt buộc kiểm tra khóa ngoại vì SQLite mặc định tắt cho mỗi kết nối mới. */
-    db_run_sql("PRAGMA foreign_keys=ON;");
-
-    int has_users = db_get_int_and_close(db_prepare(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users';"));
-    if (has_users == 0) {
-        char *sql = read_file_text(schema_path);
-        if (sql == NULL) {
-            db_close();
-            return -1;
-        }
-        int rc = sqlite3_exec(g_db, sql, NULL, NULL, NULL);
-        free(sql);
-        if (rc != SQLITE_OK) {
-            db_close();
-            return -1;
-        }
-        printf("[DB] Đã khởi tạo SQLite WAL từ %s\n", schema_path);
-    }
-    return 0;
-}
-
-/* ------------------------------------------------------------------------- */
-/* Hàm: db_close                                                             */
-/* Mục đích: Đóng kết nối SQLite g_db khi server tắt hoặc khởi tạo lỗi.      */
-/* Đầu vào: Không. Đầu ra: Không (void). Gọi an toàn nếu g_db == NULL.       */
-/* ------------------------------------------------------------------------- */
-void db_close(void) {
-    if (g_db) {
-        sqlite3_close(g_db);
-        g_db = NULL;
-    }
+int db_is_null(sqlite3_stmt *st, int col) {
+    return !st || sqlite3_column_type(st, col) == SQLITE_NULL;
 }
 
 /* ------------------------------------------------------------------------- */
