@@ -152,7 +152,7 @@ Bảng phân công gồm **20 đầu việc gốc** và **4 chức năng bổ su
 
 | STT | Tính năng | Điểm | Thành viên phụ trách | Mô tả |
 | :---: | :--- | :---: | :--- | :--- |
-| 1 | Xử lý truyền dòng | 1 | Nguyễn Trung Kiên, Đỗ Phú Hưng | Thiết kế giao thức đóng khung TCP gồm 4 byte độ dài (big-endian) kèm chuỗi JSON UTF-8 và bảng mã lệnh opcode. Cài đặt gửi nhận đủ byte chống cắt hoặc dính gói ở cả server và client C. |
+| 1 | Xử lý truyền dòng | 1 | Nguyễn Trung Kiên | Thiết kế giao thức đóng khung TCP gồm 4 byte độ dài (big-endian) kèm chuỗi JSON UTF-8 và bảng mã lệnh opcode. Cài đặt gửi nhận đủ byte chống cắt hoặc dính gói ở cả server và client C. |
 | 2 | Cài đặt cơ chế vào/ra socket trên server | 2 | Đỗ Phú Hưng | Mở socket TCP trên server C bằng đa luồng `pthread` để phục vụ nhiều client cùng lúc kèm luồng đếm 1 giây. Quản lý phiên đăng nhập trên RAM, khóa mutex và đẩy sự kiện broadcast sau khi nhả khóa DB. Phía client chạy tiến trình C đơn luồng dùng `select` để giao tiếp TCP, tự nối lại mỗi 2 giây khi rớt mạng và nối qua pipe `stdin`/`stdout` với Electron. |
 | 3 | Đăng ký và quản lý tài khoản | 2 | Đỗ Phú Hưng | Đăng ký tài khoản sinh viên mới và kiểm tra trùng tên đăng nhập hoặc email. Giảng viên có cơ chế đăng ký hàng loạt tài khoản cho sinh viên bằng cách nạp file Excel (`.xlsx`) chứa danh sách sinh viên vào để tiết kiệm thời gian đăng ký. |
 | 4 | Đăng nhập và quản lý phiên | 2 | Đỗ Phú Hưng | Đăng nhập bằng username hoặc email, mật khẩu băm SHA-256 lưu trong SQLite3, xong server cấp token phiên và chuyển đúng trang giáo viên hoặc sinh viên. Đăng xuất thì hủy token. |
