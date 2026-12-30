@@ -3,7 +3,7 @@
  * @route `/student/reports` và `/teacher/reports`
  * @description Trang quản lý báo cáo sự cố sinh viên (ẩn hoàn toàn yêu cầu quên mật khẩu).
  *
- * - Sinh viên: chỉ gửi báo cáo lỗi hệ thống (`category: 'SYSTEM'`), không xem danh sách báo cáo.
+ * - Sinh viên: gửi báo cáo lỗi hệ thống (`category: 'SYSTEM'`) và theo dõi phản hồi của giáo viên.
  *   (Báo cáo lỗi phòng thi / câu hỏi được gửi trực tiếp qua `ReportIssueModal` tại trang Xem lại / Kết quả.)
  * - Giáo viên: lọc theo 3 trạng thái (`Chờ xử lý` / `Đã xử lý` / `Từ chối`) và loại (`SYSTEM` / `EXAM` / `QUESTION`),
  *   nhảy nhanh tới phòng thi hoặc câu hỏi liên quan, và cập nhật trạng thái kèm ghi chú phản hồi.
@@ -54,7 +54,7 @@ export default function ReportsPage() {
   const [draftStatus, setDraftStatus] = useState<ReportStatus>('RESOLVED')
   const [draftNote, setDraftNote] = useState('')
 
-  const { data: reports = [], isLoading, isError, refetch } = useReportsQuery({ enabled: isTeacher })
+  const { data: reports = [], isLoading, isError, refetch } = useReportsQuery()
   const createMut = useCreateReportMutation()
   const updateMut = useUpdateReportMutation()
 
@@ -113,9 +113,7 @@ export default function ReportsPage() {
         <Heading level={1} className="text-lg font-bold">
           {isTeacher ? 'Danh sách báo cáo sự cố' : 'Báo cáo sự cố'}
         </Heading>
-        {isTeacher && (
-          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Làm mới</Button>
-        )}
+        <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Làm mới</Button>
       </header>
 
       {/* Khối gửi báo cáo lỗi hệ thống: chỉ hiển thị với Sinh viên. */}
@@ -152,159 +150,158 @@ export default function ReportsPage() {
         </Card>
       )}
 
-      {/* Chỉ giáo viên mới xem bộ lọc và danh sách báo cáo sự cố. */}
-      {isTeacher && (
-        <>
-          {/* 3 tab trạng thái xử lý */}
-          <div role="tablist" aria-label="Lọc báo cáo sự cố theo trạng thái" className="flex flex-wrap gap-2 border-b border-line-subtle pb-3">
-            {(['OPEN', 'RESOLVED', 'REJECTED'] as const).map((st) => (
-              <Button
-                key={st}
-                type="button"
-                role="tab"
-                aria-selected={activeStatus === st}
-                size="sm"
-                variant={activeStatus === st ? 'primary' : 'outline'}
-                onClick={() => setActiveStatus(st)}
-              >
-                {STATUS_LABEL[st]} ({counts[st]})
-              </Button>
-            ))}
-          </div>
+      {/* 3 tab trạng thái xử lý */}
+      <div role="tablist" aria-label="Lọc báo cáo sự cố theo trạng thái" className="flex flex-wrap gap-2 border-b border-line-subtle pb-3">
+        {(['OPEN', 'RESOLVED', 'REJECTED'] as const).map((st) => (
+          <Button
+            key={st}
+            type="button"
+            role="tab"
+            aria-selected={activeStatus === st}
+            size="sm"
+            variant={activeStatus === st ? 'primary' : 'outline'}
+            onClick={() => setActiveStatus(st)}
+          >
+            {STATUS_LABEL[st]} ({counts[st]})
+          </Button>
+        ))}
+      </div>
 
-          {/* Bộ lọc theo phân loại báo cáo */}
-          <div className="flex flex-wrap items-center gap-2">
-            {(['ALL', 'SYSTEM', 'EXAM', 'QUESTION'] as const).map((cat) => (
-              <Button
-                key={cat}
-                type="button"
-                size="xs"
-                variant={categoryFilter === cat ? 'secondary' : 'ghost'}
-                onClick={() => setCategoryFilter(cat)}
-              >
-                {cat === 'ALL' ? 'Tất cả' : CATEGORY_LABEL[cat]}
-              </Button>
-            ))}
-          </div>
+      {/* Bộ lọc theo phân loại báo cáo */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(['ALL', 'SYSTEM', 'EXAM', 'QUESTION'] as const).map((cat) => (
+          <Button
+            key={cat}
+            type="button"
+            size="xs"
+            variant={categoryFilter === cat ? 'secondary' : 'ghost'}
+            onClick={() => setCategoryFilter(cat)}
+          >
+            {cat === 'ALL' ? 'Tất cả' : CATEGORY_LABEL[cat]}
+          </Button>
+        ))}
+      </div>
 
-          {/* Danh sách báo cáo */}
-          <section className="space-y-2.5">
-            {isLoading ? (
-              <Card className="p-6 text-center shadow-none"><Text size="sm" tone="muted">Đang tải...</Text></Card>
-            ) : isError ? (
-              <Card className="p-6 text-center shadow-none"><Text size="sm" tone="danger">Không thể tải danh sách báo cáo.</Text></Card>
-            ) : visibleReports.length === 0 ? (
-              <Card className="p-6 text-center shadow-none">
-                <Text size="sm" tone="muted">Không có sự cố phù hợp.</Text>
-              </Card>
-            ) : (
-              visibleReports.map((r) => (
-                <Card key={r.id} as="article" className="space-y-2 border border-line-subtle bg-surface-card p-4 shadow-none">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong>#{r.id} · {r.title}</strong>
-                      <Badge tone="neutral" size="sm">{CATEGORY_LABEL[r.category]}</Badge>
-                      <Badge tone={STATUS_TONE[r.status]} size="sm">{STATUS_LABEL[r.status]}</Badge>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-fg-muted">{r.displayName} ({r.username}) · {formatDateTime(r.createdAt)}</span>
-                      {editingId !== r.id ? (
-                        <Button type="button" size="xs" variant="outline" onClick={() => startEdit(r)}>
-                          {r.status === 'OPEN' ? 'Xử lý' : 'Cập nhật'}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
+      {/* Danh sách báo cáo */}
+      <section className="space-y-2.5">
+        {isLoading ? (
+          <Card className="p-6 text-center shadow-none"><Text size="sm" tone="muted">Đang tải...</Text></Card>
+        ) : isError ? (
+          <Card className="p-6 text-center shadow-none"><Text size="sm" tone="danger">Không thể tải danh sách báo cáo.</Text></Card>
+        ) : visibleReports.length === 0 ? (
+          <Card className="p-6 text-center shadow-none">
+            <Text size="sm" tone="muted">Không có sự cố phù hợp.</Text>
+          </Card>
+        ) : (
+          visibleReports.map((r) => (
+            <Card key={r.id} as="article" className="space-y-2 border border-line-subtle bg-surface-card p-4 shadow-none">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong>#{r.id} · {r.title}</strong>
+                  <Badge tone="neutral" size="sm">{CATEGORY_LABEL[r.category]}</Badge>
+                  <Badge tone={STATUS_TONE[r.status]} size="sm">{STATUS_LABEL[r.status]}</Badge>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-fg-muted">{r.displayName} ({r.username}) · {formatDateTime(r.createdAt)}</span>
+                  {isTeacher && editingId !== r.id ? (
+                    <Button type="button" size="xs" variant="outline" onClick={() => startEdit(r)}>
+                      {r.status === 'OPEN' ? 'Xử lý' : 'Cập nhật'}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
 
-                  {/* Ngữ cảnh phòng thi / câu hỏi kèm link nhảy nhanh cho giáo viên */}
-                  {(r.roomId != null || r.questionId != null) && (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                      {r.roomId != null && (
-                        <Link
-                          to={`/teacher/rooms/${r.roomId}/monitor`}
-                          className="font-medium text-action-primary underline-offset-2 hover:underline"
-                        >
-                          Phòng #{r.roomId}{r.roomName ? ` · ${r.roomName}` : ''}
-                        </Link>
-                      )}
-                      {r.questionId != null && (
-                        r.bankId != null ? (
-                          <Link
-                            to={`/teacher/question-banks/${r.bankId}/questions/${r.questionId}`}
-                            className="font-medium text-action-primary underline-offset-2 hover:underline"
-                          >
-                            Câu #{r.questionId}
-                          </Link>
-                        ) : (
-                          <span>Câu #{r.questionId}</span>
-                        )
-                      )}
-                    </div>
+              {/* Ngữ cảnh phòng thi / câu hỏi kèm link nhảy nhanh cho giáo viên */}
+              {(r.roomId != null || r.questionId != null) && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+                  {r.roomId != null && (
+                    isTeacher ? (
+                      <Link
+                        to={`/teacher/rooms/${r.roomId}/monitor`}
+                        className="font-medium text-action-primary underline-offset-2 hover:underline"
+                      >
+                        Phòng #{r.roomId}{r.roomName ? ` · ${r.roomName}` : ''}
+                      </Link>
+                    ) : (
+                      <span>Phòng #{r.roomId}{r.roomName ? ` · ${r.roomName}` : ''}</span>
+                    )
                   )}
+                  {r.questionId != null && (
+                    isTeacher && r.bankId != null ? (
+                      <Link
+                        to={`/teacher/question-banks/${r.bankId}/questions/${r.questionId}`}
+                        className="font-medium text-action-primary underline-offset-2 hover:underline"
+                      >
+                        Câu #{r.questionId}
+                      </Link>
+                    ) : (
+                      <span>Câu #{r.questionId}</span>
+                    )
+                  )}
+                </div>
+              )}
 
-                  <p className="m-0 whitespace-pre-wrap text-sm text-fg-secondary">{r.content}</p>
+              <p className="m-0 whitespace-pre-wrap text-sm text-fg-secondary">{r.content}</p>
 
-                  {/* Phản hồi của giáo viên (nếu có) */}
-                  {r.teacherNote ? (
-                    <div className="rounded-lg border border-line-subtle bg-surface-sunken px-3 py-2 text-xs text-fg-secondary">
-                      <span className="font-semibold text-fg-primary">Phản hồi giáo viên: </span>
-                      <span className="whitespace-pre-wrap">{r.teacherNote}</span>
-                      {r.resolvedAt ? (
-                        <span className="ml-2 text-fg-muted">({formatDateTime(r.resolvedAt)})</span>
-                      ) : null}
-                    </div>
+              {/* Phản hồi của giáo viên (nếu có) */}
+              {r.teacherNote ? (
+                <div className="rounded-lg border border-line-subtle bg-surface-sunken px-3 py-2 text-xs text-fg-secondary">
+                  <span className="font-semibold text-fg-primary">Phản hồi giáo viên: </span>
+                  <span className="whitespace-pre-wrap">{r.teacherNote}</span>
+                  {r.resolvedAt ? (
+                    <span className="ml-2 text-fg-muted">({formatDateTime(r.resolvedAt)})</span>
                   ) : null}
+                </div>
+              ) : null}
 
-                  {/* Khung cập nhật trạng thái + ghi chú inline của giáo viên */}
-                  {editingId === r.id ? (
-                    <Form onSubmit={(e) => void handleSaveUpdate(e, r.id)} className="space-y-2.5 border-t border-line-subtle pt-3">
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chọn trạng thái xử lý">
-                          <span className="text-xs font-medium text-fg-muted">Trạng thái:</span>
-                          {(['OPEN', 'RESOLVED', 'REJECTED'] as const).map((st) => (
-                            <Button
-                              key={st}
-                              type="button"
-                              size="xs"
-                              aria-pressed={draftStatus === st}
-                              variant={draftStatus === st ? 'primary' : 'outline'}
-                              onClick={() => setDraftStatus(st)}
-                            >
-                              {STATUS_LABEL[st]}
-                            </Button>
-                          ))}
-                        </div>
-                        <FormField
-                          id={`rep-note-${r.id}`}
-                          label={`Ghi chú phản hồi (${draftNote.trim().length}/${REPORT_LIMITS.teacherNote})`}
-                          required={draftStatus === 'REJECTED'}
+              {/* Khung cập nhật trạng thái + ghi chú inline của giáo viên */}
+              {isTeacher && editingId === r.id ? (
+                <Form onSubmit={(e) => void handleSaveUpdate(e, r.id)} className="space-y-2.5 border-t border-line-subtle pt-3">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chọn trạng thái xử lý">
+                      <span className="text-xs font-medium text-fg-muted">Trạng thái:</span>
+                      {(['OPEN', 'RESOLVED', 'REJECTED'] as const).map((st) => (
+                        <Button
+                          key={st}
+                          type="button"
+                          size="xs"
+                          aria-pressed={draftStatus === st}
+                          variant={draftStatus === st ? 'primary' : 'outline'}
+                          onClick={() => setDraftStatus(st)}
                         >
-                          <Textarea
-                            id={`rep-note-${r.id}`}
-                            rows={2}
-                            value={draftNote}
-                            maxLength={REPORT_LIMITS.teacherNote}
-                            onChange={(e) => setDraftNote(e.target.value)}
-                            placeholder={draftStatus === 'REJECTED' ? 'Bắt buộc nhập lý do từ chối...' : 'Ghi chú kết quả xử lý (tùy chọn)...'}
-                          />
-                        </FormField>
-                      </div>
-                      <div className="flex justify-end gap-2">
-                        <Button type="button" size="xs" variant="outline" onClick={() => setEditingId(null)} disabled={updateMut.isPending}>
-                          Hủy
+                          {STATUS_LABEL[st]}
                         </Button>
-                        <SubmitButton size="xs" variant="primary" loading={updateMut.isPending}>
-                          Lưu
-                        </SubmitButton>
-                      </div>
-                    </Form>
-                  ) : null}
-                </Card>
-              ))
-            )}
-          </section>
-        </>
-      )}
+                      ))}
+                    </div>
+                    <FormField
+                      id={`rep-note-${r.id}`}
+                      label={`Ghi chú phản hồi (${draftNote.trim().length}/${REPORT_LIMITS.teacherNote})`}
+                      required={draftStatus === 'REJECTED'}
+                    >
+                      <Textarea
+                        id={`rep-note-${r.id}`}
+                        rows={2}
+                        value={draftNote}
+                        maxLength={REPORT_LIMITS.teacherNote}
+                        onChange={(e) => setDraftNote(e.target.value)}
+                        placeholder={draftStatus === 'REJECTED' ? 'Bắt buộc nhập lý do từ chối...' : 'Ghi chú kết quả xử lý (tùy chọn)...'}
+                      />
+                    </FormField>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" size="xs" variant="outline" onClick={() => setEditingId(null)} disabled={updateMut.isPending}>
+                      Hủy
+                    </Button>
+                    <SubmitButton size="xs" variant="primary" loading={updateMut.isPending}>
+                      Lưu
+                    </SubmitButton>
+                  </div>
+                </Form>
+              ) : null}
+            </Card>
+          ))
+        )}
+      </section>
     </div>
   )
 }

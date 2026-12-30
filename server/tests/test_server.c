@@ -3214,7 +3214,9 @@ static void test_extra_features(void) {
     json_decref(req);
 
     req = json_pack("{}");
-    ASSERT_TRUE(handle_report_list(&scli, req, &out, err, sizeof(err)) == 0, "student cannot list reports");
+    ASSERT_TRUE(handle_report_list(&scli, req, &out, err, sizeof(err)) == 1, "student list own reports ok");
+    ASSERT_TRUE(json_array_size(out) == 2, "student sees own 2 normal reports (hides PASSWORD_RESET)");
+    json_decref(out); out = NULL;
     ASSERT_TRUE(handle_report_list(&tcli, req, &out, err, sizeof(err)) == 1, "teacher list reports");
     ASSERT_TRUE(json_array_size(out) == 2, "list-reports hides PASSWORD_RESET (only 2 normal reports)");
     /* Kiểm tra JOIN trả kèm roomName & bankId cho báo cáo QUESTION */

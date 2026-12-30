@@ -167,27 +167,43 @@ int handle_report_create(ClientSession *cli, const json_t *req, json_t **out, ch
 
 /* ------------------------------------------------------------------------- */
 /* Hàm: handle_report_list                                                   */
-/* Mục đích: Liệt kê báo cáo sự cố (chỉ TEACHER; ẩn category='PASSWORD_RESET').*/
+/* Mục đích: Liệt kê báo cáo sự cố (ẩn hoàn toàn category='PASSWORD_RESET'). */
+/* SV chỉ thấy báo cáo của chính mình (mới nhất trước); GV thấy toàn bộ      */
+/* (ưu tiên OPEN lên trước).                                                 */
 /* Trả kèm roomName và bankId từ LEFT JOIN exam_rooms / questions.           */
 /* ------------------------------------------------------------------------- */
 int handle_report_list(ClientSession *cli, const json_t *req, json_t **out, char *err, int err_sz) {
     int uid = 0;
     char role[16] = {0};
-    if (!resolve_actor_user(cli, req, &uid, role, sizeof(role), NULL, 0) ||
-        uid <= 0 || strcmp(role, "TEACHER") != 0) {
-        snprintf(err, err_sz, "Chỉ giáo viên có quyền");
+    if (!resolve_actor_user(cli, req, &uid, role, sizeof(role), NULL, 0) || uid <= 0) {
+        snprintf(err, err_sz, "Vui lòng đăng nhập");
+        return 0;
+    }
+    int is_stu = strcmp(role, "STUDENT") == 0;
+    int is_teacher = strcmp(role, "TEACHER") == 0;
+    if (!is_stu && !is_teacher) {
+        snprintf(err, err_sz, "Không có quyền xem báo cáo");
         return 0;
     }
 
-    sqlite3_stmt *st = db_prepare(
-        "SELECT r.id, u.username, u.display_name, r.category, r.room_id, rm.name, "
-        "r.question_id, q.bank_id, r.title, r.content, r.status, r.teacher_note, r.resolved_at, r.created_at "
-        "FROM student_reports r "
-        "JOIN users u ON u.id = r.user_id "
-        "LEFT JOIN exam_rooms rm ON rm.id = r.room_id "
-        "LEFT JOIN questions q ON q.id = r.question_id "
-        "WHERE r.category != 'PASSWORD_RESET' "
-        "ORDER BY CASE WHEN r.status = 'OPEN' THEN 0 ELSE 1 END, r.id DESC;");
+    sqlite3_stmt *st = db_prepare(is_stu
+        ? "SELECT r.id, u.username, u.display_name, r.category, r.room_id, rm.name, "
+          "r.question_id, q.bank_id, r.title, r.content, r.status, r.teacher_note, r.resolved_at, r.created_at "
+          "FROM student_reports r "
+          "JOIN users u ON u.id = r.user_id "
+          "LEFT JOIN exam_rooms rm ON rm.id = r.room_id "
+          "LEFT JOIN questions q ON q.id = r.question_id "
+          "WHERE r.category != 'PASSWORD_RESET' AND r.user_id = ? "
+          "ORDER BY r.id DESC;"
+        : "SELECT r.id, u.username, u.display_name, r.category, r.room_id, rm.name, "
+          "r.question_id, q.bank_id, r.title, r.content, r.status, r.teacher_note, r.resolved_at, r.created_at "
+          "FROM student_reports r "
+          "JOIN users u ON u.id = r.user_id "
+          "LEFT JOIN exam_rooms rm ON rm.id = r.room_id "
+          "LEFT JOIN questions q ON q.id = r.question_id "
+          "WHERE r.category != 'PASSWORD_RESET' "
+          "ORDER BY CASE WHEN r.status = 'OPEN' THEN 0 ELSE 1 END, r.id DESC;");
+    if (is_stu) db_set_int(st, 1, uid);
 
     json_t *items = json_array();
     while (db_next_row(st)) {

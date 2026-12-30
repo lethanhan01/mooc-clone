@@ -658,7 +658,7 @@ export const useHonorRollQuery = (semesterId?: number | 'ALL') =>
 /** Hook truy vấn Bảng điểm tổng hợp theo môn học kỳ hiện tại. */
 export const useScoreSummaryQuery = () =>
   useQuery({ queryKey: queryKeys.scoreSummary(), queryFn: extraService.getScoreSummary })
-/** Hook truy vấn danh sách báo cáo sự cố (chỉ giáo viên; ẩn yêu cầu quên mật khẩu). */
+/** Hook truy vấn danh sách báo cáo sự cố (SV xem báo cáo của mình; GV xem toàn bộ; ẩn yêu cầu quên mật khẩu). */
 export const useReportsQuery = (options?: { enabled?: boolean }) =>
   useQuery({
     queryKey: queryKeys.reports.list(),
